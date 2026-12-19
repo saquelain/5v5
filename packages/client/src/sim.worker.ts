@@ -1,6 +1,6 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPhantom, snapPlayer, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
 
 /** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
 const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
@@ -13,13 +13,13 @@ function post(msg: ServerMsg): void {
 }
 
 /** Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. Range: the B2 practice dummies, nobody shoots back. */
-function start(mode: LocalMode, name: string): void {
+function start(mode: LocalMode, name: string, level: BotLevel): void {
   const w = new World(BLACKSITE, { practice: mode === "range" });
   const me = w.addPlayer(name, 0);
   if (mode === "skirmish") {
     let n = 0;
     for (let squad = 0; squad < SQUADS; squad++) {
-      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) w.addBot(BOT_NAMES[n++ % BOT_NAMES.length]!, squad);
+      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) w.addBot(BOT_NAMES[n++ % BOT_NAMES.length]!, squad, level);
     }
   }
   world = w;
@@ -30,7 +30,7 @@ function start(mode: LocalMode, name: string): void {
 self.onmessage = (e: MessageEvent<ClientMsg>) => {
   const msg = e.data;
   if (msg.t === "join") {
-    start(msg.mode ?? "skirmish", msg.name);
+    start(msg.mode ?? "skirmish", msg.name, msg.bots ?? "normal");
   } else if (!world || !clientPlayerId) {
     return;
   } else if (msg.t === "input") {

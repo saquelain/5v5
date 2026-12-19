@@ -77,6 +77,8 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 
 19. **A surviving mutation can mean dead code, not a missing test.** Removing the history clear on death broke no test because respawn clears it again. Delete the redundant line, then mutate the one that matters. *Why (B4b).*
 20. **Ignored inputs must still update edge state.** Dead players' inputs were dropped without updating "previous buttons", so Q held while dead fired a phantom on respawn. *Why (B4b):* caught by the death test.
+21. **A "never" sentinel must not take part in time arithmetic.** `alertAt = -1` meant "never hurt", but `alertAt === tick - 1` is true at tick 0, so every bot thought it had been shot at the origin on its first tick. Guard the sentinel first (`alertAt >= 0 && …`). *Why (B5a):* caught by the echo test, which runs a fresh brain at tick 0.
+22. **Make a test fail on the fallback, not just the happy path.** The retreat test still passed when the cover search ignored line of sight, because the fallback ("run far away") also ended hidden. Asserting how fast (< 3 s, 1.9 s measured vs 3.5 s) and that the hold spot itself is hidden made it catch the mutation. *Why (B5a).*
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

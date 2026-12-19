@@ -1,3 +1,4 @@
+import type { BotLevel } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
@@ -8,7 +9,7 @@ export type LocalMode = "skirmish" | "range";
 
 /** Messages from a client to the authoritative sim (worker or server). */
 export type ClientMsg =
-  | { t: "join"; name: string; mode?: LocalMode }
+  | { t: "join"; name: string; mode?: LocalMode; bots?: BotLevel }
   | { t: "input"; input: PlayerInput }
   /** Offline worker only (debug hook for tests): kill the local player. The online server ignores it. */
   | { t: "dev"; cmd: "die" };

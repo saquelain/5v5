@@ -150,38 +150,3 @@ describe("combat loop (B3)", () => {
     expect(b.hp).toBe(MAX_HP - 28);
   });
 });
-
-describe("placeholder sparring bots", () => {
-  function skirmish(seconds: number): { world: World; events: SimEvent[] } {
-    const world = new World(BLACKSITE);
-    const names = ["A", "B", "C", "D", "E", "F", "G", "H"];
-    for (let s = 0; s < 4; s++) for (let k = 0; k < 2; k++) world.addBot(names[s * 2 + k]!, s);
-    const events: SimEvent[] = [];
-    for (let i = 0; i < ticks(seconds); i++) {
-      world.step();
-      events.push(...world.drainEvents());
-    }
-    return { world, events };
-  }
-
-  it("are tagged [BOT], fight each other, stay on the map, and are deterministic", () => {
-    const { world, events } = skirmish(120);
-    const kills = events.filter((e) => e.e === "kill");
-    const spawns = events.filter((e) => e.e === "spawn");
-    for (const p of world.players.values()) {
-      expect(p.name.startsWith("[BOT] ")).toBe(true);
-      expect(Number.isFinite(p.move.x + p.move.y + p.move.z)).toBe(true);
-      expect(p.move.y).toBeGreaterThan(-0.5);
-      expect(Math.abs(p.move.x)).toBeLessThan(35);
-      expect(Math.abs(p.move.z)).toBeLessThan(35);
-    }
-    expect(kills.length).toBeGreaterThanOrEqual(3);
-    expect(spawns.length).toBeGreaterThanOrEqual(1);
-    // no team kills
-    const squad = new Map([...world.players.values()].map((p) => [p.id, p.squad]));
-    for (const k of kills) if (k.e === "kill") expect(squad.get(k.killer)).not.toBe(squad.get(k.victim));
-    // same inputs, same result
-    const again = skirmish(120);
-    expect(again.events).toEqual(events);
-  });
-});

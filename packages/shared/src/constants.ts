@@ -137,20 +137,34 @@ export const CALM_FOR_TEAM_SPAWN = 3; // s a teammate must be out of combat to r
 export const SPAWN_PROTECT = 2; // s of no damage after spawning; ends early if you fire (common plugin default behaviour, TECH.md Sources)
 export const FRIENDLY_FIRE = false;
 
-/** Placeholder sparring bots (B3). Real bot AI replaces this brain in B5. */
-export const SPARRING_BOT = {
+/** Bot brain (B5a, GDD §10). Bots use the same inputs as a player: no aimbot, no wallhack. */
+export const BOT = {
   viewDist: 42,
   fovCos: Math.cos((120 / 2) * (Math.PI / 180)),
-  reaction: [0.35, 0.65] as [number, number], // s before the first shot at a newly seen enemy
-  aimErrorStart: 0.11, // rad, shrinks while tracking
-  aimErrorMin: 0.025,
-  aimSettle: 1.2, // s to go from start to min error
   burstOn: 0.35,
   burstOff: 0.45,
   strafeEvery: 0.8,
   turnRate: 7, // rad/s max
   memory: 2.5, // s it keeps hunting a target it lost sight of
+  retreatHp: 35, // GDD §10: retreat when below this
+  retreatHold: 2.5, // s spent in cover (reloading) before going back in
+  lookAround: 2.5, // s spent looking around where a sound came from
+  /** A newer sound only replaces the one being investigated if it ranks at least as high, or this much later. */
+  soundStale: 3,
+  quietApproach: 12, // m: from here on an investigating bot walks (quiet steps)
 } as const;
+
+export type BotLevel = "easy" | "normal" | "hard";
+/**
+ * Difficulty (GDD §10): reaction 200–450 ms across the levels, aim error, and how often a bot
+ * recognises a residual echo for what it is (`discern`); a fooled bot goes to investigate a sound
+ * that happened 5–8 s ago.
+ */
+export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimErrorStart: number; aimErrorMin: number; aimSettle: number; discern: number }> = {
+  easy: { reaction: [0.36, 0.45], aimErrorStart: 0.16, aimErrorMin: 0.045, aimSettle: 1.6, discern: 0.1 },
+  normal: { reaction: [0.28, 0.38], aimErrorStart: 0.11, aimErrorMin: 0.025, aimSettle: 1.2, discern: 0.45 },
+  hard: { reaction: [0.2, 0.28], aimErrorStart: 0.07, aimErrorMin: 0.015, aimSettle: 0.8, discern: 0.8 },
+};
 
 // ---------------------------------------------------------------- B4a sound + residual echoes (GDD §4.1, TECH.md tiers)
 export type SoundKind = "shot" | "step" | "land" | "reload";

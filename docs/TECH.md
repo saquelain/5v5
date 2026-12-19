@@ -21,7 +21,7 @@
   src/math/              vec3, aabb, ray, rng (seeded)
   src/map/               map data (boxes, zones, spawns, sites, nav graph) + loader
   src/sim/               World, entities, movement, weapons, damage, echoes, objectives, events
-  src/bots/              bot brain (perception, decisions) -> produces PlayerInput like a human
+  src/sim/bots/          nav graph (nav.ts) + bot brain (brain.ts) -> produces PlayerInput like a human
   src/net/protocol.ts    message types + encode/decode
 /packages/client/        Vite + Three.js
   src/render/            scene, map mesh builder, player models, viewmodel, fx
@@ -55,6 +55,8 @@
 - **B4b as built:** `sim/abilities.ts` (RingBuffer of `PoseSample {pose, sounds made that tick}`, charges). A phantom re-emits the recorded sounds with the owner's id (so they're indistinguishable on the wire) and fake map-only tracers. `resolveShot` ray-tests phantom hitboxes up to the real hit distance and emits `ripple`. Scan emits `scan` + `scanMark {owner, kind, id}`.
 - **B7 notes:** (1) send `scan`/`scanMark` only to their `owner`; (2) enemy clients must get phantoms and players as ONE anonymous body list (today the offline snapshot has a separate `phantoms` list, fine with one local client); (3) ability charges in PlayerSnap only to their owner.
 - **Bots perceive only SoundEvents and line of sight,** never the true positions of unseen players. Echo deception therefore works on bots too.
+- **Bots as built (B5a):** `World.step` hands each brain a `BotView`: bodies (players + phantoms, indistinguishable), the sounds since last tick (`World.audible`: real, echoes, phantom replays) and squad lookup. Sight is checked every 3rd tick (120° cone, 42 m, ray to the chest). Hearing uses the tier radii above; an echo is seen through with probability `BOT_LEVELS[level].discern`. A hit sets `alert*` on the victim's brain (like a player's damage arc). Retreat picks the nearest node by BFS that the threat can't see (≤80 rays). 8 bots: 0.11–0.17 ms per tick.
+- **Nav graph (B5a):** one node per walkable surface per 1 m column (stair heights settle the way movement would), an edge to each of the 8 neighbouring columns when the walk works: flat = sampled body sweep + ground check, height change = `stepMovement` itself; then only the strongly connected part with the first spawn is kept (crate tops you can't climb drop out). Built on first use per map and cached (~100 ms on BLACKSITE, 4,504 nodes, ~30k edges). A grid, not a navmesh: more nodes, but it is checked by the real movement code and needs no offline tool; string pulling hides the zig-zag. Revisit (navmesh or precomputed JSON) if a bigger map takes > 300 ms.
 - **Audio tells:** every synth voice plays through a route: direct (own sounds), or a `PannerNode` (others), muffled by a lowpass when a ray from the ears to the source hits the map, and for echoes through a 9 ms comb (feedback 0.55) + 1.5 % detune + a 0.18 s bandpassed pre-swell, at 70 % volume. Built live per sound (cheap at our counts), not cached buffers.
 - **HRTF budget:** HRTF for up to 12 voices at once, equal-power beyond; 32 world voices max, and footsteps may only use 60 % of them so gunshots are never dropped for steps. F3/`__echo.audio()` counts heard, culled (out of range), capped, occluded.
 - Footsteps and landings use one shared detector (`sim/sound.ts`): the client plays its own instantly, the authority emits the same ones for everyone else. Measured with 8 bots fighting: 0.06 ms per tick, at most 158 queued residuals.
@@ -88,7 +90,7 @@ Walking and crouching make no residual and a 4 m real sound.
 - All tuning numbers go in `constants.ts`. No magic numbers in logic.
 - Each new sim feature needs a Vitest test of its core rule.
 - Don't add new dependencies without a reason written in this file.
-- Commands: `npm run dev` (client + worker, http://localhost:5173), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`, `npm run smoke` (needs `npx vite preview --port 4173` running in packages/client; part 1 uses `?mode=range`, part 2 the default skirmish: 7 `[BOT]`s, die → spectate → respawn, a bot kill in the killfeed).
+- Commands: `npm run dev` (client + worker, http://localhost:5173), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`, `npm run smoke` (needs `npx vite preview --port 4173` running in packages/client; part 1 uses `?mode=range`, part 2 the skirmish with `?bots=hard`: 7 `[BOT]`s that move, die → spectate → respawn, a bot kill in the killfeed).
 - Offline modes: default **skirmish** (you + a `[BOT]` teammate vs 3 `[BOT]` duos), or `?mode=range` (B2 practice dummies). `window.__echo.devDie()` kills the local player (offline worker only; test hook).
 - Map geometry is axis-aligned boxes only, so there are no ramps: vertical movement uses stairs (0.3 m steps, auto step-up 0.45 m).
 
@@ -101,6 +103,7 @@ Walking and crouching make no residual and a 4 m real sound.
 - Respect: no external links, mute on ad, handle `visibilitychange`, fullscreen through the SDK/platform, and pointer lock re-acquire after ads.
 
 ## Sources (checked 2026-12-19)
+- Bot navigation (B5a): navmeshes need fewer nodes and avoid zig-zag paths, waypoint/grid graphs are simpler and fine with path smoothing: [Georgia Tech game AI lecture](https://faculty.cc.gatech.edu/~surban6/2019fa-gameAI/lectures/2019_08_28_searchMovement_continued2-presented%20in%20class.pdf), [GameDev.net: navigation meshes and pathfinding](https://www.gamedev.net/articles/programming/artificial-intelligence/navigation-meshes-and-pathfinding-r4880/). Waypoints can be generated automatically and gaps filled by search: [arXiv 2503.20078](https://arxiv.org/pdf/2503.20078). FPS bots leave the path and steer directly once an enemy is visible: [Xonotic bot discussion](https://forums.xonotic.org/printthread.php?tid=4780).
 - CrazyGames requirements: [technical](https://docs.crazygames.com/requirements/technical/), [multiplayer](https://docs.crazygames.com/requirements/multiplayer/), [HTML5 SDK v3](https://docs.crazygames.com/sdk/html5-v3/intro)
 - WebAudio 3D cost (B4a): HRTF is the expensive mode (convolution), rule of thumb ~10x equal-power; cap polyphony and use equal-power for low-priority voices: [HdM Stuttgart, Web Audio performance tips](https://blog.mi.hdm-stuttgart.de/index.php/2021/02/24/web-audio-api-tips-for-performance/), [MDN spatialization basics](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Web_audio_spatialization_basics), [abratabia audio performance](https://www.abratabia.com/web-game-audio/audio-performance.php) (unbenchmarked figures).
 - Spawn protection (B3): plugin defaults cluster at 3–5 s and commonly end early when the player fires, e.g. [SourceMod spawn-protection](https://github.com/gamemann/spawn-protection) (`sm_sp_on_fire`); ours is shorter (2 s) because respawns are fast and TTK is low.

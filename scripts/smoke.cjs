@@ -1,5 +1,5 @@
 // Headless smoke test. Part 1 (practice range): walk, shoot a dummy, reload.
-// Part 2 (skirmish): 7 [BOT]s, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
+// Part 2 (skirmish, ?bots=hard): 7 [BOT]s that move around, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
 const { chromium } = require("playwright");
 
@@ -96,15 +96,17 @@ const { chromium } = require("playwright");
   const moved = Math.hypot(end.x - start.x, end.z - start.z);
   const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25 && echoOk && phantomOk;
 
-  // ---- Part 2: skirmish
-  await page.goto(url);
+  // ---- Part 2: skirmish, bots on hard (B5a: ?bots= reaches the worker)
+  await page.goto(url + sep + "bots=hard");
   await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 15000 });
+  const overlayHard = await page.evaluate(() => document.querySelector(".overlay").textContent.includes("bots on HARD"));
   await page.click(".overlay");
   await page.waitForTimeout(500);
   const roster = (await page.evaluate(() => window.__echo.combat())).players;
   const bots = roster.filter((p) => p.isBot);
+  const botStart = new Map(bots.map((b) => [b.id, [b.x, b.z]]));
   // Die (debug hook), check the death screen and spectating, then the respawn.
-  // Early in the match the [BOT] teammate is still patrolling far from any fight, so there is someone to spectate.
+  // Early in the match the [BOT] teammate is still alive, so there is someone to spectate.
   await page.waitForFunction(() => {
     const c = window.__echo.combat();
     return c.me.alive && c.players.some((p) => p.squad === c.me.squad && p.isBot && p.alive);
@@ -133,6 +135,8 @@ const { chromium } = require("playwright");
     sk = await page.evaluate(() => window.__echo.combat());
     if (sk.killsSeen >= back.killsSeen + 1) break;
   }
+  // B5a: bots walk the nav graph; nearly all of them should be somewhere else by now (dead ones respawn elsewhere too)
+  const botsMoved = sk.players.filter((p) => p.isBot && Math.hypot(p.x - botStart.get(p.id)[0], p.z - botStart.get(p.id)[1]) > 3).length;
   const killfeedOk = sk.killsSeen >= back.killsSeen + 1 && sk.killfeedRows >= 1; // a kill between bots, after my own death
   // B4a: the bots' gunfire is heard in 3D and marked on the sound ring.
   const audio = await page.evaluate(() => window.__echo.audio());
@@ -144,13 +148,15 @@ const { chromium } = require("playwright");
     bots: bots.length,
     botsTagged: bots.every((b) => b.name.startsWith("[BOT] ")),
     audio,
+    overlayHard,
+    botsMoved,
     killsSeen: sk.killsSeen,
     killfeedRows: sk.killfeedRows,
     damageTaken: back.damageTaken,
     dead: { respawnT: +dead.me.respawnT.toFixed(2), spectating: dead.spectating, camToMate: +specCam.toFixed(2), squad: dead.players.filter((p) => p.squad === dead.me.squad).map((p) => `${p.name}:${p.alive ? "alive" : "dead"}`) },
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
-  const skirmishOk = audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
+  const skirmishOk = overlayHard && botsMoved >= 5 && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
   const result = { abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();

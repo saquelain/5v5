@@ -12,6 +12,7 @@ import {
   TICK_DT,
   TICK_RATE,
   WEAPONS,
+  type BotLevel,
   type SoundKind,
   type WeaponId,
 } from "../constants.js";
@@ -31,7 +32,8 @@ import { hitboxes, trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
 import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js";
-import { botThink, newBrain, type BotBrain } from "./sparringBot.js";
+import { botThink, newBrain, resetBrain, type BotBrain } from "./bots/brain.js";
+import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 
 export interface SimPlayer {
@@ -121,8 +123,10 @@ export class World {
   tick = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly dummies: Dummy[] = [];
-  /** Placeholder sparring-bot brains (B3). B5 replaces them with the real bot AI. */
+  /** Bot brains (B5a), by player id. */
   readonly brains = new Map<number, BotBrain>();
+  /** Sounds since the bots last thought: what they hear next tick (real, echoes, phantom replays). */
+  private audible: SoundEvent[] = [];
   /** Residual echoes waiting to replay (GDD §4.1), in emission order. */
   readonly residuals: { at: number; ev: SoundEvent }[] = [];
   /** Active phantoms (B4b). */
@@ -172,11 +176,16 @@ export class World {
     return p;
   }
 
-  /** A `[BOT]` player driven by the placeholder sparring brain. The name always carries the tag (CLAUDE.md hard rule). */
-  addBot(name: string, squad: number): SimPlayer {
+  /** A `[BOT]` player driven by the bot brain. The name always carries the tag (CLAUDE.md hard rule). */
+  addBot(name: string, squad: number, level: BotLevel = "normal"): SimPlayer {
     const p = this.addPlayer(`[BOT] ${name}`, squad, true);
-    this.brains.set(p.id, newBrain());
+    this.brains.set(p.id, newBrain(level));
     return p;
+  }
+
+  /** Nav graph for this map, built on first use and shared by every World on the same map. */
+  get nav(): NavGraph {
+    return navFor(this.map, this.grid);
   }
 
   removePlayer(id: number): void {
@@ -194,11 +203,22 @@ export class World {
     this.stepDummies();
     this.replayResiduals();
     this.stepPhantoms();
-    const bodies = [...this.players.values(), ...this.phantoms];
-    for (const [id, brain] of this.brains) {
-      const p = this.players.get(id);
-      if (p?.alive) p.inputs.push(botThink(p, brain, bodies, this.map, this.tick));
+    if (this.brains.size) {
+      const view = {
+        map: this.map,
+        grid: this.grid,
+        nav: this.nav,
+        tick: this.tick,
+        bodies: [...this.players.values(), ...this.phantoms],
+        sounds: this.audible,
+        squadOf: (id: number) => this.players.get(id)?.squad,
+      };
+      for (const [id, brain] of this.brains) {
+        const p = this.players.get(id);
+        if (p?.alive) p.inputs.push(botThink(p, brain, view));
+      }
     }
+    this.audible = [];
     for (const p of this.players.values()) {
       stepAbilities(p.abil, TICK_DT);
       if (!p.alive) {
@@ -318,6 +338,14 @@ export class World {
     victim.hp -= dealt;
     victim.calmT = 0;
     if (attacker) attacker.calmT = 0;
+    const brain = this.brains.get(victim.id);
+    if (brain && attacker && attacker !== victim) {
+      // a hit tells a bot where it came from, like the damage arc does for a player
+      brain.alertAt = this.tick;
+      brain.alertX = attacker.move.x;
+      brain.alertY = attacker.move.y;
+      brain.alertZ = attacker.move.z;
+    }
     if (victim.hp <= 0) {
       victim.hp = 0;
       victim.alive = false;
@@ -349,6 +377,7 @@ export class World {
   ): void {
     const ev: SoundEvent = { e: "sound", kind, owner, x, y, z, echo: false, quiet, weapon };
     this.events.push(ev);
+    this.audible.push(ev);
     if (!quiet) this.residuals.push({ at: echoTick(owner, kind, this.tick), ev: { ...ev, echo: true } });
     rec?.push({ kind, x, y, z, quiet, weapon, dir });
     // Scan Pulse: real, audible footsteps of other players near an active scanner get a white outline
@@ -364,7 +393,10 @@ export class World {
   private replayResiduals(): void {
     let keep = 0;
     for (const r of this.residuals) {
-      if (r.at <= this.tick) this.events.push(r.ev);
+      if (r.at <= this.tick) {
+        this.events.push(r.ev);
+        this.audible.push(r.ev);
+      }
       else this.residuals[keep++] = r;
     }
     this.residuals.length = keep;
@@ -396,7 +428,7 @@ export class World {
     p.calmT = 0;
     p.protectT = SPAWN_PROTECT;
     const brain = this.brains.get(p.id);
-    if (brain) Object.assign(brain, newBrain());
+    if (brain) resetBrain(brain);
     this.events.push({ e: "spawn", id: p.id, x, y, z, onTeammate: !!mate });
   }
 

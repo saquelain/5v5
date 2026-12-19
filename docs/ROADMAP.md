@@ -22,8 +22,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 - [x] **B3: Combat loop**: health, damage, death, killfeed, respawn timer, spectate teammate, squads (4×2), damage direction indicator.
 - [x] **B4a: Echo v1, sound**: SoundEvents (shots, running steps, landings, reloads), residual echoes 5–8 s later with the audio tell, HRTF positional audio with occlusion, sound ring HUD (hollow marker = echo). Tests for residual timing.
 - [x] **B4b: Echo v1, Phantom & Scan**: Phantom (Q) with a 6 s ring buffer, phantom ripple-on-hit, Scan Pulse gadget (F). Tests for the phantom buffer.
-- [ ] **B5: Bots v1**: nav graph, perception (sight plus SoundEvents only), states (roam, investigate, fight, retreat, objective), personalities, difficulty, Phantom usage, `[BOT]` tag.
-- [ ] **B6: BLACKSITE mode**: cores, carrying rules, core hum, rotating terminals, contested extraction, scoring, 7-min timer, 1 map event, match-end awards screen, "Play again" in one click.
+- [x] **B5a: Bots v1, brain**: auto-built nav graph checked with the real movement code, A* paths, perception (sight plus SoundEvents only, fooled by echoes by difficulty), states (roam, investigate, fight, retreat below 35 HP), difficulty (easy/normal/hard), `[BOT]` tag. Replaces the B3 sparring bots.
+- [ ] **B5b: Bots v1, character**: personalities (Aggressive, Defensive, Patient, Opportunist, Chaotic), cover points, Phantom and Scan Pulse usage.
+- [ ] **B6: BLACKSITE mode**: cores, bot objective state (wants cores, escorts the carrier, ambushes terminals), carrying rules, core hum, rotating terminals, contested extraction, scoring, 7-min timer, 1 map event, match-end awards screen, "Play again" in one click.
   - **Phase 1 gate:** the user playtests 3+ matches. If it isn't fun, fix that before Phase 2.
 
 ## Phase 2: Real online multiplayer
@@ -53,6 +54,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 ## Progress Log
 (newest first; 2–5 lines per batch)
 
+**B5a, 2026-12-19:** Real bot brain replaces the B3 sparring bots (and `map.patrols`). Nav graph built from the map's boxes on first use (4,504 nodes on both floors in ~100 ms), every edge checked with the real movement code, kept to the strongly connected part; A* (~0.4 ms a path) plus string pulling. States: roam (core sites, terminals, random nodes), investigate (enemy sounds heard by tier radius, hits from unseen shooters, last-seen spot; walks the last 12 m quietly), fight (sight + reaction + aim error + bursts), retreat below 35 HP once per life to the nearest node the enemy can't see, reload, go back in. Difficulty easy/normal/hard (`?bots=`): reaction 200–450 ms, aim error, echo discernment 10/45/80 %. 60 tests (+12 net), 11 mutation checks, smoke on hard: 7/7 bots moved, kills in the feed. 8 bots cost 0.11–0.17 ms per tick. Build is 156 KB gzipped.
+Not done or known: found and fixed "every bot thinks it was hurt at tick 0" (−1 sentinel). Bots don't use cover points, Phantom or Scan yet and have no personalities (B5b). They walk straight at far targets in a fight and only jump when stuck. Not playtested by a human yet.
+
 **B4b, 2026-12-19:** Phantom (Q, 2 charges, 25 s each): a 180-sample ring buffer per player records pose + the sounds made each tick; the phantom replays the last 6 s from where you were, re-making your steps, shots (fake tracers) and their echoes, then vanishes. Bullets pass through any phantom with a teal ripple, never damage or a hit marker. Scan Pulse (F, 1 charge, 40 s): pulse, red X on pending echoes and phantoms within 20 m (the X follows the phantom), white rings on other players' running steps for 2 s. Ability HUD with charges/timers; own-only sounds for phantom start, scan ping and ripple. Placeholder bots shoot phantoms until they see a ripple. 49 tests (+9), 5 mutation checks, smoke: phantom appears exactly where you stood (0.00 m), shots ripple, scan marks it. Build is 156 KB gzipped.
 Not done or known: found and fixed "Q held while dead fires a phantom on respawn". Bots never use Q/F themselves (B5). Phantom/scan visuals are placeholders. B7 must hide phantoms from enemy clients' data (TECH.md notes).
 
@@ -65,14 +69,10 @@ Not done or known: no scoreboard (Tab) yet; bots ignore sound and walk fixed rou
 **B2, 2026-12-19:** Weapons in the shared sim: K-7 Carbine (10/s), Wasp (15/s), Breacher (9-pellet fixed pattern, shell reload), Sidewinder (semi). Fixed recoil patterns that the camera follows and that recover; first-shot accuracy; ADS (zoom, slower movement, lower sensitivity); reload; slot switching with draw time; damage falloff and headshots. The authority resolves hits; the client predicts shots for instant sound/flash/tracers/impacts, and hit markers come only from the authority. 9 practice dummies (2 strafing, 1 crouched behind cover) respawn in 2 s. Synth sounds for shots, reloads, hit, headshot and kill. 25 tests (fire rates, triggers, reloads, TTK, falloff, head/body/wall tracing, first-shot accuracy, recoil, prediction = authority), a mutation check on the headshot multiplier, and a smoke test that kills a dummy and reloads. Build is 148 KB gzipped.
 Not done or known: in 1 of 8 headless smoke runs a quick R tap didn't start a reload. It wasn't reproduced in 5 more runs and the cause is unknown (suspected headless timing), so the user should watch for it. No player-vs-player damage yet (B3); user-supplied models replace the box weapons and dummies (docs/ASSETS.md); weapon models are simple boxes; tracers are 1 px lines; no hit sounds positioned in 3D yet (B4).
 
-**B1, 2026-12-19:** npm workspaces (shared/client/server), TS 7 strict, Vite 8, Vitest 5, Three r187. BLACKSITE greybox (186 solid boxes + 9 decor, 9 draw calls, 2.3k tris) with zones, spawns, core sites and terminals as data. Shared `stepMovement` (run/sprint/walk/crouch/jump, AABB collision, step-up/snap-down) runs in a Web Worker as the authority, with client prediction and reconciliation (0.000 m correction measured). F3 overlay. 11 Vitest tests, including scripted walks through every door, both atrium stairs and the deck. Headless smoke test (`npm run smoke`) passes. Build is 139 KB gzipped.
-Not done or known: real-GPU FPS not measured (headless is software-rendered), lighting is a first pass, the reactor column is over-bright, and the grate texture is busy. The deck and its exterior stair give Yard Bravo the shortest route up (map fairness to check in B6 playtests).
-
-**B0b, 2026-12-19:** Read the MJ CRM docs and wrote 24 transferable rules into LESSONS.md §A. Web-checked the stack and CrazyGames limits (TECH.md Sources). Added: no text chat in MVP, plan for Full Launch multiplayer. Open: the git rule (LESSONS §C) is waiting on the user.
-
-**B0, 2026-12-19:** Wrote the design and tech docs. Locked: TypeScript + Three.js + Node/ws, one shared sim (Worker offline, Node online), 4×2 Duos, BLACKSITE extraction mode, Echo v1 = residuals + Phantom + Scan Pulse. 
+*(B0–B1 entries: docs/archive/ROADMAP-log-B0-B1.md)*
 
 ## Decision Changes
 (log any change to a LOCKED item here: date, what, why)
 - 2026-12-19: echo delay is random per 2 s burst/run window instead of per single sound (GDD §4.1), so bursts and runs echo coherently.
 - 2026-12-19: B4 split into B4a (sound + residual echoes) and B4b (Phantom + Scan Pulse): it was about twice the size of B3 (CLAUDE.md: keep batches small).
+- 2026-12-19: B5 split into B5a (nav, perception, states, difficulty) and B5b (personalities, cover, Phantom/Scan use); the bots' objective state moves to B6, where the objectives first exist.

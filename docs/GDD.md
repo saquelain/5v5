@@ -113,7 +113,7 @@ Each player carries 1 gadget in MVP and 2 later. A gadget has charges and a cool
 - LATER: Flash, Door Sensor, Barricade, Remote Echo Trigger, EMP (kills phantoms and gadgets in a radius).
 
 ## 10. Bots (MVP)
-*B3 has placeholder "sparring bots" only: fixed patrol per squad (`map.patrols`), sight-only targeting with reaction delay and aim error, burst fire. B5 replaces the brain with what's below.*
+*B5a (built): nav graph, roam / investigate / fight / retreat, hearing through the same SoundEvents players get, difficulty easy/normal/hard (`?bots=`; echo discernment 10/45/80 %: a fooled bot walks to where the sound was 5–8 s ago). B5b: personalities, cover points, Phantom/Scan use. B6: the objective behaviour below.*
 
 They run on the same sim as players and use the same inputs (no cheating aim). Each bot has a personality: Aggressive, Defensive, Patient, Opportunist, Chaotic. Behaviour:
 - Wants cores, escorts its carrier teammate, ambushes terminals.

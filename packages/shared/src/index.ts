@@ -9,6 +9,7 @@ export * from "./sim/combat.js";
 export * from "./sim/dummies.js";
 export * from "./sim/world.js";
 export * from "./net/protocol.js";
-export * from "./sim/sparringBot.js";
+export * from "./sim/bots/brain.js";
+export * from "./sim/bots/nav.js";
 export * from "./sim/sound.js";
 export * from "./sim/abilities.js";

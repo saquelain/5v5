@@ -10,6 +10,7 @@ import {
   newMoveState,
   trace,
   zoneAt,
+  type BotLevel,
   type LocalMode,
   PHANTOM,
   SCAN,
@@ -92,11 +93,14 @@ const hud = new Hud(document.body, () => {
   sfx.unlock();
   input.requestLock();
 });
-const mode: LocalMode = new URLSearchParams(location.search).get("mode") === "range" ? "range" : "skirmish";
+const params = new URLSearchParams(location.search);
+const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
+/** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
+const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : "Skirmish: you + a [BOT] teammate vs 3 [BOT] duos (placeholder bots; real bot AI arrives in B5). Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.",
+    : `Skirmish: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -239,7 +243,7 @@ transport.onMessage((msg: ServerMsg) => {
     }
   }
 });
-transport.send({ t: "join", name: "Operative", mode });
+transport.send({ t: "join", name: "Operative", mode, bots: botLevel });
 
 // ---------------------------------------------------------------- world sounds + echoes (B4a, GDD §4.1)
 let soundEvents = 0;

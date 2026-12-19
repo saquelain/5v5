@@ -217,7 +217,7 @@ describe("Scan Pulse (GDD §4.3)", () => {
   });
 });
 
-describe("sparring bots and phantoms", () => {
+describe("bots and phantoms", () => {
   it("a bot shoots a phantom it can see, sees the ripple, and ignores it from then on", () => {
     const world = new World(BLACKSITE);
     const a = world.addPlayer("a", 0);

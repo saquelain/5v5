@@ -39,16 +39,6 @@ function settle(s: MoveState, g: BoxGrid, ticks = 30): void {
   for (let i = 0; i < ticks; i++) stepMovement(s, input(i + 1, s.yaw, 0), g, TICK_DT);
 }
 
-describe("bot patrol routes (B3 placeholder bots)", () => {
-  it("every patrol route is walkable both ways with straight segments", () => {
-    for (const route of BLACKSITE.patrols) {
-      const s = newMoveState(route[0]!.x, 0, route[0]!.z);
-      settle(s, grid);
-      for (const w of [...route.slice(1), ...[...route].reverse().slice(1)]) walkTo(s, grid, w.x, w.z);
-    }
-  });
-});
-
 describe("movement basics", () => {
   it("every spawn is clear and lands on the floor", () => {
     for (const squad of BLACKSITE.spawns) {
