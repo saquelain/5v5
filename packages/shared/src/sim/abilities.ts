@@ -20,6 +20,7 @@ export interface PoseSample {
   yaw: number;
   pitch: number;
   crouched: boolean;
+  carrying: boolean;
   sounds: RecordedSound[];
 }
 
@@ -130,5 +131,5 @@ export interface Phantom {
   /** Index of the sample shown this tick. */
   i: number;
   alive: true;
-  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean };
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean };
 }

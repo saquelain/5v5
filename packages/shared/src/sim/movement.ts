@@ -1,4 +1,4 @@
-import { ADS_MOVE_MULT, BTN, BTN_COMBAT, PLAYER } from "../constants.js";
+import { ADS_MOVE_MULT, BTN, BTN_COMBAT, MATCH, PLAYER } from "../constants.js";
 import type { AABB, BoxGrid } from "../math/aabb.js";
 
 /** Everything the movement step reads or writes. Must fully describe the player, so prediction can replay it. */
@@ -13,6 +13,8 @@ export interface MoveState {
   pitch: number;
   onGround: boolean;
   crouched: boolean;
+  /** Carrying a core (B6a): 85 % speed, no sprint. Set by the authority, part of the predicted state. */
+  carrying: boolean;
 }
 
 export interface PlayerInput {
@@ -29,7 +31,7 @@ export interface PlayerInput {
 }
 
 export function newMoveState(x: number, y: number, z: number, yaw = 0): MoveState {
-  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false };
+  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false, carrying: false };
 }
 
 export function playerHeight(s: Pick<MoveState, "crouched">): number {
@@ -64,8 +66,9 @@ export function targetSpeed(s: MoveState, input: PlayerInput): number {
   let v: number;
   if (s.crouched) v = PLAYER.speedCrouch;
   else if (input.buttons & BTN.WALK) v = PLAYER.speedWalk;
-  else if (input.buttons & BTN.SPRINT && input.moveZ > 0.5 && !aiming && !firing) v = PLAYER.speedSprint;
+  else if (input.buttons & BTN.SPRINT && input.moveZ > 0.5 && !aiming && !firing && !s.carrying) v = PLAYER.speedSprint;
   else v = PLAYER.speedRun;
+  if (s.carrying) v *= MATCH.carrierSpeed;
   return aiming ? v * ADS_MOVE_MULT : v;
 }
 

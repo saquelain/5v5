@@ -112,3 +112,50 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .abil i.on { background: var(--teal); }
 .abil .t { color: var(--dim); margin-left: 6px; font-variant-numeric: tabular-nums; }
 .hud.dead .abil { display: none; }
+
+/* ---- B6a BLACKSITE match HUD */
+.mbar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; text-shadow: 0 1px 2px #000; }
+.mbar .sq { min-width: 34px; padding: 3px 8px; text-align: center; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; background: rgba(5, 8, 12, 0.62); border-bottom: 3px solid var(--c); }
+.mbar .sq.mine { background: color-mix(in srgb, var(--c) 28%, rgba(5, 8, 12, 0.7)); outline: 1px solid var(--c); }
+.mbar .clock { margin: 0 10px; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; line-height: 1; }
+.mbar .clock small { display: block; font-size: 9px; font-weight: 400; letter-spacing: 0.2em; color: var(--dim); margin-top: 3px; }
+.mbar .clock.low { color: #ff8a5c; }
+.zone { top: 62px; }
+.mobj { position: absolute; top: 82px; left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.mobj .t { font-size: 13px; letter-spacing: 0.12em; color: var(--ink); }
+.mobj .w { font-size: 12px; letter-spacing: 0.18em; color: #ffb02e; margin-top: 3px; animation: blink 0.9s steps(2) infinite; }
+.mobj .w:empty { display: none; }
+@keyframes blink { 50% { opacity: 0.45; } }
+.mprog { position: absolute; left: 50%; top: calc(50% + 70px); transform: translateX(-50%); width: 240px; text-align: center; text-shadow: 0 1px 2px #000; }
+.mprog .l { font-size: 11px; letter-spacing: 0.25em; margin-bottom: 4px; color: #dff8ff; }
+.mprog .b { height: 6px; background: rgba(0, 0, 0, 0.55); border: 1px solid #2a3440; }
+.mprog .b i { display: block; height: 100%; background: #dff8ff; }
+.mprog.bad .l { color: #ff5a4a; }
+.mprog.bad .b i { background: #ff5a4a; }
+.mprompt { position: absolute; left: 50%; top: calc(50% + 70px); transform: translateX(-50%); font-size: 13px; letter-spacing: 0.15em; text-shadow: 0 1px 2px #000; }
+.mprompt b { padding: 1px 7px; border: 1px solid var(--ink); border-radius: 3px; margin-right: 6px; }
+.mfeed { position: absolute; top: 122px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 13px; }
+.mfeed div { padding: 3px 12px; background: rgba(5, 8, 12, 0.62); border-left: 3px solid var(--c); white-space: nowrap; animation: kfin 160ms ease-out; }
+.mfeed div.mine { background: rgba(20, 60, 58, 0.6); }
+.marks { position: absolute; inset: 0; }
+.mk { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; margin: -8px 0 0 -40px; width: 80px; font-size: 11px; letter-spacing: 0.08em; text-shadow: 0 1px 2px #000; }
+.mk i { width: 12px; height: 12px; transform: rotate(45deg); border: 2px solid #dff8ff; background: rgba(223, 248, 255, 0.25); }
+.mk span { margin-top: 3px; color: #dff8ff; white-space: nowrap; }
+.mk.terminal i { border-color: #ffb02e; background: rgba(255, 176, 46, 0.3); }
+.mk.terminal span { color: #ffb02e; }
+.mk.next i { border-color: #ffb02e; background: none; border-style: dashed; }
+.mk.next span { color: #c99a50; }
+.mk.mate i { border-color: var(--teal); border-radius: 50%; background: rgba(63, 242, 220, 0.3); }
+.mk.mate span { color: var(--teal); }
+.dead .mk, .dead .mprompt, .dead .mprog { display: none; }
+.results { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(3, 4, 6, 0.86); pointer-events: auto; }
+.results[hidden] { display: none; }
+.results .rt { font-size: clamp(28px, 5vw, 52px); font-weight: 800; letter-spacing: 0.1em; }
+.results .rt.win { color: var(--teal); }
+.results .rs { display: flex; gap: 14px; justify-content: center; margin: 8px 0 18px; font-weight: 700; letter-spacing: 0.1em; }
+.results .rs span { border-bottom: 3px solid var(--c); padding: 2px 6px; }
+.results table { margin: 0 auto 22px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.results th { font-size: 10px; letter-spacing: 0.15em; color: var(--dim); font-weight: 400; padding: 4px 10px; }
+.results td { padding: 4px 10px; text-align: center; border-bottom: 1px solid #1a222b; }
+.results td.n { text-align: left; border-left: 3px solid var(--c); min-width: 170px; }
+.results tr.me td { background: rgba(63, 242, 220, 0.1); }

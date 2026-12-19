@@ -1,0 +1,172 @@
+import { MATCH, type MatchSnap } from "@echo/shared";
+
+/** Squad display names and colours (CSS), in squad order. Original placeholder names. */
+export const SQUAD_NAMES = ["TEAL", "EMBER", "VIOLET", "GOLD"];
+const SQUAD_CSS = ["#3ff2dc", "#ff7a3a", "#e04aff", "#ffd23f"];
+
+export interface MarkerIn {
+  kind: "core" | "terminal" | "next" | "mate";
+  label: string;
+  /** Screen position (px), already clamped to the screen edge when off-screen. */
+  x: number;
+  y: number;
+  dist: number;
+}
+
+export interface ResultRow {
+  name: string;
+  squad: number;
+  kills: number;
+  deaths: number;
+  pickups: number;
+  extractions: number;
+  stopped: number;
+  me: boolean;
+}
+
+function fmtTime(s: number): string {
+  const t = Math.max(0, Math.ceil(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  return e;
+}
+
+/**
+ * BLACKSITE HUD (B6a, plain DOM): timer + squad scores, the objective line with the terminal warning,
+ * pickup / upload bars, the hold-E prompt, objective markers, a short objective feed, and the results panel.
+ */
+export class MatchHud {
+  private readonly bar = el("div", "mbar");
+  private readonly obj = el("div", "mobj");
+  private readonly prog = el("div", "mprog");
+  private readonly prompt = el("div", "mprompt");
+  private readonly feed = el("div", "mfeed");
+  private readonly marks = el("div", "marks");
+  private readonly results = el("div", "results");
+  private keys = { bar: "", obj: "", prog: "", prompt: "", results: "" };
+  private readonly pool: HTMLDivElement[] = [];
+  feedCount = 0;
+
+  constructor(root: HTMLElement, onPlayAgain: () => void) {
+    this.results.hidden = true;
+    this.results.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest(".again")) onPlayAgain();
+    });
+    root.append(this.marks, this.bar, this.obj, this.prog, this.prompt, this.feed, this.results);
+  }
+
+  /** Hide everything (practice range: no match). */
+  setVisible(v: boolean): void {
+    for (const e of [this.bar, this.obj, this.prog, this.prompt, this.feed, this.marks]) e.hidden = !v;
+  }
+
+  setBar(m: MatchSnap, mySquad: number): void {
+    const key = `${Math.ceil(m.timeLeft)}|${m.scores.join(",")}|${mySquad}`;
+    if (key === this.keys.bar) return;
+    this.keys.bar = key;
+    const chip = (i: number): string => `<span class="sq ${i === mySquad ? "mine" : ""}" style="--c:${SQUAD_CSS[i]}">${m.scores[i]}</span>`;
+    const half = Math.ceil(m.scores.length / 2);
+    const left = m.scores.slice(0, half).map((_, i) => chip(i)).join("");
+    const right = m.scores.slice(half).map((_, i) => chip(half + i)).join("");
+    // the clock sits between the squads' chips; "first to 5" under it
+    this.bar.innerHTML = `${left}<span class="clock ${m.timeLeft <= 60 ? "low" : ""}">${fmtTime(m.timeLeft)}<small>FIRST TO ${MATCH.scoreToWin}</small></span>${right}`;
+  }
+
+  /** The line under the scores: what to do now, and the terminal warning (GDD §3: 15 s before it moves). */
+  setObjective(text: string, warn: string): void {
+    const key = `${text}|${warn}`;
+    if (key === this.keys.obj) return;
+    this.keys.obj = key;
+    this.obj.innerHTML = `<div class="t"></div><div class="w"></div>`;
+    this.obj.querySelector(".t")!.textContent = text;
+    this.obj.querySelector(".w")!.textContent = warn;
+  }
+
+  /** Progress bar under the crosshair: pickup or upload. null = hidden. */
+  setProgress(p: { label: string; frac: number; bad: boolean } | null): void {
+    const key = p ? `${p.label}|${p.frac.toFixed(2)}|${p.bad}` : "";
+    if (key === this.keys.prog) return;
+    this.keys.prog = key;
+    this.prog.hidden = !p;
+    if (!p) return;
+    this.prog.className = `mprog ${p.bad ? "bad" : ""}`;
+    this.prog.innerHTML = `<div class="l">${p.label}</div><div class="b"><i style="width:${(Math.min(1, p.frac) * 100).toFixed(0)}%"></i></div>`;
+  }
+
+  setPrompt(text: string): void {
+    if (text === this.keys.prompt) return;
+    this.keys.prompt = text;
+    this.prompt.hidden = !text;
+    this.prompt.innerHTML = text ? `<b>E</b> ${text}` : "";
+  }
+
+  setMarkers(list: MarkerIn[]): void {
+    while (this.pool.length < list.length) {
+      const d = el("div", "mk");
+      d.innerHTML = `<i></i><span></span>`;
+      this.marks.append(d);
+      this.pool.push(d);
+    }
+    this.pool.forEach((d, i) => {
+      const m = list[i];
+      d.hidden = !m;
+      if (!m) return;
+      d.className = `mk ${m.kind}`;
+      d.style.transform = `translate(${m.x.toFixed(0)}px, ${m.y.toFixed(0)}px)`;
+      const text = `${m.label} ${Math.round(m.dist)}m`;
+      const span = d.lastElementChild!;
+      if (span.textContent !== text) span.textContent = text;
+    });
+  }
+
+  get markerCount(): number {
+    return this.pool.filter((d) => !d.hidden).length;
+  }
+
+  /** One objective message (pickup, drop, extraction, new core, terminal moved), 4 s. */
+  addFeed(text: string, squad: number, mine: boolean): void {
+    this.feedCount++;
+    const row = el("div", mine ? "mine" : "");
+    row.style.setProperty("--c", SQUAD_CSS[squad] ?? "#e8edf2");
+    row.textContent = text;
+    this.feed.append(row);
+    while (this.feed.children.length > 3) this.feed.firstElementChild!.remove();
+    setTimeout(() => row.remove(), 4000);
+  }
+
+  /** Match-end results. null = hidden. */
+  setResults(r: { winner: number; mySquad: number; scores: number[]; rows: ResultRow[] } | null): void {
+    const key = r ? JSON.stringify(r) : "";
+    if (key === this.keys.results) return;
+    this.keys.results = key;
+    this.results.hidden = !r;
+    if (!r) return;
+    const title = r.winner < 0 ? "DRAW" : r.winner === r.mySquad ? "YOUR SQUAD WINS" : `SQUAD ${SQUAD_NAMES[r.winner]} WINS`;
+    const rows = [...r.rows].sort((a, b) => r.scores[b.squad]! - r.scores[a.squad]! || a.squad - b.squad || b.extractions - a.extractions || b.kills - a.kills);
+    this.results.innerHTML = `
+      <div class="panel">
+        <div class="rt ${r.winner === r.mySquad ? "win" : ""}">${title}</div>
+        <div class="rs">${r.scores.map((s, i) => `<span style="--c:${SQUAD_CSS[i]}">${SQUAD_NAMES[i]} ${s}</span>`).join("")}</div>
+        <table><thead><tr><th></th><th>K</th><th>D</th><th>CORES</th><th>EXTRACTED</th><th>STOPPED</th></tr></thead><tbody></tbody></table>
+        <button class="play again">PLAY AGAIN</button>
+      </div>`;
+    const body = this.results.querySelector("tbody")!;
+    for (const x of rows) {
+      const tr = el("tr", x.me ? "me" : "");
+      tr.style.setProperty("--c", SQUAD_CSS[x.squad] ?? "#fff");
+      const name = el("td", "n");
+      name.textContent = x.name;
+      tr.append(name);
+      for (const v of [x.kills, x.deaths, x.pickups, x.extractions, x.stopped]) tr.append(Object.assign(document.createElement("td"), { textContent: String(v) }));
+      body.append(tr);
+    }
+  }
+
+  get resultsVisible(): boolean {
+    return !this.results.hidden;
+  }
+}

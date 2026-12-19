@@ -5,6 +5,8 @@ import {
   BTN,
   BTN_ABILITY,
   BTN_COMBAT,
+  BTN_INTERACT,
+  MATCH,
   PHANTOM,
   QUIET_STEP_RADIUS,
   SCAN,
@@ -21,6 +23,7 @@ import type { GameMap } from "../../map/types.js";
 import { trace } from "../combat.js";
 import { eyeHeight, type PlayerInput } from "../movement.js";
 import type { AbilityEvent, SimPlayer, SoundEvent } from "../world.js";
+import type { Match } from "../match.js";
 import { coverDir, findPath, flatWalkable, nearestNode, type NavGraph } from "./nav.js";
 
 /** Anything a bot can see as a person: a player or a phantom (it can't tell them apart until a ripple or a scan). */
@@ -45,9 +48,17 @@ export interface BotView {
   /** Scan Pulse marks since last tick (each is only for its `owner`, like on a player's screen). */
   marks: readonly ScanMark[];
   squadOf(id: number): number | undefined;
+  /**
+   * The BLACKSITE match (B6a), or null. A bot reads only what a player's HUD shows: cores on the floor,
+   * its own and its teammates' carried cores, how many cores enemies carry (not where), and the terminals.
+   */
+  match: Match | null;
 }
 
-export type BotState = "roam" | "investigate" | "fight" | "retreat";
+export type BotState = "roam" | "investigate" | "fight" | "retreat" | "objective";
+
+/** Objective roles (B6a): carry a core to the terminal, fetch one, escort a carrying teammate, ambush the terminal. */
+export type BotRole = "carry" | "fetch" | "escort" | "ambush";
 
 /**
  * Bot brain (B5a, GDD §10). A small state machine: roam → investigate (a sound) → fight (something seen)
@@ -109,6 +120,13 @@ export interface BotBrain {
   scanArmed: boolean;
   /** Pending echoes a scan showed: an echo heard here later is known for what it is. */
   echoSpots: { x: number; y: number; z: number; until: number }[];
+  // objective (B6a)
+  role: BotRole | null;
+  /** Ticks until the objective is re-evaluated. */
+  roleIn: number;
+  /** Ambush spot near the terminal it was picked for. */
+  ambushNode: number;
+  ambushFor: number;
   // stuck detection
   stuckT: number;
   stuckX: number;
@@ -134,7 +152,7 @@ export function newBrain(level: BotLevel = "normal", style: BotStyle = "opportun
     coverWanted: false, coverSearched: false, coverNode: -1, coverFromX: 0, coverFromZ: 0, duckT: 0,
     soundPri: 0, soundAt: -1, lookT: 0, lookYaw: 0, alertAt: -1, alertX: 0, alertY: 0, alertZ: 0,
     retreated: false, holdT: 0, threatX: 0, threatY: 0, threatZ: 0,
-    scanArmed: false, echoSpots: [],
+    scanArmed: false, echoSpots: [], role: null, roleIn: 0, ambushNode: -1, ambushFor: -1,
     stuckT: 0, stuckX: 0, stuckZ: 0, stuckN: 0,
     fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, scanSaved: 0 },
   };
@@ -146,7 +164,7 @@ export function resetBrain(b: BotBrain): void {
   Object.assign(b, newBrain(level, style), { seq, stats });
 }
 
-const SOUND_RANK: Record<SoundKind, number> = { shot: 3, land: 2, step: 1, reload: 1 };
+const SOUND_RANK: Record<SoundKind, number> = { shot: 3, land: 2, step: 1, reload: 1, hum: 3 };
 /** Rank given to a hit from an unseen shooter or a scanned footstep, and to "where I last saw my target". */
 const RANK_HURT = 4;
 const RANK_LOST = 5;
@@ -205,6 +223,8 @@ function setState(b: BotBrain, s: BotState): void {
   b.coverNode = -1;
   b.coverSearched = false;
   b.scanArmed = false;
+  b.role = null;
+  b.roleIn = 0;
 }
 
 function investigate(p: SimPlayer, b: BotBrain, v: BotView, x: number, y: number, z: number, rank: number): void {
@@ -401,7 +421,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     const d = Math.hypot(s.x - m.x, s.y - m.y, s.z - m.z);
     if (d > radius) continue;
     b.stats.heard++;
-    if (s.echo) {
+    if (s.echo && s.kind !== "hum") { // a hum is always a residual: it marks a carrier's trail, not a fake
       if (b.echoSpots.some((e) => Math.hypot(e.x - s.x, e.y - s.y, e.z - s.z) < 1.5)) {
         b.stats.discerned++;
         b.stats.scanSaved++;
@@ -423,6 +443,8 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
 
   // ---- state transitions
   const hurtNow = b.alertAt >= 0 && tick - b.alertAt <= 1;
+  // in a match, sounds across the map don't pull bots off the objective (or it plays as a deathmatch)
+  const inMatch = !!v.match && !v.match.over;
   if (!b.retreated && p.hp < BOT.retreatHp && (target || hurtNow)) {
     b.retreated = true;
     b.stats.retreats++;
@@ -437,7 +459,12 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       b.stats.phantoms++;
     }
   }
-  if (b.state !== "retreat") {
+  if (p.move.carrying && b.state !== "retreat" && b.state !== "objective") setState(b, "objective");
+  // a bot about to grab a core commits to it: 1.5 s of holding E beats chasing whoever shows up
+  const grabbing = b.state === "objective" && b.role === "fetch" && Math.hypot(b.goalX - m.x, b.goalZ - m.z) < BOT.commitFetch && Math.abs(b.goalY - m.y) < 1.2;
+  if (b.state === "objective" && (p.move.carrying || grabbing)) {
+    // a carrier delivers: it shoots what it sees on the way, but doesn't stop to fight or chase sounds
+  } else if (b.state !== "retreat") {
     const holding = b.state === "fight" && b.coverNode >= 0 && b.target !== 0; // ducked behind cover: still in the fight
     if (target) {
       if (b.state !== "fight") {
@@ -449,9 +476,9 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     else if (hurtNow && b.state !== "fight") investigate(p, b, v, b.alertX, b.alertY, b.alertZ, RANK_HURT);
     else if (stepMark && b.state !== "fight" && (b.state !== "investigate" || Math.hypot(b.goalX - stepMark.x, b.goalZ - stepMark.z) > 2)) {
       investigate(p, b, v, stepMark.x, stepMark.y, stepMark.z, RANK_HURT);
-    } else if (heard && b.state !== "fight") {
+    } else if (heard && b.state !== "fight" && (!inMatch || heardD < BOT.matchHearing)) {
       const stale = tick - b.soundAt > BOT.soundStale / TICK_DT;
-      if (b.state === "roam" || heardRank >= b.soundPri || stale) investigate(p, b, v, heard.x, heard.y, heard.z, heardRank);
+      if (b.state === "roam" || b.state === "objective" || heardRank >= b.soundPri || stale) investigate(p, b, v, heard.x, heard.y, heard.z, heardRank);
     }
   }
 
@@ -487,7 +514,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   }
 
   // ---- aim and shoot whatever is in sight (fight, or a cornered retreat)
-  const shootBack = target && (b.state === "fight" || Math.hypot(target.move.x - ex, target.move.z - ez) < 10);
+  const shootBack = target && (b.state === "fight" || b.state === "objective" || Math.hypot(target.move.x - ex, target.move.z - ez) < 10);
   if (target && shootBack) {
     b.trackT += TICK_DT;
     b.reaction -= TICK_DT;
@@ -534,8 +561,14 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       b.holdT += TICK_DT;
       if (!shootBack) wantYaw = yawToward(b.threatX - m.x, b.threatZ - m.z);
       if (mag < def.mag && gun.reload === 0 && !(gun.prevButtons & BTN_COMBAT.RELOAD)) buttons |= BTN_COMBAT.RELOAD;
-      if (b.holdT > BOT.retreatHold * S.hold && gun.reload === 0) investigate(p, b, v, b.threatX, b.threatY, b.threatZ, RANK_HURT);
+      if (b.holdT > BOT.retreatHold * S.hold && gun.reload === 0) {
+        if (p.move.carrying) setState(b, "objective");
+        else if (v.match && !v.match.over) setState(b, "roam"); // back to the objective (or roaming, by personality)
+        else investigate(p, b, v, b.threatX, b.threatY, b.threatZ, RANK_HURT);
+      }
     }
+  } else if (b.state === "investigate" && v.match && !v.match.over && tick - b.soundAt > BOT.matchInvestigate / TICK_DT) {
+    setState(b, "roam"); // in a match, a look is short: then back to the objective
   } else if (b.state === "investigate") {
     dir = follow(p, b, v);
     const toGoal = Math.hypot(b.goalX - m.x, b.goalZ - m.z);
@@ -554,8 +587,15 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       wantYaw = b.lookYaw + Math.sin(b.lookT * 2.2) * 1.3;
       if (b.lookT > BOT.lookAround * S.look) setState(b, "roam");
     }
+  } else if (b.state === "objective") {
+    const r = objective(p, b, v);
+    dir = r.dir;
+    buttons |= r.buttons;
+    if (r.yaw !== null && !shootBack) wantYaw = r.yaw;
   } else if (b.state === "roam") {
-    if (!b.hasGoal) pickRoamGoal(p, b, v);
+    // in a match, the personality decides how often a free bot plays the objective instead of roaming
+    if (!b.hasGoal && v.match && !v.match.over && hash01(p.id, tick, 24) < BOT.matchObjective + (1 - BOT.matchObjective) * S.objective) setState(b, "objective");
+    else if (!b.hasGoal) pickRoamGoal(p, b, v);
     dir = follow(p, b, v);
     if (dir) {
       wantYaw = yawToward(dir[0], dir[1]);
@@ -616,6 +656,109 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   b.prevFire = (buttons & BTN_COMBAT.FIRE) !== 0;
   b.seq = Math.max(b.seq, p.lastSeq) + 1;
   return { seq: b.seq, moveX, moveZ, yaw: b.yaw, pitch: b.pitch, buttons, slot: 0 };
+}
+
+/**
+ * Pick the bot's role from the match state, like CTF team AI (TECH.md Sources): carrying → the terminal;
+ * a teammate carrying → escort it (or, by personality, go for the other core); a core on the floor → fetch it;
+ * enemies carrying → ambush the terminal they must use. Returns where to go, or null (nothing to do: roam).
+ */
+function chooseRole(p: SimPlayer, b: BotBrain, v: BotView, mt: Match): { x: number; y: number; z: number } | null {
+  if (mt.carried(p)) {
+    b.role = "carry";
+    return mt.activeTerminal;
+  }
+  const mates = mt.cores.filter((c) => c.state === "carried" && v.squadOf(c.carrier) === p.squad);
+  const free = mt.cores.filter((c) => c.state !== "carried");
+  const enemyCarries = mt.cores.some((c) => c.state === "carried" && v.squadOf(c.carrier) !== p.squad);
+  const mateCore = mates[0];
+  // stable per (bot, carried core): no flip-flopping between escort and fetch every second
+  if (mateCore && (free.length === 0 || hash01(p.id, mateCore.id, 47) < BOT_STYLE[b.style].escort)) {
+    const mate = v.bodies.find((o) => o.id === mateCore.carrier);
+    if (mate) {
+      b.role = "escort";
+      return mate.move;
+    }
+  }
+  if (free.length) {
+    let best = free[0]!;
+    for (const c of free) if (Math.hypot(c.x - p.move.x, c.y - p.move.y, c.z - p.move.z) < Math.hypot(best.x - p.move.x, best.y - p.move.y, best.z - p.move.z)) best = c;
+    b.role = "fetch";
+    return best;
+  }
+  if (enemyCarries) {
+    // the terminal they'll have to use when we get there
+    const idx = mt.nextTerminal >= 0 && mt.terminalT < 8 ? mt.nextTerminal : mt.terminal;
+    const n = ambushSpot(p, b, v, idx);
+    if (n >= 0) {
+      b.role = "ambush";
+      return { x: v.nav.x[n]!, y: v.nav.y[n]!, z: v.nav.z[n]! };
+    }
+  }
+  return null;
+}
+
+/** A node 5–9 steps from the terminal that can see it, picked per bot so a squad spreads out. */
+function ambushSpot(p: SimPlayer, b: BotBrain, v: BotView, terminal: number): number {
+  if (b.ambushFor === terminal && b.ambushNode >= 0) return b.ambushNode;
+  const t = v.map.terminals[terminal]!;
+  const g = v.nav;
+  const start = nearestNode(g, t.x, t.y, t.z, v.grid);
+  if (start < 0) return -1;
+  const cands: number[] = [];
+  bfs(v, start, 9, (c, d) => {
+    if (d >= 5 && cands.length < 12 && canSee(v.map, g.x[c]!, g.y[c]! + 1.62, g.z[c]!, t.x, t.y + 1, t.z)) cands.push(c);
+    return false;
+  });
+  b.ambushFor = terminal;
+  b.ambushNode = cands.length ? cands[Math.floor(hash01(p.id, terminal, 48) * cands.length)]! : start;
+  return b.ambushNode;
+}
+
+/** One tick of the objective state: walk to the role's goal, then hold E / wait for the upload / watch. */
+function objective(p: SimPlayer, b: BotBrain, v: BotView): { dir: [number, number] | null; buttons: number; yaw: number | null } {
+  const out: { dir: [number, number] | null; buttons: number; yaw: number | null } = { dir: null, buttons: 0, yaw: null };
+  const mt = v.match;
+  if (!mt || mt.over) {
+    setState(b, "roam");
+    return out;
+  }
+  const m = p.move;
+  if (b.roleIn-- <= 0) {
+    b.roleIn = Math.round(1 / TICK_DT); // re-think once a second
+    const goal = chooseRole(p, b, v, mt);
+    if (!goal) {
+      setState(b, "roam");
+      return out;
+    }
+    // re-plan only when the goal moved (an escort follows a moving teammate)
+    if (!b.hasGoal || Math.hypot(goal.x - b.goalX, goal.z - b.goalZ) > 1.5 || Math.abs(goal.y - b.goalY) > 1) goTo(p, b, v, goal.x, goal.y, goal.z);
+  }
+  const dx = b.goalX - m.x;
+  const dz = b.goalZ - m.z;
+  const toGoal = Math.hypot(dx, dz);
+  const sameFloor = Math.abs(b.goalY - m.y) < 1.2;
+  const reach = b.role === "escort" ? 3.5 : b.role === "fetch" ? MATCH.pickupRadius - 0.6 : b.role === "carry" ? MATCH.terminalRadius - 0.8 : 0.6;
+  if (!(sameFloor && toGoal < reach)) {
+    out.dir = follow(p, b, v);
+    // the path ends at the nearest node: walk the last bit straight
+    if (!out.dir && sameFloor && toGoal > 0.2) out.dir = [dx / toGoal, dz / toGoal];
+  }
+  if (out.dir) {
+    out.yaw = yawToward(out.dir[0], out.dir[1]);
+    b.lookT = 0;
+  } else {
+    if (b.role === "fetch") out.buttons |= BTN_INTERACT; // hold E on the core
+    if (b.lookT === 0) {
+      const t = mt.activeTerminal;
+      // an ambusher watches the terminal; a carrier uploading watches away from it, for whoever comes
+      b.lookYaw = b.role === "ambush" ? yawToward(t.x - m.x, t.z - m.z) : b.role === "carry" ? yawToward(m.x - t.x, m.z - t.z) : b.yaw;
+    }
+    b.lookT += TICK_DT;
+    out.yaw = b.lookYaw + Math.sin(b.lookT * 1.6) * (b.role === "ambush" ? 0.6 : 1.2);
+  }
+  if (BOT_STYLE[b.style].roamWalk && b.role !== "carry") out.buttons |= BTN.WALK; // patient bots move quietly
+  return out;
 }
 
 /** Somewhere worth walking to: a core site or terminal (share set by personality), otherwise any node on the map. */

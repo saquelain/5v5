@@ -49,6 +49,8 @@ export const BTN_ABILITY = {
   PHANTOM: 256, // Q
   SCAN: 512, // F
 } as const;
+/** E, held (not tapped): pick up a core (B6a). */
+export const BTN_INTERACT = 1024;
 
 export const MAX_HP = 100;
 export const ADS_MOVE_MULT = 0.65;
@@ -152,6 +154,14 @@ export const BOT = {
   /** A newer sound only replaces the one being investigated if it ranks at least as high, or this much later. */
   soundStale: 3,
   quietApproach: 12, // m: from here on an investigating bot walks (quiet steps)
+  /** In a match, a bot only goes to investigate sounds closer than this (m); hits always. */
+  matchHearing: 15,
+  /** In a match, an investigation gives up after this many seconds. */
+  matchInvestigate: 8,
+  /** a fetching bot this close (m) to its core stops for nothing: it shoots back and keeps holding E */
+  commitFetch: 6,
+  /** in a match a free bot plays the objective at least this often; the personality's `objective` share adds on top */
+  matchObjective: 0.5,
 } as const;
 
 export type BotLevel = "easy" | "normal" | "hard";
@@ -179,7 +189,7 @@ export interface BotStyleDef {
   phantomPerMin: number;
   /** Chance to Scan Pulse when it goes to investigate a sound. */
   scan: number;
-  /** Share of roam goals at core sites and terminals (the rest: anywhere). */
+  /** Share of roam goals at core sites and terminals (the rest: anywhere); in a match, the chance a free bot plays the objective. */
   objective: number;
   /** Extra rank for gunshots: it goes to other people's fights. */
   shotRank: number;
@@ -187,13 +197,15 @@ export interface BotStyleDef {
   backstab: number;
   /** Chance to jump when it changes strafe direction. */
   jumpy: number;
+  /** In a match (B6a): chance to escort a carrying teammate rather than go for another core. */
+  escort: number;
 }
 export const BOT_STYLE: Record<BotStyle, BotStyleDef> = {
-  aggressive: { push: 6, cover: 0.1, hold: 0.6, look: 0.6, quiet: false, roamWalk: false, fakeRetreat: 0.3, phantomPerMin: 0, scan: 0.15, objective: 0.4, shotRank: 1, backstab: 0, jumpy: 0.1 },
-  defensive: { push: 30, cover: 0.9, hold: 1.6, look: 2, quiet: true, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 0, scan: 0.5, objective: 0.9, shotRank: 0, backstab: 0, jumpy: 0 },
-  patient: { push: 30, cover: 0.7, hold: 1.4, look: 3, quiet: true, roamWalk: true, fakeRetreat: 0.2, phantomPerMin: 0, scan: 0.7, objective: 0.5, shotRank: 0, backstab: 0.2, jumpy: 0 },
-  opportunist: { push: 14, cover: 0.5, hold: 1, look: 1, quiet: true, roamWalk: false, fakeRetreat: 0.5, phantomPerMin: 0, scan: 0.4, objective: 0.3, shotRank: 2, backstab: 0.5, jumpy: 0 },
-  chaotic: { push: 10, cover: 0.3, hold: 0.8, look: 0.7, quiet: false, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 2, scan: 0.3, objective: 0.5, shotRank: 0, backstab: 0, jumpy: 0.35 },
+  aggressive: { push: 6, cover: 0.1, hold: 0.6, look: 0.6, quiet: false, roamWalk: false, fakeRetreat: 0.3, phantomPerMin: 0, scan: 0.15, objective: 0.4, shotRank: 1, backstab: 0, jumpy: 0.1, escort: 0.2 },
+  defensive: { push: 30, cover: 0.9, hold: 1.6, look: 2, quiet: true, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 0, scan: 0.5, objective: 0.9, shotRank: 0, backstab: 0, jumpy: 0, escort: 0.8 },
+  patient: { push: 30, cover: 0.7, hold: 1.4, look: 3, quiet: true, roamWalk: true, fakeRetreat: 0.2, phantomPerMin: 0, scan: 0.7, objective: 0.5, shotRank: 0, backstab: 0.2, jumpy: 0, escort: 0.6 },
+  opportunist: { push: 14, cover: 0.5, hold: 1, look: 1, quiet: true, roamWalk: false, fakeRetreat: 0.5, phantomPerMin: 0, scan: 0.4, objective: 0.3, shotRank: 2, backstab: 0.5, jumpy: 0, escort: 0.3 },
+  chaotic: { push: 10, cover: 0.3, hold: 0.8, look: 0.7, quiet: false, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 2, scan: 0.3, objective: 0.5, shotRank: 0, backstab: 0, jumpy: 0.35, escort: 0.4 },
 };
 /**
  * Difficulty (GDD §10): reaction 200–450 ms across the levels, aim error, and how often a bot
@@ -207,13 +219,14 @@ export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimError
 };
 
 // ---------------------------------------------------------------- B4a sound + residual echoes (GDD §4.1, TECH.md tiers)
-export type SoundKind = "shot" | "step" | "land" | "reload";
+export type SoundKind = "shot" | "step" | "land" | "reload" | "hum";
 /** Hearing radius (m) of the real sound and of its residual echo. */
 export const SOUND: Record<SoundKind, { real: number; echo: number }> = {
   shot: { real: 60, echo: 45 },
   step: { real: 18, echo: 13 },
   land: { real: 15, echo: 11 },
   reload: { real: 8, echo: 6 },
+  hum: { real: 22, echo: 22 }, // the core hum only ever plays as a residual (TECH.md tiers)
 };
 /** Walking (Z) and crouching: a 4 m step, no residual. */
 export const QUIET_STEP_RADIUS = 4;
@@ -246,3 +259,20 @@ export const SCAN = {
   /** Pending echoes closer together than this are shown as one mark. */
   mergeDist: 1,
 };
+
+// ---------------------------------------------------------------- B6a BLACKSITE mode (GDD §2, §3)
+export const MATCH = {
+  time: 420, // s (7 min)
+  scoreToWin: 5,
+  cores: 2, // live at once, at 2 of the 6 core sites
+  coreRespawn: 20, // s after an extraction
+  pickupTime: 1.5, // s holding E
+  pickupRadius: 2, // m
+  carrierSpeed: 0.85, // × run speed, and no sprint
+  humEvery: 2, // s between core-hum residuals
+  terminalEvery: 90, // s before the active terminal moves
+  terminalWarn: 15, // s of warning before it moves
+  uploadTime: 4, // s standing at the terminal
+  terminalRadius: 2.5, // m
+  contestRadius: 4, // m: an enemy this close pauses the upload
+} as const;

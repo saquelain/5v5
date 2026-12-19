@@ -1,4 +1,4 @@
-import { BTN, BTN_ABILITY, BTN_COMBAT } from "@echo/shared";
+import { BTN, BTN_ABILITY, BTN_COMBAT, BTN_INTERACT } from "@echo/shared";
 
 /** Default bindings (KeyboardEvent.code). Rebinding UI comes in B9. Ctrl is avoided: Ctrl+W closes the tab. */
 export const BINDINGS = {
@@ -16,6 +16,7 @@ export const BINDINGS = {
   cyclePrimary: ["KeyT"],
   phantom: ["KeyQ"],
   scan: ["KeyF"],
+  interact: ["KeyE"],
   debug: ["F3"],
 } as const;
 
@@ -151,6 +152,7 @@ export class Input {
     if (this.heldOrTapped("cyclePrimary")) b |= BTN_COMBAT.CYCLE_PRIMARY;
     if (this.heldOrTapped("phantom")) b |= BTN_ABILITY.PHANTOM;
     if (this.heldOrTapped("scan")) b |= BTN_ABILITY.SCAN;
+    if (this.held("interact")) b |= BTN_INTERACT; // held, not latched: a pickup is a 1.5 s hold
     this.tapLatch.clear();
     return b;
   }

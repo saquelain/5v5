@@ -7,11 +7,14 @@ export interface BodySnap {
   name: string;
   squad: number;
   alive: boolean;
-  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean };
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying?: boolean };
 }
 
 /** Squad colours. Squad 0 is always the local player's squad in the offline host. */
 export const SQUAD_COLORS = [0x3ff2dc, 0xff7a3a, 0xe04aff, 0xffd23f];
+
+/** Data Core look (placeholder): a bright cold-white glow, so a carrier is easy to spot. */
+export const CORE_MAT = new THREE.MeshBasicMaterial({ color: 0xdff8ff });
 
 interface Pose {
   x: number;
@@ -27,6 +30,8 @@ interface Op {
   body: THREE.Mesh;
   head: THREE.Mesh;
   tag: THREE.Sprite | null;
+  /** PLACEHOLDER Data Core on the back while carrying (the user supplies the model: docs/ASSETS.md). */
+  pack: THREE.Mesh;
   crouched: boolean;
   prev: Pose;
   cur: Pose;
@@ -93,7 +98,10 @@ export class OperativeView {
     band.position.y = hb.body.maxY * 0.7;
     const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.6), new THREE.MeshLambertMaterial({ color: 0x23272d }));
     gun.position.set(0.22, hb.body.maxY * 0.78, -0.35);
-    group.add(body, head, visor, band, gun);
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT);
+    pack.position.set(0, hb.body.maxY * 0.62, hb.body.maxZ + 0.13);
+    pack.visible = !!p.move.carrying;
+    group.add(body, head, visor, band, gun, pack);
     let tag: THREE.Sprite | null = null;
     if (p.squad === mySquad) {
       tag = nameTag(p.name, color);
@@ -102,7 +110,7 @@ export class OperativeView {
     }
     this.scene.add(group);
     const pose: Pose = { x: p.move.x, y: p.move.y, z: p.move.z, yaw: p.move.yaw, pitch: p.move.pitch, crouched: p.move.crouched };
-    return { group, body, head, tag, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
+    return { group, body, head, tag, pack, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
   }
 
   sync(players: BodySnap[], myId: number, mySquad: number, now: number): void {
@@ -132,6 +140,7 @@ export class OperativeView {
       if (!op.alive && p.alive) op.deadT = 0;
       op.alive = p.alive;
       op.snap = p;
+      op.pack.visible = !!p.move.carrying;
     }
     for (const [id, op] of this.ops) {
       if (!seen.has(id)) {

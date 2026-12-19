@@ -36,6 +36,7 @@ import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js
 import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanMark } from "./bots/brain.js";
 import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
+import { Match, type MatchEvent, type MatchHost } from "./match.js";
 
 export interface SimPlayer {
   id: number;
@@ -62,6 +63,8 @@ export interface SimPlayer {
   steps: StepTracker;
   /** Phantom + Scan Pulse charges and the 6 s history (B4b). */
   abil: Abilities;
+  /** Where this player last stood on the ground: a dropped core lands here (B6a). */
+  lastGround: { x: number; y: number; z: number };
   /** Last input seq applied: the client reconciles from here. */
   lastSeq: number;
   inputs: PlayerInput[];
@@ -98,7 +101,8 @@ export type SimEvent =
    * `quiet` = a walking/crouching step (4 m, no residual). Hearing radius per kind: SOUND in constants.
    */
   | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null }
-  | AbilityEvent;
+  | AbilityEvent
+  | MatchEvent;
 
 export type SoundEvent = Extract<SimEvent, { e: "sound" }>;
 
@@ -121,7 +125,7 @@ export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, g
  * The one authoritative simulation (TECH.md). Runs in a Web Worker offline and in Node online.
  * No DOM, no Node APIs, no wall-clock time: the host calls step() at TICK_RATE.
  */
-export class World {
+export class World implements MatchHost {
   readonly grid: BoxGrid;
   tick = 0;
   readonly players = new Map<number, SimPlayer>();
@@ -140,12 +144,15 @@ export class World {
   /** Events since the host last drained them (sent with the next snapshot). */
   events: SimEvent[] = [];
   private nextId = 1;
+  /** The BLACKSITE match (B6a), or null for free play (range, tests). */
+  readonly match: Match | null;
 
   constructor(
     readonly map: GameMap,
-    opts: { practice?: boolean } = {},
+    opts: { practice?: boolean; match?: boolean; seed?: number } = {},
   ) {
     this.grid = new BoxGrid(map.boxes);
+    this.match = opts.match ? new Match(map, opts.seed ?? 1) : null;
     if (opts.practice) {
       for (const def of PRACTICE_DUMMIES) {
         this.dummies.push({ id: 1000 + this.dummies.length, kind: "dummy", x: def.x, y: def.y, z: def.z, crouched: !!def.crouched, alive: true, hp: MAX_HP, respawn: 0, def });
@@ -174,6 +181,7 @@ export class World {
       killedBy: 0,
       steps: newStepTracker(),
       abil: newAbilities(),
+      lastGround: { x: sp.x, y: sp.y, z: sp.z },
       lastSeq: 0,
       inputs: [],
     };
@@ -195,6 +203,8 @@ export class World {
   }
 
   removePlayer(id: number): void {
+    const p = this.players.get(id);
+    if (p && this.match) this.match.drop(this, p, p.lastGround);
     this.players.delete(id);
     this.brains.delete(id);
   }
@@ -205,7 +215,26 @@ export class World {
     p.inputs.push(input);
   }
 
+  /** MatchHost: report a match event. */
+  emit(ev: MatchEvent): void {
+    this.events.push(ev);
+  }
+
+  /** MatchHost: a core-hum residual where the carrier is (recorded, so the carrier's phantom hums too). */
+  hum(p: SimPlayer): void {
+    this.sound(p.id, "hum", p.move.x, p.move.y, p.move.z, false, null, p.abil.tickSounds);
+  }
+
   step(): void {
+    if (this.match?.over) {
+      // Match over: everyone is frozen, but inputs are still used up so clients' pending lists drain.
+      for (const p of this.players.values()) {
+        for (const input of p.inputs) p.lastSeq = Math.max(p.lastSeq, input.seq);
+        p.inputs.length = 0;
+      }
+      this.tick++;
+      return;
+    }
     this.stepDummies();
     this.replayResiduals();
     this.stepPhantoms();
@@ -219,6 +248,7 @@ export class World {
         sounds: this.audible,
         marks: this.marks,
         squadOf: (id: number) => this.players.get(id)?.squad,
+        match: this.match,
       };
       for (const [id, brain] of this.brains) {
         const p = this.players.get(id);
@@ -273,11 +303,13 @@ export class World {
       }
       // ---- history (one sample per tick), then abilities: Q replays up to and including this tick
       const m = p.move;
-      p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, sounds: p.abil.tickSounds });
+      if (m.onGround) Object.assign(p.lastGround, { x: m.x, y: m.y, z: m.z });
+      p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: m.carrying, sounds: p.abil.tickSounds });
       p.abil.tickSounds = [];
       if (pressed & BTN_ABILITY.PHANTOM && usePhantomCharge(p.abil)) this.spawnPhantom(p);
       if (pressed & BTN_ABILITY.SCAN && useScanCharge(p.abil)) this.scanPulse(p);
     }
+    this.match?.step(this);
     this.tick++;
   }
 
@@ -293,7 +325,7 @@ export class World {
       samples,
       i: -1, // stepPhantoms moves it to sample 0 at the start of the next tick
       alive: true,
-      move: { x: first.x, y: first.y, z: first.z, yaw: first.yaw, pitch: first.pitch, crouched: first.crouched },
+      move: { x: first.x, y: first.y, z: first.z, yaw: first.yaw, pitch: first.pitch, crouched: first.crouched, carrying: first.carrying },
     });
   }
 
@@ -304,7 +336,7 @@ export class World {
       ph.i++;
       const s = ph.samples[ph.i];
       if (!s) continue; // played out: gone
-      Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched });
+      Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched, carrying: s.carrying });
       for (const r of s.sounds) {
         this.sound(ph.owner, r.kind, r.x, r.y, r.z, r.quiet, r.weapon, null, null, true);
         if (r.kind === "shot" && r.dir && r.weapon) {
@@ -361,6 +393,10 @@ export class World {
       victim.deaths++;
       victim.killedBy = attacker?.id ?? 0;
       victim.inputs.length = 0;
+      if (this.match) {
+        this.match.onKill(victim, attacker);
+        this.match.drop(this, victim, victim.lastGround);
+      }
       if (attacker && attacker !== victim) attacker.kills++;
       this.events.push({ e: "kill", killer: attacker?.id ?? 0, victim: victim.id, weapon, head });
     }
@@ -384,8 +420,11 @@ export class World {
     fromPhantom = false,
   ): void {
     const ev: SoundEvent = { e: "sound", kind, owner, x, y, z, echo: false, quiet, weapon };
-    this.events.push(ev);
-    this.audible.push(ev);
+    // the core hum is only ever heard as its residual (a trail), never live (TECH.md tiers)
+    if (kind !== "hum") {
+      this.events.push(ev);
+      this.audible.push(ev);
+    }
     if (!quiet) this.residuals.push({ at: echoTick(owner, kind, this.tick), ev: { ...ev, echo: true } });
     rec?.push({ kind, x, y, z, quiet, weapon, dir });
     // Scan Pulse: real, audible footsteps of other players near an active scanner get a white outline

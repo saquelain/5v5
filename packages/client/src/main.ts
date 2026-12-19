@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {
   BLACKSITE,
   BoxGrid,
+  MATCH,
   PLAYER,
   TICK_DT,
   WEAPONS,
@@ -12,11 +13,13 @@ import {
   zoneAt,
   type BotLevel,
   type LocalMode,
+  type MatchSnap,
   PHANTOM,
   SCAN,
   type PhantomSnap,
   type PlayerSnap,
   type ServerMsg,
+  type SimEvent,
   type SoundEvent,
   type Shot,
   type Target,
@@ -31,7 +34,9 @@ import { buildMapMeshes } from "./render/mapMesh";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
+import { ObjectiveView } from "./render/objective";
 import { Hud } from "./ui/hud";
+import { MatchHud, SQUAD_NAMES, type MarkerIn } from "./ui/matchHud";
 
 const map = BLACKSITE;
 const grid = new BoxGrid(map.boxes); // the client predicts against the same collision data as the authority
@@ -75,6 +80,7 @@ const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
 const echoFx = new EchoFx(scene);
+const objectiveView = new ObjectiveView(scene, map);
 const sfx = new Sfx();
 
 window.addEventListener("resize", () => {
@@ -87,11 +93,17 @@ window.addEventListener("resize", () => {
 // ---------------------------------------------------------------- input + HUD
 const input = new Input(renderer.domElement);
 let active = false;
-const hud = new Hud(document.body, () => {
+function enterGame(): void {
   active = true;
   hud.showOverlay(false);
   sfx.unlock();
   input.requestLock();
+}
+const hud = new Hud(document.body, enterGame);
+/** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
+const matchHud = new MatchHud(hud.root, () => {
+  transport.send({ t: "join", name: "Operative", mode, bots: botLevel });
+  enterGame();
 });
 const params = new URLSearchParams(location.search);
 const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
@@ -100,12 +112,12 @@ const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l =
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `Skirmish: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
+    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
 );
 input.onLockChange = (locked) => {
   if (!locked) {
     active = false;
-    hud.showOverlay(true, true);
+    if (!match?.over) hud.showOverlay(true, true); // after the match the results panel is the menu
   }
 };
 
@@ -130,18 +142,35 @@ let respawns = 0;
 let damageTaken = 0;
 let killsSeen = 0;
 let deathPos = { x: 0, y: 0, z: 0 };
+/** BLACKSITE match state from the last snapshot (null in the practice range). */
+let match: MatchSnap | null = null;
+let matchesPlayed = 0;
+const coreEvents: Record<string, number> = { spawn: 0, pickup: 0, drop: 0, extract: 0, warn: 0, move: 0 };
+const coreLog: string[] = [];
 const remoteFrom = new THREE.Vector3();
 const remoteTo = new THREE.Vector3();
 
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
+    if (myId) {
+      // a new match (Play again): forget the old one, the next snapshot sets everything up again
+      me = null;
+      mySnap = null;
+      match = null;
+      matchHud.setResults(null);
+      operatives.sync([], -1, 0, performance.now());
+      phantoms = [];
+    }
     myId = msg.id;
+    matchesPlayed++;
   } else if (msg.t === "snapshot") {
     const now = performance.now();
     lastServerTick = msg.tick;
     targets = msg.targets;
     players = msg.players;
     phantoms = msg.phantoms;
+    match = msg.match;
+    objectiveView.sync(match);
     dummyView.sync(targets);
     for (const p of msg.players) {
       names.set(p.id, p.name);
@@ -157,7 +186,7 @@ transport.onMessage((msg: ServerMsg) => {
         name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
         squad: ph.squad,
         alive: true,
-        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched },
+        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying },
       })),
     ];
     operatives.sync(bodies, myId, snap.squad, now);
@@ -228,6 +257,14 @@ transport.onMessage((msg: ServerMsg) => {
       } else if (ev.e === "scanMark" && ev.owner === myId) {
         scanMarks++;
         echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : SCAN.duration);
+      } else if (ev.e === "core" || ev.e === "terminal") {
+        coreEvents[ev.action] = (coreEvents[ev.action] ?? 0) + 1;
+        coreLog.push(ev.e === "core" ? `${ev.action}:${ev.player === myId ? "me" : ev.player}` : `${ev.action}:t${ev.terminal}`);
+        if (coreLog.length > 20) coreLog.shift();
+        objectiveFeed(ev);
+      } else if (ev.e === "matchEnd") {
+        document.exitPointerLock?.(); // free the mouse for the results panel
+        sfx.kill();
       } else if (ev.e === "kill") {
         killsSeen++;
         const killer = ev.killer ? (names.get(ev.killer) ?? "?") : "";
@@ -249,6 +286,33 @@ transport.onMessage((msg: ServerMsg) => {
   }
 });
 transport.send({ t: "join", name: "Operative", mode, bots: botLevel });
+matchHud.setVisible(mode === "skirmish");
+
+/** Name of the core site nearest a point (a new core spawns exactly on one). */
+function siteName(x: number, y: number, z: number): string {
+  let best = map.coreSites[0]!;
+  for (const c of map.coreSites) if (Math.hypot(c.x - x, c.y - y, c.z - z) < Math.hypot(best.x - x, best.y - y, best.z - z)) best = c;
+  return best.name ?? "a core site";
+}
+
+function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>): void {
+  if (ev.e === "terminal") {
+    if (ev.action === "move") {
+      matchHud.addFeed(`EXTRACTION MOVED TO ${(map.terminals[ev.terminal]?.name ?? "?").toUpperCase()}`, -1, false);
+      sfx.scan();
+    }
+    return;
+  }
+  const who = ev.player === myId ? "YOU" : (names.get(ev.player) ?? "?");
+  const mine = mySnap ? ev.squad === mySnap.squad : false;
+  if (ev.action === "spawn") matchHud.addFeed(`NEW CORE AT ${siteName(ev.x, ev.y, ev.z).toUpperCase()}`, -1, false);
+  else if (ev.action === "pickup") matchHud.addFeed(`${who} TOOK A CORE`, ev.squad, mine);
+  else if (ev.action === "drop") matchHud.addFeed(`${who} DROPPED A CORE`, ev.squad, mine);
+  else {
+    matchHud.addFeed(`${who} EXTRACTED: +1 ${SQUAD_NAMES[ev.squad] ?? ""}`, ev.squad, mine);
+    if (mine) sfx.kill();
+  }
+}
 
 // ---------------------------------------------------------------- world sounds + echoes (B4a, GDD §4.1)
 let soundEvents = 0;
@@ -275,7 +339,7 @@ function playWorldSound(ev: SoundEvent): void {
   const r = dist > 0.5 ? trace(map.boxes, [], -1, l.x, l.y, l.z, dx / dist, dy / dist, dz / dist, dist) : null;
   const occluded = !!r && r.t < dist - 0.3;
   if (!sfx.world(ev, dist, occluded)) return;
-  if (ev.kind === "shot") {
+  if (ev.kind === "shot" || ev.kind === "hum") {
     let a = camera.rotation.y - Math.atan2(-dx, -dz);
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
@@ -333,7 +397,7 @@ function frame(now: number): void {
   acc += dt;
   while (acc >= TICK_DT) {
     acc -= TICK_DT;
-    if (!me || (mySnap && !mySnap.alive)) continue; // dead: no inputs until the authority respawns us
+    if (!me || (mySnap && !mySnap.alive) || match?.over) continue; // dead or match over: no inputs
     const { moveX, moveZ } = active ? input.axes() : { moveX: 0, moveZ: 0 };
     const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() : 0, input.slot);
     transport.send({ t: "input", input: cmd });
@@ -421,7 +485,9 @@ function frame(now: number): void {
   dummyView.update(dt);
   operatives.update(dt, now);
   echoFx.update(dt, camera, (id) => operatives.view(id, now));
+  objectiveView.update(dt);
   if (mySnap) hud.setAbilities(mySnap, PHANTOM.charges, SCAN.charges);
+  if (match && mySnap) updateMatchHud(match, mySnap, s, now);
 
   hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
   renderer.info.reset();
@@ -447,6 +513,88 @@ function frame(now: number): void {
   }
 }
 requestAnimationFrame(frame);
+
+const proj = new THREE.Vector3();
+/** World point to screen px, pinned to the screen edge when off-screen or behind (so it still points the way). */
+function toScreen(x: number, y: number, z: number): { x: number; y: number } {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  proj.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+  const behind = proj.z > 0;
+  proj.applyMatrix4(camera.projectionMatrix);
+  let sx = behind ? -proj.x : proj.x;
+  let sy = behind ? -proj.y : proj.y;
+  // the edge box keeps clear of the score bar (top) and the health / ammo rows (bottom)
+  const X = 0.86;
+  const TOP = 0.8;
+  const BOT = 0.5;
+  if (behind || Math.abs(sx) > X || sy > TOP || sy < -BOT) {
+    // push it out along its direction to the edge box; behind the camera it sits on the bottom edge
+    const k = 1 / Math.max(Math.abs(sx) / X, sy > 0 ? sy / TOP : -sy / BOT, 1e-6);
+    sx *= k;
+    sy *= k;
+    if (behind) sy = -BOT;
+  }
+  return { x: ((sx + 1) / 2) * w, y: ((1 - sy) / 2) * h };
+}
+
+function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: number; z: number }, now: number): void {
+  matchHud.setBar(m, snap.squad);
+  const squadOf = (id: number): number => players.find((p) => p.id === id)?.squad ?? -1;
+  const myCore = m.cores.find((c) => c.state === "carried" && c.carrier === myId);
+  const term = map.terminals[m.terminal]!;
+  const mateCore = m.cores.find((c) => c.state === "carried" && c.carrier !== myId && squadOf(c.carrier) === snap.squad);
+  const enemyCarries = m.cores.some((c) => c.state === "carried" && squadOf(c.carrier) !== snap.squad);
+  const free = m.cores.some((c) => c.state !== "carried");
+  let text: string;
+  if (myCore) text = `YOU HAVE A CORE · EXTRACT AT ${(term.name ?? "TERMINAL").toUpperCase()}`;
+  else if (mateCore) text = `ESCORT ${names.get(mateCore.carrier) ?? "?"} TO ${(term.name ?? "TERMINAL").toUpperCase()}`;
+  else if (free) text = enemyCarries ? "STOP THE ENEMY CARRIER, OR GRAB A CORE" : "GRAB A DATA CORE";
+  else text = enemyCarries ? `STOP THE ENEMY CARRIER · THEY NEED ${(term.name ?? "TERMINAL").toUpperCase()}` : "NEXT CORE SOON";
+  const next = m.nextTerminal >= 0 ? map.terminals[m.nextTerminal] : null;
+  matchHud.setObjective(text, next ? `TERMINAL MOVES TO ${(next.name ?? "?").toUpperCase()} IN ${Math.ceil(m.terminalT)}s` : "");
+
+  // pickup / upload progress, and the hold-E prompt
+  if (snap.pickupT > 0) matchHud.setProgress({ label: "PICKING UP CORE", frac: snap.pickupT / MATCH.pickupTime, bad: false });
+  else if (myCore && (myCore.upload > 0 || myCore.contested)) matchHud.setProgress({ label: myCore.contested ? "CONTESTED: ENEMY NEARBY" : "UPLOADING", frac: myCore.upload / MATCH.uploadTime, bad: myCore.contested });
+  else matchHud.setProgress(null);
+  const nearCore = !myCore && snap.alive && m.cores.some((c) => c.state !== "carried" && Math.hypot(c.x - s.x, c.z - s.z) < MATCH.pickupRadius && Math.abs(c.y - s.y) < 1.5);
+  matchHud.setPrompt(nearCore && snap.pickupT === 0 && !m.over ? "HOLD TO PICK UP THE CORE" : "");
+
+  // markers: cores on the floor, the active terminal (and the next one once announced), a teammate carrying.
+  // An ENEMY carrier gets no marker: the core hum's echo trail is how you track them (GDD §3).
+  const eye = camera.position;
+  const list: MarkerIn[] = [];
+  const add = (kind: MarkerIn["kind"], label: string, x: number, y: number, z: number): void => {
+    const dist = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+    if (dist < 3.5 && kind !== "mate") return; // standing on it: the bar / prompt says the rest
+    const p = toScreen(x, y, z);
+    list.push({ kind, label, x: p.x, y: p.y, dist });
+  };
+  if (!m.over) {
+    for (const c of m.cores) if (c.state !== "carried") add("core", c.state === "dropped" ? "DROPPED CORE" : "CORE", c.x, c.y + 1.3, c.z);
+    add("terminal", myCore ? "EXTRACT" : "TERMINAL", term.x, term.y + 2, term.z);
+    if (next) add("next", "NEXT", next.x, next.y + 2, next.z);
+    if (mateCore) {
+      const v = operatives.view(mateCore.carrier, now);
+      if (v) add("mate", "ESCORT", v.x, v.y + 0.6, v.z);
+    }
+  }
+  matchHud.setMarkers(list);
+
+  if (m.over) {
+    const stats = new Map(m.stats.map((x) => [x.id, x]));
+    matchHud.setResults({
+      winner: m.winner,
+      mySquad: snap.squad,
+      scores: m.scores,
+      rows: players.map((p) => {
+        const st = stats.get(p.id);
+        return { name: p.name, squad: p.squad, kills: p.kills, deaths: p.deaths, pickups: st?.pickups ?? 0, extractions: st?.extractions ?? 0, stopped: st?.stopped ?? 0, me: p.id === myId };
+      }),
+    });
+  }
+}
 
 // Test/debug hook for the headless smoke test (scripts/smoke.cjs). Read-only except the debug camera.
 (window as unknown as { __echo: unknown }).__echo = {
@@ -482,6 +630,39 @@ requestAnimationFrame(frame);
     scanMarks,
     marksActive: echoFx.activeMarks,
   }),
+  match: () =>
+    match
+      ? {
+          timeLeft: match.timeLeft,
+          scores: [...match.scores],
+          over: match.over,
+          winner: match.winner,
+          terminal: match.terminal,
+          cores: match.cores.map((c) => ({ ...c })),
+          pickupT: mySnap?.pickupT ?? 0,
+          carrying: me?.move.carrying ?? false,
+          coreEvents: { ...coreEvents },
+          coreLog: [...coreLog],
+          matchesPlayed,
+          coresShown: objectiveView.coresShown,
+          markers: matchHud.markerCount,
+          feedRows: matchHud.feedCount,
+          objective: document.querySelector(".mobj")?.textContent ?? "",
+          bar: document.querySelector(".mbar")?.textContent ?? "",
+          progress: document.querySelector<HTMLElement>(".mprog")?.hidden === false ? (document.querySelector(".mprog")?.textContent ?? "") : "",
+          prompt: document.querySelector(".mprompt")?.textContent ?? "",
+          results: matchHud.resultsVisible,
+          overlay: !document.querySelector<HTMLElement>(".overlay")!.hidden,
+        }
+      : null,
+  /** Offline worker only: teleport the local player (the smoke test walks onto a core and a terminal). */
+  devTeleport: (x: number, y: number, z: number) => transport.send({ t: "dev", cmd: "teleport", x, y, z }),
+  /** Offline worker only: long spawn protection, so a smoke test standing on a core isn't shot by hard bots. */
+  devShield: () => transport.send({ t: "dev", cmd: "shield" }),
+  /** Offline worker only: end the match now (tests the results panel and Play again). */
+  devEndMatch: () => transport.send({ t: "dev", cmd: "endMatch" }),
+  terminalPos: () => (match ? map.terminals[match.terminal] : null),
+  playAgain: () => (document.querySelector(".results .again") as HTMLButtonElement | null)?.click(),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),

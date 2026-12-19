@@ -2,6 +2,7 @@ import type { BotLevel, BotStyle } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
+import type { Core, Match } from "../sim/match.js";
 import type { SimEvent, SimPlayer } from "../sim/world.js";
 
 /** Offline modes the worker host can run. */
@@ -12,7 +13,10 @@ export type ClientMsg =
   | { t: "join"; name: string; mode?: LocalMode; bots?: BotLevel }
   | { t: "input"; input: PlayerInput }
   /** Offline worker only (debug hook for tests): kill the local player. The online server ignores it. */
-  | { t: "dev"; cmd: "die" };
+  | { t: "dev"; cmd: "die" }
+  | { t: "dev"; cmd: "teleport"; x: number; y: number; z: number }
+  | { t: "dev"; cmd: "endMatch" }
+  | { t: "dev"; cmd: "shield" };
 
 export interface PlayerSnap {
   id: number;
@@ -35,6 +39,8 @@ export interface PlayerSnap {
   scanCharges: number;
   scanRecharge: number;
   scanT: number;
+  /** Seconds E has been held on a core (B6a pickup bar), 0 = not picking up. */
+  pickupT: number;
   move: MoveState;
   gun: GunState;
 }
@@ -54,6 +60,8 @@ export interface PhantomSnap {
   yaw: number;
   pitch: number;
   crouched: boolean;
+  /** Replays the core on its back if its owner carried one then (a phantom can't really carry). */
+  carrying: boolean;
 }
 
 export function snapPhantom(ph: Phantom): PhantomSnap {
@@ -61,7 +69,7 @@ export function snapPhantom(ph: Phantom): PhantomSnap {
 }
 
 /** Snapshot of a player. It references live sim state: serialize it at once (postMessage / encode). */
-export function snapPlayer(p: SimPlayer): PlayerSnap {
+export function snapPlayer(p: SimPlayer, match: Match | null = null): PlayerSnap {
   return {
     id: p.id,
     name: p.name,
@@ -81,6 +89,7 @@ export function snapPlayer(p: SimPlayer): PlayerSnap {
     scanCharges: p.abil.scanCharges,
     scanRecharge: p.abil.scanRecharge,
     scanT: p.abil.scanT,
+    pickupT: match?.pickup.get(p.id)?.t ?? 0,
     move: p.move,
     gun: p.gun,
   };
@@ -99,6 +108,37 @@ export interface TargetSnap {
 /** Messages from the authoritative sim to a client. */
 export type ServerMsg =
   | { t: "welcome"; id: number; tick: number; mapName: string }
-  | { t: "snapshot"; tick: number; players: PlayerSnap[]; phantoms: PhantomSnap[]; targets: TargetSnap[]; events: SimEvent[] };
+  | { t: "snapshot"; tick: number; players: PlayerSnap[]; phantoms: PhantomSnap[]; targets: TargetSnap[]; match: MatchSnap | null; events: SimEvent[] };
+
+/**
+ * BLACKSITE match state (B6a). Core positions on the floor are public (HUD markers); a carried core's
+ * position is the carrier's. B7 NOTE: send an enemy-carried core's position only when the carrier is visible.
+ */
+export interface MatchSnap {
+  timeLeft: number;
+  scores: number[];
+  cores: { id: number; state: Core["state"]; x: number; y: number; z: number; carrier: number; upload: number; contested: boolean }[];
+  terminal: number;
+  /** Where the terminal is about to move (-1 = not announced yet), and seconds until it does. */
+  nextTerminal: number;
+  terminalT: number;
+  over: boolean;
+  winner: number;
+  stats: { id: number; pickups: number; extractions: number; stopped: number }[];
+}
+
+export function snapMatch(m: Match): MatchSnap {
+  return {
+    timeLeft: m.timeLeft,
+    scores: [...m.scores],
+    cores: m.cores.map((c) => ({ id: c.id, state: c.state, x: c.x, y: c.y, z: c.z, carrier: c.carrier, upload: c.upload, contested: c.contested })),
+    terminal: m.terminal,
+    nextTerminal: m.nextTerminal,
+    terminalT: m.terminalT,
+    over: m.over,
+    winner: m.winner,
+    stats: [...m.stats].map(([id, s]) => ({ id, ...s })),
+  };
+}
 
 // B7 adds a binary codec (msgpackr) here. The worker uses structured clone, so no encoding is needed yet.

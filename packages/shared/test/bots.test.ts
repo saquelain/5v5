@@ -197,7 +197,7 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
       let n = 0;
       for (let t = 0; t < 400; t++) {
         const b = newBrain(level);
-        const view: BotView = { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [echo], marks: [], squadOf: () => 0 };
+        const view: BotView = { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [echo], marks: [], squadOf: () => 0, match: null };
         botThink(bot, b, view);
         expect(b.stats.fooled + b.stats.discerned).toBe(1);
         // a believed echo sends the bot to the spot; a recognised one changes nothing
@@ -222,7 +222,7 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
     const real: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, echo: false, quiet: false, weapon: "carbine" };
     for (let t = 0; t < 100; t++) {
       const b = newBrain("hard");
-      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], marks: [], squadOf: () => 0 });
+      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], marks: [], squadOf: () => 0, match: null });
       expect(b.state).toBe("investigate");
     }
   });
@@ -463,7 +463,7 @@ describe("bots use Phantom and Scan Pulse (B5b)", () => {
     const world = new World(BLACKSITE);
     const bot = world.addBot("Ear", 1, "easy", "patient");
     place(bot, 20, 0, 20, 0);
-    const view = (tick: number, sounds: SoundEvent[], marks: ScanMark[]): BotView => ({ map: BLACKSITE, grid: world.grid, nav: world.nav, tick, bodies: [], sounds, marks, squadOf: () => 0 });
+    const view = (tick: number, sounds: SoundEvent[], marks: ScanMark[]): BotView => ({ map: BLACKSITE, grid: world.grid, nav: world.nav, tick, bodies: [], sounds, marks, squadOf: () => 0, match: null });
     const b = newBrain("easy", "patient");
     botThink(bot, b, view(0, [], [
       { e: "scanMark", owner: bot.id, kind: "echo", id: 0, x: 10, y: 0, z: 20 },

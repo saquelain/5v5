@@ -1,5 +1,6 @@
 // Headless smoke test. Part 1 (practice range): walk, shoot a dummy, reload.
 // Part 2 (skirmish, ?bots=hard): 7 [BOT]s that move around, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
+// Part 3 (B6a): pick up a Data Core, extract it at the terminal, end the match → results → Play again.
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
 const { chromium } = require("playwright");
 
@@ -158,10 +159,81 @@ const { chromium } = require("playwright");
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
   const skirmishOk = overlayHard && skirmish.botStyles.length === 5 && !skirmish.botStyles.includes(null) && botsMoved >= 5 && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
-  const result = { abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  // ---- Part 3 (B6a): the BLACKSITE loop. Teleport (debug hook) onto a free core, hold E, carry it to the active
+  // terminal, upload, score; then end the match, check the results panel, and Play again in one click.
+  const m0 = await page.evaluate(() => window.__echo.match());
+  let pickedUp = false;
+  let extracted = false;
+  let sawPickupBar = "";
+  let sawUpload = "";
+  let carryHud = null;
+  for (let attempt = 0; attempt < 4 && !extracted; attempt++) {
+    await page.waitForFunction(() => window.__echo.combat().me.alive && window.__echo.match().cores.some((c) => c.state !== "carried"), null, { timeout: 30000 });
+    await page.evaluate(() => window.__echo.devShield()); // the test player never shoots back
+    const core = (await page.evaluate(() => window.__echo.match())).cores.find((c) => c.state !== "carried");
+    await page.evaluate((c) => window.__echo.devTeleport(c.x + 0.4, c.y + 0.05, c.z), core);
+    await page.waitForTimeout(250);
+    await page.keyboard.down("KeyE");
+    for (let t = 0; t < 30; t++) {
+      await page.waitForTimeout(100);
+      const mm = await page.evaluate(() => window.__echo.match());
+      if (mm.progress.includes("PICKING UP")) sawPickupBar = mm.progress;
+      if (mm.carrying) break;
+    }
+    await page.keyboard.up("KeyE");
+    const mc = await page.evaluate(() => window.__echo.match());
+    if (!mc.carrying) continue; // a bot got there first, or we died: try again
+    pickedUp = true;
+    carryHud = { objective: mc.objective, markers: mc.markers };
+    const scoreBefore = mc.scores[0];
+    const term = await page.evaluate(() => window.__echo.terminalPos());
+    await page.evaluate((t) => window.__echo.devTeleport(t.x + 0.6, t.y + 0.05, t.z), term);
+    if (shot) {
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: shot.replace(".png", "-carry.png") });
+    }
+    for (let t = 0; t < 120; t++) {
+      await page.waitForTimeout(100);
+      const mm = await page.evaluate(() => window.__echo.match());
+      if (mm.progress) sawUpload = mm.progress;
+      if (mm.scores[0] > scoreBefore) {
+        extracted = true;
+        break;
+      }
+      if (!mm.carrying) break; // killed on the terminal: go again
+    }
+  }
+  const mAfter = await page.evaluate(() => window.__echo.match());
+  await page.evaluate(() => window.__echo.devEndMatch());
+  await page.waitForFunction(() => window.__echo.match().results, null, { timeout: 5000 });
+  const ended = await page.evaluate(() => ({ m: window.__echo.match(), rows: document.querySelectorAll(".results tbody tr").length, title: document.querySelector(".results .rt").textContent }));
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-results.png") });
+  await page.evaluate(() => window.__echo.playAgain());
+  await page.waitForFunction(() => { const m = window.__echo.match(); return m && m.matchesPlayed === 2 && !m.over && window.__echo.ready; }, null, { timeout: 10000 });
+  await page.waitForTimeout(500);
+  const again = await page.evaluate(() => ({ m: window.__echo.match(), alive: window.__echo.combat().me.alive, players: window.__echo.combat().players.length }));
+  const matchRes = {
+    start: { bar: m0.bar, objective: m0.objective, markers: m0.markers, coresShown: m0.coresShown },
+    pickedUp,
+    sawPickupBar,
+    carryHud,
+    sawUpload,
+    extracted,
+    scores: mAfter.scores,
+    coreEvents: mAfter.coreEvents,
+    coreLog: mAfter.coreLog,
+    feedRows: mAfter.feedRows,
+    ended: { over: ended.m.over, results: ended.m.results, rows: ended.rows, title: ended.title, overlay: ended.m.overlay },
+    again: { matchesPlayed: again.m.matchesPlayed, timeLeft: +again.m.timeLeft.toFixed(1), scores: again.m.scores, results: again.m.results, alive: again.alive, players: again.players },
+  };
+  const matchOk =
+    m0.bar.includes("FIRST TO 5") && m0.markers >= 2 && pickedUp && sawPickupBar.includes("PICKING UP") && carryHud.objective.includes("YOU HAVE A CORE") && extracted &&
+    sawUpload.length > 0 && ended.m.over && ended.m.results && ended.rows === 8 && !ended.m.overlay && again.m.matchesPlayed === 2 && !again.m.results && again.m.timeLeft > 410 &&
+    again.m.scores.every((x) => x === 0) && again.players === 8;
+  const result = { match: matchRes, abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
-  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk;
+  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk && matchOk;
   console.log(ok ? "SMOKE OK" : "SMOKE FAIL");
   process.exit(ok ? 0 : 1);
 })();

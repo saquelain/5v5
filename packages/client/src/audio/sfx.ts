@@ -204,12 +204,13 @@ export class Sfx {
       if (ev.kind === "shot") this.gunshot(ev.weapon ?? "carbine");
       else if (ev.kind === "step") this.step(ev.quiet);
       else if (ev.kind === "land") this.land();
+      else if (ev.kind === "hum") this.hum();
       else this.magOut();
     } finally {
       this.route = null;
     }
     // longest voice: breacher tail 0.6 s, + the echo swell 0.18 s and comb ring-out
-    const life = (ev.kind === "shot" ? 0.9 : 0.4) + (ev.echo ? 0.3 : 0);
+    const life = (ev.kind === "shot" ? 0.9 : ev.kind === "hum" ? 0.7 : 0.4) + (ev.echo ? 0.3 : 0);
     setTimeout(() => {
       for (const n of nodes) n.disconnect();
       this.voicesActive--;
@@ -367,7 +368,14 @@ export class Sfx {
     this.tone(660, 0.3, 0.08, "sine", 0.05, 990);
   }
 
-  /** Scan Pulse: a sonar ping. */
+  /** Data Core hum (B6a): a low two-tone drone, only ever heard as a residual echo of a carrier's trail. */
+  hum(): void {
+    if (!this.ready) return;
+    this.tone(98, 0.55, 0.3, "sine", 0, 104);
+    this.tone(147, 0.5, 0.16, "triangle", 0.02, 155);
+  }
+
+    /** Scan Pulse: a sonar ping. */
   scan(): void {
     if (!this.ready) return;
     this.tone(1250, 0.5, 0.22, "sine", 0, 1180);

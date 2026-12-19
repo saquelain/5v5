@@ -33,7 +33,7 @@ export function footstep(t: StepTracker, before: Pick<MoveState, "x" | "z">, aft
   return loud ? "loud" : "quiet";
 }
 
-const KIND_SALT: Record<SoundKind, number> = { shot: 1, step: 2, land: 3, reload: 4 };
+const KIND_SALT: Record<SoundKind, number> = { shot: 1, step: 2, land: 3, reload: 4, hum: 5 };
 
 /** Replay tick of a residual made at `tick` (GDD §4.1). Deterministic; shared by a whole burst/run. */
 export function echoTick(owner: number, kind: SoundKind, tick: number): number {

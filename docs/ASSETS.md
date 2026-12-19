@@ -24,6 +24,8 @@
 | Sidewinder pistol (FP) | B2 | weapon rules above | placeholder | n/a |
 | Practice dummy | B2 range | ~1.8 m tall, origin at feet | placeholder | n/a |
 | Operative (default) | B3 other players and bots | operative rules above | **REQUESTED** (B3 uses hitbox-sized boxes with a squad-colour visor and band; needed by B5/B6 playtests) | n/a |
+| Data Core | B6a: the objective, on the floor and on a carrier's back | prop rules above; about 0.35 m cube-ish, must glow (an emissive part), readable at 30 m; origin at the bottom centre | **REQUESTED** (B6a uses a glowing white box, plus a box on the carrier's back) | n/a |
+| Extraction terminal | B6a: the 3 terminals (the active one lights up) | prop rules above, ≤ 1.5 m tall, with an emissive screen part the game can recolour | **REQUESTED** (B6a draws only a floor ring and a light beam) | n/a |
 | GHOST, SPECTRE, WRAITH | B10 | operative rules, distinct silhouettes (GDD §6) | not yet needed | n/a |
 
-Nothing is REQUESTED yet: the box placeholders are fine for playtesting the B2–B6 game loop. Claude will ask for the first models when a batch actually needs them (likely operatives in B3 or B5).
+REQUESTED now: the operative, the Data Core and the terminal. Placeholders stay until they arrive, and the game is playable without them.
