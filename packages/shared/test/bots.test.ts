@@ -6,15 +6,25 @@ import {
   TICK_DT,
   TICK_RATE,
   World,
+  PLAYER,
+  aabb,
   newMoveState,
   stepMovement,
+  BOT_STYLE,
+  BOT_STYLES,
   botThink,
+  flatWalkable,
+  navFor,
   buildNav,
   findPath,
   nearestNode,
   newBrain,
   trace,
+  type BotBrain,
   type BotLevel,
+  type BotStyle,
+  type BotStyleDef,
+  type ScanMark,
   type BotView,
   type PlayerInput,
   type SimEvent,
@@ -187,7 +197,7 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
       let n = 0;
       for (let t = 0; t < 400; t++) {
         const b = newBrain(level);
-        const view: BotView = { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [echo], squadOf: () => 0 };
+        const view: BotView = { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [echo], marks: [], squadOf: () => 0 };
         botThink(bot, b, view);
         expect(b.stats.fooled + b.stats.discerned).toBe(1);
         // a believed echo sends the bot to the spot; a recognised one changes nothing
@@ -212,7 +222,7 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
     const real: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, echo: false, quiet: false, weapon: "carbine" };
     for (let t = 0; t < 100; t++) {
       const b = newBrain("hard");
-      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], squadOf: () => 0 });
+      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], marks: [], squadOf: () => 0 });
       expect(b.state).toBe("investigate");
     }
   });
@@ -300,7 +310,7 @@ describe("bot skirmish", () => {
     return { world, events, travel };
   }
 
-  it("bots are tagged [BOT], fight across the map, never get stuck, and are deterministic", () => {
+  it("bots are tagged [BOT], fight across the map, never get stuck, use their kit, and are deterministic", () => {
     const { world, events, travel } = skirmish(120);
     const kills = events.filter((e) => e.e === "kill");
     for (const p of world.players.values()) {
@@ -312,9 +322,185 @@ describe("bot skirmish", () => {
       expect(travel.get(p.id)).toBeGreaterThan(100); // moving around, not wedged in a corner
     }
     expect(kills.length).toBeGreaterThanOrEqual(15);
+    // B5b: all five personalities play, and between them they use cover, Phantom and Scan Pulse
+    const brains = [...world.brains.values()];
+    expect(new Set(brains.map((b) => b.style)).size).toBe(5);
+    const used = (k: "covers" | "phantoms" | "scans") => brains.reduce((n, b) => n + b.stats[k], 0);
+    expect(used("covers")).toBeGreaterThan(0);
+    expect(used("phantoms")).toBeGreaterThan(0);
+    expect(used("scans")).toBeGreaterThan(0);
+    expect(events.some((e) => e.e === "scan")).toBe(true);
     const squad = new Map([...world.players.values()].map((p) => [p.id, p.squad]));
     for (const k of kills) if (k.e === "kill") expect(squad.get(k.killer)).not.toBe(squad.get(k.victim));
     const again = skirmish(120);
     expect(again.events).toEqual(events);
   });
+});
+
+describe("nav: nearest node (B5b fix)", () => {
+  it("next to a pillar, picks a floor node it can walk to, not the deck above the pillar", () => {
+    const g = navFor(BLACKSITE, grid);
+    // pillar at x -8.5..-7.5, z -27.5..-26.5; the floor column under (-7.5,-27.5) is inside it
+    const n = nearestNode(g, -7.14, 0, -27.5, grid); // touching the pillar's east face (bot radius 0.35)
+    expect(g.y[n]).toBe(0);
+    expect(flatWalkable(grid, -7.14, -27.5, g.x[n]!, g.z[n]!, 0)).toBe(true);
+  });
+
+  it("from anywhere a player can stand (0.3 m sample, both floors), the nearest node is a straight walk away", () => {
+    const g = navFor(BLACKSITE, grid);
+    let tested = 0;
+    const bad: string[] = [];
+    for (const y of [0, 4.5]) {
+      for (let x = -34.6; x < 34.6; x += 0.3) {
+        for (let z = -34.6; z < 34.6; z += 0.3) {
+          const box = aabb(x - PLAYER.radius, y + 0.01, z - PLAYER.radius, x + PLAYER.radius, y + PLAYER.heightStand, z + PLAYER.radius);
+          if (grid.anyOverlap(box) || !grid.anyOverlap({ ...box, minY: y - 0.05, maxY: y - 0.01 })) continue;
+          tested++;
+          const n = nearestNode(g, x, y, z, grid);
+          if (Math.abs(g.y[n]! - y) < 0.05 && !flatWalkable(grid, x, z, g.x[n]!, g.z[n]!, y)) bad.push(`${x.toFixed(1)},${y},${z.toFixed(1)}`);
+        }
+      }
+    }
+    expect(tested).toBeGreaterThan(60000);
+    expect(bad).toEqual([]); // without the walk check: ~3.5k spots on a 0.1 m sample, e.g. beside the yard crates
+  });
+});
+
+/** Enemy (protected, silent, still) in Yard Alpha; a crate at (-31.5,-18.5) gives half cover against it. */
+function yardFight(style: BotStyle): { world: World; bot: SimPlayer; me: SimPlayer; b: BotBrain } {
+  const world = new World(BLACKSITE);
+  const me = world.addPlayer("me", 0);
+  const bot = world.addBot("Style", 1, "normal", style);
+  place(me, -20.5, 0, -18.5);
+  me.protectT = 1e9;
+  place(bot, -29, 0, -21, -Math.PI / 2); // facing +x, toward the enemy, out in the open
+  return { world, bot, me, b: world.brains.get(bot.id)! };
+}
+
+describe("bot personalities and cover (B5b)", () => {
+  it("each bot gets a personality; [BOT] names keep the tag", () => {
+    const world = new World(BLACKSITE);
+    const styles = new Set<string>();
+    for (let i = 0; i < 8; i++) styles.add(world.addBot(`N${i}`, i % 4).style!);
+    expect([...styles].sort()).toEqual([...BOT_STYLES].sort());
+  });
+
+  it("a defensive bot takes half cover: hidden when ducked, shooting when up", () => {
+    const { world, bot, me, b } = yardFight("defensive");
+    expect(sees(world, me, bot)).toBe(true);
+    let hiddenDucked = 0;
+    let shownDucked = 0;
+    let shotsFromCover = 0;
+    for (let i = 0; i < s(8); i++) {
+      world.step();
+      const inCover = b.coverNode >= 0 && Math.hypot(world.nav.x[b.coverNode]! - bot.move.x, world.nav.z[b.coverNode]! - bot.move.z) < 0.5;
+      for (const e of world.drainEvents()) if (e.e === "shot" && e.shooter === bot.id && inCover) shotsFromCover++;
+      if (inCover && bot.move.crouched) {
+        // the enemy's eye to the ducked bot's upper body
+        const ex = me.move.x, ey = me.move.y + 1.62, ez = me.move.z;
+        const dx = bot.move.x - ex, dy = bot.move.y + 0.95 - ey, dz = bot.move.z - ez;
+        const d = Math.hypot(dx, dy, dz);
+        if (trace(world.map.boxes, [], -1, ex, ey, ez, dx / d, dy / d, dz / d, d).t >= d - 0.05) shownDucked++;
+        else hiddenDucked++;
+      }
+    }
+    expect(b.stats.covers).toBe(1);
+    expect(hiddenDucked).toBeGreaterThan(s(1));
+    expect(shownDucked).toBe(0);
+    expect(shotsFromCover).toBeGreaterThan(3);
+    expect(b.state).toBe("fight");
+  });
+
+  it("an aggressive bot pushes in instead", () => {
+    const { world, bot, me, b } = yardFight("aggressive");
+    for (let i = 0; i < s(5); i++) world.step();
+    expect(b.stats.covers).toBe(0);
+    expect(Math.hypot(bot.move.x - me.move.x, bot.move.z - me.move.z)).toBeLessThan(8.5); // started 8.8 m away, pushes to ~6
+    const d = yardFight("defensive");
+    for (let i = 0; i < s(5); i++) d.world.step();
+    expect(Math.hypot(d.bot.move.x - d.me.move.x, d.bot.move.z - d.me.move.z)).toBeGreaterThan(10); // went back to the crate
+  });
+});
+
+/** Run `fn` with one personality number pinned (tests the mechanism, not the dice roll). */
+function withStyle<K extends keyof BotStyleDef>(style: BotStyle, key: K, value: BotStyleDef[K], fn: () => void): void {
+  const old = BOT_STYLE[style][key];
+  BOT_STYLE[style][key] = value;
+  try {
+    fn();
+  } finally {
+    BOT_STYLE[style][key] = old;
+  }
+}
+
+describe("bots use Phantom and Scan Pulse (B5b)", () => {
+  it("the fake retreat: a hurt bot drops a phantom as it runs", () => withStyle("defensive", "fakeRetreat", 1, () => {
+    const { world, bot, me, b } = yardFight("defensive");
+    place(bot, -18, 0, -6, Math.PI); // first build up 6 s of history somewhere quiet
+    for (let i = 0; i < s(6.5); i++) world.step();
+    place(me, -18, 0, -28);
+    place(bot, -18, 0, -16, 0);
+    b.yaw = Number.NaN; // the brain's own view follows the teleport
+    bot.hp = 30;
+    for (let i = 0; i < s(1); i++) world.step();
+    expect(b.stats.retreats).toBe(1);
+    expect(b.stats.phantoms).toBe(1);
+    expect(world.phantoms.filter((ph) => ph.owner === bot.id).length).toBe(1);
+    expect(bot.abil.phantomCharges).toBe(1);
+  }));
+
+  it("no fake retreat when the personality says no", () => withStyle("defensive", "fakeRetreat", 0, () => {
+    const { world, bot, me, b } = yardFight("defensive");
+    place(me, -18, 0, -28);
+    place(bot, -18, 0, -16, 0);
+    bot.hp = 30;
+    for (let i = 0; i < s(1); i++) world.step();
+    expect(b.stats.retreats).toBe(1);
+    expect(world.phantoms.length).toBe(0);
+  }));
+
+  it("scan marks: pending echoes become known fakes, phantoms are ignored, real steps are chased", () => {
+    const world = new World(BLACKSITE);
+    const bot = world.addBot("Ear", 1, "easy", "patient");
+    place(bot, 20, 0, 20, 0);
+    const view = (tick: number, sounds: SoundEvent[], marks: ScanMark[]): BotView => ({ map: BLACKSITE, grid: world.grid, nav: world.nav, tick, bodies: [], sounds, marks, squadOf: () => 0 });
+    const b = newBrain("easy", "patient");
+    botThink(bot, b, view(0, [], [
+      { e: "scanMark", owner: bot.id, kind: "echo", id: 0, x: 10, y: 0, z: 20 },
+      { e: "scanMark", owner: bot.id, kind: "phantom", id: 77, x: 12, y: 0, z: 20 },
+      { e: "scanMark", owner: 999, kind: "phantom", id: 78, x: 12, y: 0, z: 20 }, // someone else's scan: not ours to know
+    ]));
+    expect(b.fakes.has(77)).toBe(true);
+    expect(b.fakes.has(78)).toBe(false);
+    // easy bots almost never see through an echo on their own, but this one was scanned
+    const echo: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10.3, y: 0, z: 20, echo: true, quiet: false, weapon: "carbine" };
+    for (let t = 1; t <= 40; t++) botThink(bot, b, view(t, [echo], []));
+    expect(b.stats.scanSaved).toBe(40);
+    expect(b.stats.fooled).toBe(0);
+    expect(b.state).toBe("roam");
+    botThink(bot, b, view(41, [], [{ e: "scanMark", owner: bot.id, kind: "step", id: 5, x: 14, y: 0, z: 26 }]));
+    expect(b.state).toBe("investigate");
+    expect([b.goalX, b.goalZ]).toEqual([14, 26]);
+  });
+
+  it("a bot scans on its way to a gunshot, and then isn't fooled by that shot's echo", () => withStyle("patient", "scan", 1, () => {
+    const world = new World(BLACKSITE);
+    const shooter = world.addPlayer("gun", 0);
+    const bot = world.addBot("Ear", 1, "easy", "patient");
+    place(shooter, -6, 0, -14); // Security Checkpoint
+    place(bot, -6, 0, 5, 0); // reactor floor, 19 m south, walls between
+    expect(sees(world, bot, shooter)).toBe(false);
+    world.step();
+    world.queueInput(shooter.id, { seq: 1, moveX: 0, moveZ: 0, yaw: Math.PI, pitch: 0, buttons: BTN_COMBAT.FIRE, slot: 0 });
+    const b = world.brains.get(bot.id)!;
+    let scans = 0;
+    for (let i = 0; i < s(9); i++) {
+      world.step();
+      for (const e of world.drainEvents()) if (e.e === "scan" && e.owner === bot.id) scans++;
+    }
+    expect(scans).toBe(1);
+    expect(b.stats.scans).toBe(1);
+    expect(b.stats.scanSaved).toBeGreaterThanOrEqual(1); // the echo 5–8 s later was known
+    expect(b.stats.fooled).toBe(0);
+  }));
 });

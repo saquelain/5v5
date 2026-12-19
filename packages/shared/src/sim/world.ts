@@ -13,6 +13,7 @@ import {
   TICK_RATE,
   WEAPONS,
   type BotLevel,
+  type BotStyle,
   type SoundKind,
   type WeaponId,
 } from "../constants.js";
@@ -32,7 +33,7 @@ import { hitboxes, trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
 import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js";
-import { botThink, newBrain, resetBrain, type BotBrain } from "./bots/brain.js";
+import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanMark } from "./bots/brain.js";
 import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 
@@ -41,6 +42,8 @@ export interface SimPlayer {
   name: string;
   squad: number;
   isBot: boolean;
+  /** Bot personality (B5b); undefined for humans. */
+  style?: BotStyle;
   move: MoveState;
   gun: GunState;
   hp: number;
@@ -127,6 +130,8 @@ export class World {
   readonly brains = new Map<number, BotBrain>();
   /** Sounds since the bots last thought: what they hear next tick (real, echoes, phantom replays). */
   private audible: SoundEvent[] = [];
+  /** Scan marks since the bots last thought (each bot reads only its own). */
+  private marks: ScanMark[] = [];
   /** Residual echoes waiting to replay (GDD §4.1), in emission order. */
   readonly residuals: { at: number; ev: SoundEvent }[] = [];
   /** Active phantoms (B4b). */
@@ -177,9 +182,10 @@ export class World {
   }
 
   /** A `[BOT]` player driven by the bot brain. The name always carries the tag (CLAUDE.md hard rule). */
-  addBot(name: string, squad: number, level: BotLevel = "normal"): SimPlayer {
+  addBot(name: string, squad: number, level: BotLevel = "normal", style?: BotStyle): SimPlayer {
     const p = this.addPlayer(`[BOT] ${name}`, squad, true);
-    this.brains.set(p.id, newBrain(level));
+    p.style = style ?? defaultStyle(p.id);
+    this.brains.set(p.id, newBrain(level, p.style));
     return p;
   }
 
@@ -211,6 +217,7 @@ export class World {
         tick: this.tick,
         bodies: [...this.players.values(), ...this.phantoms],
         sounds: this.audible,
+        marks: this.marks,
         squadOf: (id: number) => this.players.get(id)?.squad,
       };
       for (const [id, brain] of this.brains) {
@@ -219,6 +226,7 @@ export class World {
       }
     }
     this.audible = [];
+    this.marks = [];
     for (const p of this.players.values()) {
       stepAbilities(p.abil, TICK_DT);
       if (!p.alive) {
@@ -321,10 +329,10 @@ export class World {
       if (!near(ev.x, ev.y, ev.z)) continue;
       if (marked.some((m) => Math.hypot(m.x - ev.x, m.y - ev.y, m.z - ev.z) < SCAN.mergeDist)) continue;
       marked.push(ev);
-      this.events.push({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z });
+      this.mark({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z });
     }
     for (const ph of this.phantoms) {
-      if (near(ph.move.x, ph.move.y, ph.move.z)) this.events.push({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z });
+      if (near(ph.move.x, ph.move.y, ph.move.z)) this.mark({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z });
     }
   }
 
@@ -384,9 +392,15 @@ export class World {
     if (kind === "step" && !quiet && !fromPhantom) {
       for (const s of this.players.values()) {
         if (s.id === owner || !s.alive || s.abil.scanT <= 0) continue;
-        if (Math.hypot(x - s.move.x, y - s.move.y, z - s.move.z) <= SCAN.radius) this.events.push({ e: "scanMark", owner: s.id, kind: "step", id: owner, x, y, z });
+        if (Math.hypot(x - s.move.x, y - s.move.y, z - s.move.z) <= SCAN.radius) this.mark({ e: "scanMark", owner: s.id, kind: "step", id: owner, x, y, z });
       }
     }
+  }
+
+  /** A scan mark goes to its owner's screen and, for a bot, into its brain. */
+  private mark(m: ScanMark): void {
+    this.events.push(m);
+    this.marks.push(m);
   }
 
   /** Residuals due this tick replay once, then are gone (owner moved, dead or left: it doesn't matter). */

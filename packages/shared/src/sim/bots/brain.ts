@@ -1,19 +1,37 @@
-import { BOT, BOT_LEVELS, BTN, BTN_COMBAT, QUIET_STEP_RADIUS, SOUND, TICK_DT, WEAPONS, type BotLevel, type SoundKind } from "../../constants.js";
+import {
+  BOT,
+  BOT_LEVELS,
+  BOT_STYLE,
+  BTN,
+  BTN_ABILITY,
+  BTN_COMBAT,
+  PHANTOM,
+  QUIET_STEP_RADIUS,
+  SCAN,
+  SOUND,
+  TICK_DT,
+  WEAPONS,
+  type BotLevel,
+  type BotStyle,
+  type SoundKind,
+} from "../../constants.js";
 import type { BoxGrid } from "../../math/aabb.js";
 import { hash01 } from "../../math/ray.js";
 import type { GameMap } from "../../map/types.js";
 import { trace } from "../combat.js";
 import { eyeHeight, type PlayerInput } from "../movement.js";
-import type { SimPlayer, SoundEvent } from "../world.js";
-import { findPath, flatWalkable, nearestNode, type NavGraph } from "./nav.js";
+import type { AbilityEvent, SimPlayer, SoundEvent } from "../world.js";
+import { coverDir, findPath, flatWalkable, nearestNode, type NavGraph } from "./nav.js";
 
-/** Anything a bot can see as a person: a player or a phantom (it can't tell them apart until a ripple). */
+/** Anything a bot can see as a person: a player or a phantom (it can't tell them apart until a ripple or a scan). */
 export interface Body {
   id: number;
   squad: number;
   alive: boolean;
-  move: { x: number; y: number; z: number; crouched: boolean };
+  move: { x: number; y: number; z: number; yaw: number; crouched: boolean };
 }
+
+export type ScanMark = Extract<AbilityEvent, { e: "scanMark" }>;
 
 /** What the World shows a bot this tick: the same things a player could see and hear, nothing more. */
 export interface BotView {
@@ -24,6 +42,8 @@ export interface BotView {
   bodies: readonly Body[];
   /** Sounds since the bot last thought (real ones, residual echoes and phantom replays, unlabelled except `echo`). */
   sounds: readonly SoundEvent[];
+  /** Scan Pulse marks since last tick (each is only for its `owner`, like on a player's screen). */
+  marks: readonly ScanMark[];
   squadOf(id: number): number | undefined;
 }
 
@@ -31,12 +51,14 @@ export type BotState = "roam" | "investigate" | "fight" | "retreat";
 
 /**
  * Bot brain (B5a, GDD §10). A small state machine: roam → investigate (a sound) → fight (something seen)
- * → retreat (below 35 HP, once per life, to a node the threat can't see). It produces one PlayerInput a
- * tick, queued exactly like a client's, so bots obey every movement and gun rule. Deterministic:
- * all randomness is hash01(id, tick, n).
+ * → retreat (below 35 HP, once per life, to a node the threat can't see). B5b adds a personality
+ * (BOT_STYLE numbers that bias each decision), cover points in fights, and Phantom / Scan Pulse use.
+ * It produces one PlayerInput a tick, queued exactly like a client's, so bots obey every movement,
+ * gun and ability rule. Deterministic: all randomness is hash01(id, tick, n).
  */
 export interface BotBrain {
   level: BotLevel;
+  style: BotStyle;
   state: BotState;
   seq: number;
   yaw: number;
@@ -60,6 +82,13 @@ export interface BotBrain {
   burstT: number;
   strafe: number;
   strafeT: number;
+  // cover (B5b): rolled once per fight; the node, and where the enemy was when it was picked
+  coverWanted: boolean;
+  coverSearched: boolean;
+  coverNode: number;
+  coverFromX: number;
+  coverFromZ: number;
+  duckT: number;
   // hearing / investigating
   soundPri: number;
   soundAt: number;
@@ -76,39 +105,58 @@ export interface BotBrain {
   threatX: number;
   threatY: number;
   threatZ: number;
+  // abilities (B5b)
+  scanArmed: boolean;
+  /** Pending echoes a scan showed: an echo heard here later is known for what it is. */
+  echoSpots: { x: number; y: number; z: number; until: number }[];
   // stuck detection
   stuckT: number;
   stuckX: number;
   stuckZ: number;
   stuckN: number;
-  /** Phantom ids this bot has seen ripple: ignored from then on. */
+  /** Phantom ids this bot has seen ripple or scanned: ignored from then on. */
   fakes: Set<number>;
-  /** Counters for tests and the debug view: enemy sounds heard, echoes believed, echoes seen through. */
-  stats: { heard: number; fooled: number; discerned: number; retreats: number };
+  /** Lifetime counters for tests and tuning. */
+  stats: { heard: number; fooled: number; discerned: number; retreats: number; covers: number; phantoms: number; scans: number; scanSaved: number };
 }
 
-export function newBrain(level: BotLevel = "normal"): BotBrain {
+/** A style for bots added without one: spread by id so a squad isn't all the same. */
+export function defaultStyle(id: number): BotStyle {
+  const all: BotStyle[] = ["aggressive", "defensive", "patient", "opportunist", "chaotic"];
+  return all[id % all.length]!;
+}
+
+export function newBrain(level: BotLevel = "normal", style: BotStyle = "opportunist"): BotBrain {
   return {
-    level, state: "roam", seq: 0, yaw: Number.NaN, pitch: 0, prevFire: false,
+    level, style, state: "roam", seq: 0, yaw: Number.NaN, pitch: 0, prevFire: false,
     path: [], pathI: 0, goalX: 0, goalY: 0, goalZ: 0, hasGoal: false,
     target: 0, trackT: 0, lostT: 0, reaction: 0, lastX: 0, lastY: 0, lastZ: 0, burstT: 0, strafe: 1, strafeT: 0,
+    coverWanted: false, coverSearched: false, coverNode: -1, coverFromX: 0, coverFromZ: 0, duckT: 0,
     soundPri: 0, soundAt: -1, lookT: 0, lookYaw: 0, alertAt: -1, alertX: 0, alertY: 0, alertZ: 0,
     retreated: false, holdT: 0, threatX: 0, threatY: 0, threatZ: 0,
+    scanArmed: false, echoSpots: [],
     stuckT: 0, stuckX: 0, stuckZ: 0, stuckN: 0,
-    fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0 },
+    fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, scanSaved: 0 },
   };
 }
 
-/** A new life: forget everything but the difficulty, the input seq and the lifetime counters. */
+/** A new life: forget everything but the difficulty, the personality, the input seq and the lifetime counters. */
 export function resetBrain(b: BotBrain): void {
-  const { level, seq, stats } = b;
-  Object.assign(b, newBrain(level), { seq, stats });
+  const { level, style, seq, stats } = b;
+  Object.assign(b, newBrain(level, style), { seq, stats });
 }
 
 const SOUND_RANK: Record<SoundKind, number> = { shot: 3, land: 2, step: 1, reload: 1 };
-/** Rank given to a hit from an unseen shooter, and to "where I last saw my target". */
+/** Rank given to a hit from an unseen shooter or a scanned footstep, and to "where I last saw my target". */
 const RANK_HURT = 4;
 const RANK_LOST = 5;
+/** Half cover: crouched it hides this high, standing it shoots from this high. */
+const COVER_HIDE_Y = 0.95;
+const COVER_PEEK_Y = 1.5;
+const DUCK_UP = 1.4;
+/** Rays the retreat search may cast (~5 µs each), once per retreat. */
+const RETREAT_RAYS = 400;
+const DUCK_DOWN = 0.9;
 
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -141,7 +189,7 @@ function goTo(p: SimPlayer, b: BotBrain, v: BotView, x: number, y: number, z: nu
   b.goalY = y;
   b.goalZ = z;
   b.hasGoal = true;
-  const from = nearestNode(v.nav, p.move.x, p.move.y, p.move.z);
+  const from = nearestNode(v.nav, p.move.x, p.move.y, p.move.z, v.grid);
   const to = nearestNode(v.nav, x, y, z);
   b.path = findPath(v.nav, from, to) ?? [];
   b.pathI = 0;
@@ -154,14 +202,20 @@ function setState(b: BotBrain, s: BotState): void {
   b.path = [];
   b.lookT = 0;
   b.holdT = 0;
+  b.coverNode = -1;
+  b.coverSearched = false;
+  b.scanArmed = false;
 }
 
 function investigate(p: SimPlayer, b: BotBrain, v: BotView, x: number, y: number, z: number, rank: number): void {
+  const fresh = b.state !== "investigate";
   setState(b, "investigate");
   b.soundPri = rank;
   b.soundAt = v.tick;
   b.lookT = 0;
   goTo(p, b, v, x, y, z);
+  // Scan Pulse on the way to a sound: it shows pending echoes (known fakes from then on), phantoms and real steps
+  if (fresh && rank <= SOUND_RANK.shot + BOT_STYLE[b.style].shotRank && p.abil.scanCharges > 0 && hash01(p.id, v.tick, 41) < BOT_STYLE[b.style].scan) b.scanArmed = true;
 }
 
 /** World-space direction to walk along the path (null = arrived or no path). Skips nodes it can walk straight past. */
@@ -193,44 +247,82 @@ function follow(p: SimPlayer, b: BotBrain, v: BotView): [number, number] | null 
   return d < 1e-4 ? null : [dx / d, dz / d];
 }
 
-/** Nearest node (by path) that the threat can't see, searching up to ~25 m of path. */
-function coverFrom(p: SimPlayer, v: BotView, tx: number, ty: number, tz: number): number {
-  const g = v.nav;
-  const start = nearestNode(g, p.move.x, p.move.y, p.move.z);
-  if (start < 0) return -1;
-  const depth = new Map<number, number>([[start, 0]]);
-  const queue = [start];
-  let checks = 0;
-  let fallback = start;
-  let fallbackD = 0;
-  const eyeY = ty + 1.6;
+/** Breadth-first over the graph from where the bot stands, up to `maxDepth` steps. */
+function bfs(v: BotView, from: number, maxDepth: number, visit: (node: number, depth: number) => boolean): number {
+  const depth = new Map<number, number>([[from, 0]]);
+  const queue = [from];
   for (let qi = 0; qi < queue.length; qi++) {
     const c = queue[qi]!;
     const dc = depth.get(c)!;
-    const away = Math.hypot(g.x[c]! - tx, g.z[c]! - tz);
-    if (away > fallbackD) {
-      fallbackD = away;
-      fallback = c;
-    }
-    if (dc >= 3 && dc % 2 === 1 && checks < 80) {
-      checks++;
-      if (!canSee(v.map, tx, eyeY, tz, g.x[c]!, g.y[c]! + 1.6, g.z[c]!)) return c;
-    }
-    if (dc >= 25) continue;
-    for (const j of g.edges[c]!) {
+    if (visit(c, dc)) return c;
+    if (dc >= maxDepth) continue;
+    for (const j of v.nav.edges[c]!) {
       if (!depth.has(j)) {
         depth.set(j, dc + 1);
         queue.push(j);
       }
     }
   }
-  return fallback;
+  return -1;
+}
+
+/**
+ * Nearest node (by path) that the threat can't see, searching up to ~25 m of path. Every node is a candidate
+ * (the nearest hidden spots are often inside a doorway, far from any wall), so the ray budget is large:
+ * it runs once per retreat. 80 rays ran out in the open yard before reaching the rooms (B5b).
+ */
+function coverFrom(p: SimPlayer, v: BotView, tx: number, ty: number, tz: number): number {
+  const g = v.nav;
+  const start = nearestNode(g, p.move.x, p.move.y, p.move.z, v.grid);
+  if (start < 0) return -1;
+  let checks = 0;
+  let fallback = start;
+  let fallbackD = 0;
+  const eyeY = ty + 1.6;
+  const found = bfs(v, start, 25, (c, dc) => {
+    const away = Math.hypot(g.x[c]! - tx, g.z[c]! - tz);
+    if (away > fallbackD) {
+      fallbackD = away;
+      fallback = c;
+    }
+    if (dc >= 3 && checks < RETREAT_RAYS) {
+      checks++;
+      return !canSee(v.map, tx, eyeY, tz, g.x[c]!, g.y[c]! + 1.6, g.z[c]!);
+    }
+    return false;
+  });
+  return found >= 0 ? found : fallback;
+}
+
+/**
+ * Half cover against an enemy at (tx, ty, tz), within ~8 m of path: the node's precomputed low cover faces
+ * the enemy and its high side is open (nav.ts), then two rays confirm it for real: crouched, the enemy
+ * can't see the bot; standing, the bot can shoot (Paull & Darken style annotated cover, TECH.md Sources).
+ */
+export function findCover(p: SimPlayer, v: BotView, tx: number, ty: number, tz: number): number {
+  const g = v.nav;
+  const start = nearestNode(g, p.move.x, p.move.y, p.move.z, v.grid);
+  if (start < 0) return -1;
+  let checks = 0;
+  const eyeY = ty + 1.62;
+  return bfs(v, start, 8, (c) => {
+    const x = g.x[c]!;
+    const y = g.y[c]!;
+    const z = g.z[c]!;
+    const d = coverDir(tx - x, tz - z);
+    if (!(g.coverLow[c]! & (1 << d)) || g.coverHigh[c]! & (1 << d)) return false;
+    if (Math.hypot(tx - x, tz - z) < 4 || checks >= 30) return false;
+    checks++;
+    return !canSee(v.map, tx, eyeY, tz, x, y + COVER_HIDE_Y, z) && canSee(v.map, tx, eyeY, tz, x, y + COVER_PEEK_Y, z);
+  });
 }
 
 /** One input for this tick. The World queues it exactly like a client's input. */
 export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   const L = BOT_LEVELS[b.level];
+  const S = BOT_STYLE[b.style];
   const m = p.move;
+  const g = v.nav;
   const tick = v.tick;
   if (Number.isNaN(b.yaw)) {
     b.yaw = m.yaw;
@@ -247,6 +339,16 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   let strafe = 0;
   let forward = 0;
 
+  // ---- scan marks (only this bot's): pending echoes become known fakes, phantoms are ignored, steps are real
+  let stepMark: ScanMark | null = null;
+  for (const mk of v.marks) {
+    if (mk.owner !== p.id) continue;
+    if (mk.kind === "echo") b.echoSpots.push({ x: mk.x, y: mk.y, z: mk.z, until: tick + Math.round(10 / TICK_DT) });
+    else if (mk.kind === "phantom") b.fakes.add(mk.id);
+    else stepMark = mk;
+  }
+  if (b.echoSpots.length) b.echoSpots = b.echoSpots.filter((e) => e.until > tick);
+
   // ---- sight, every 3rd tick, staggered by id
   let target: Body | null = null;
   if ((tick + p.id) % 3 === 0) {
@@ -256,12 +358,15 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       const dx = o.move.x - ex;
       const dz = o.move.z - ez;
       const dist = Math.hypot(dx, dz);
-      if (dist >= best) continue;
       const tracked = o.id === b.target && b.lostT === 0;
       const facing = (-Math.sin(b.yaw) * dx - Math.cos(b.yaw) * dz) / Math.max(dist, 1e-3);
-      if (!tracked && facing < BOT.fovCos && dist > 4) continue;
+      if (dist >= BOT.viewDist || (!tracked && facing < BOT.fovCos && dist > 4)) continue;
+      // an enemy looking away counts as closer for a backstabber (its forward is (-sin yaw, -cos yaw))
+      const away = -Math.sin(o.move.yaw) * dx - Math.cos(o.move.yaw) * dz > 0;
+      const score = (tracked ? dist * 0.7 : dist) * (away ? 1 - S.backstab : 1);
+      if (score >= best) continue;
       if (!canSee(v.map, ex, ey, ez, o.move.x, chestY(o), o.move.z)) continue;
-      best = dist;
+      best = score;
       target = o;
     }
     if (target) {
@@ -285,7 +390,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     b.lastZ = target.move.z;
   }
 
-  // ---- hearing: enemy sounds in range. Echoes are believed unless the bot sees through them (difficulty).
+  // ---- hearing: enemy sounds in range. Echoes are believed unless the bot sees through them (difficulty) or scanned them.
   let heard: SoundEvent | null = null;
   let heardRank = 0;
   let heardD = Infinity;
@@ -297,13 +402,18 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     if (d > radius) continue;
     b.stats.heard++;
     if (s.echo) {
+      if (b.echoSpots.some((e) => Math.hypot(e.x - s.x, e.y - s.y, e.z - s.z) < 1.5)) {
+        b.stats.discerned++;
+        b.stats.scanSaved++;
+        continue;
+      }
       if (hash01(p.id, tick, 31 + i) < L.discern) {
         b.stats.discerned++;
         continue;
       }
       b.stats.fooled++;
     }
-    const rank = SOUND_RANK[s.kind];
+    const rank = SOUND_RANK[s.kind] + (s.kind === "shot" ? S.shotRank : 0);
     if (rank > heardRank || (rank === heardRank && d < heardD)) {
       heard = s;
       heardRank = rank;
@@ -320,13 +430,26 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     if (target) [b.threatX, b.threatY, b.threatZ] = [target.move.x, target.move.y, target.move.z];
     else [b.threatX, b.threatY, b.threatZ] = [b.alertX, b.alertY, b.alertZ];
     const c = coverFrom(p, v, b.threatX, b.threatY, b.threatZ);
-    if (c >= 0) goTo(p, b, v, v.nav.x[c]!, v.nav.y[c]!, v.nav.z[c]!);
+    if (c >= 0) goTo(p, b, v, g.x[c]!, g.y[c]!, g.z[c]!);
+    // the fake retreat (GDD §10): a phantom replays the last 6 s, i.e. the bot still coming in
+    if (p.abil.phantomCharges > 0 && hash01(p.id, tick, 42) < S.fakeRetreat) {
+      buttons |= BTN_ABILITY.PHANTOM;
+      b.stats.phantoms++;
+    }
   }
   if (b.state !== "retreat") {
-    if (target) setState(b, "fight");
-    else if (b.state === "fight" && (!b.target || b.lostT > 0.3)) investigate(p, b, v, b.lastX, b.lastY, b.lastZ, RANK_LOST);
+    const holding = b.state === "fight" && b.coverNode >= 0 && b.target !== 0; // ducked behind cover: still in the fight
+    if (target) {
+      if (b.state !== "fight") {
+        setState(b, "fight");
+        b.coverWanted = hash01(p.id, tick, 43) < S.cover;
+      }
+    } else if (b.state === "fight" && !holding && (!b.target || b.lostT > 0.3)) investigate(p, b, v, b.lastX, b.lastY, b.lastZ, RANK_LOST);
+    else if (b.state === "fight" && holding && !b.target) investigate(p, b, v, b.lastX, b.lastY, b.lastZ, RANK_LOST);
     else if (hurtNow && b.state !== "fight") investigate(p, b, v, b.alertX, b.alertY, b.alertZ, RANK_HURT);
-    else if (heard && b.state !== "fight") {
+    else if (stepMark && b.state !== "fight" && (b.state !== "investigate" || Math.hypot(b.goalX - stepMark.x, b.goalZ - stepMark.z) > 2)) {
+      investigate(p, b, v, stepMark.x, stepMark.y, stepMark.z, RANK_HURT);
+    } else if (heard && b.state !== "fight") {
       const stale = tick - b.soundAt > BOT.soundStale / TICK_DT;
       if (b.state === "roam" || heardRank >= b.soundPri || stale) investigate(p, b, v, heard.x, heard.y, heard.z, heardRank);
     }
@@ -335,6 +458,33 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   const gun = p.gun;
   const def = WEAPONS[gun.loadout[gun.slot]];
   const mag = gun.mag[gun.slot];
+
+  // ---- cover: once per fight, if this personality takes cover, look for half cover facing the enemy
+  if (b.state === "fight" && target && b.coverWanted && !b.coverSearched) {
+    b.coverSearched = true;
+    const c = findCover(p, v, target.move.x, target.move.y, target.move.z);
+    if (c >= 0) {
+      b.coverNode = c;
+      b.coverFromX = target.move.x;
+      b.coverFromZ = target.move.z;
+      b.duckT = 0;
+      b.stats.covers++;
+      goTo(p, b, v, g.x[c]!, g.y[c]!, g.z[c]!);
+    }
+  }
+  // the enemy moved round the cover: give it up (and look again once)
+  if (b.coverNode >= 0 && Math.hypot(b.lastX - b.coverFromX, b.lastZ - b.coverFromZ) > 6) {
+    b.coverNode = -1;
+    b.coverSearched = false;
+  }
+  const inCover = b.coverNode >= 0 && Math.hypot(g.x[b.coverNode]! - m.x, g.z[b.coverNode]! - m.z) < 0.5;
+  let duck = false;
+  if (inCover) {
+    // pop up to shoot, duck to reload and between bursts
+    b.duckT = (b.duckT + TICK_DT) % (DUCK_UP + DUCK_DOWN);
+    duck = gun.reload > 0 || mag === 0 || b.duckT >= DUCK_UP;
+    if (duck) buttons |= BTN.CROUCH;
+  }
 
   // ---- aim and shoot whatever is in sight (fight, or a cornered retreat)
   const shootBack = target && (b.state === "fight" || Math.hypot(target.move.x - ex, target.move.z - ez) < 10);
@@ -349,26 +499,32 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     wantYaw = yawToward(dx, dz) + (hash01(p.id, slow, 1) - 0.5) * 2 * err;
     wantPitch = Math.atan2(chestY(target) - ey, dist) + (hash01(p.id, slow, 2) - 0.5) * err;
     const onTarget = Math.abs(wrapAngle(wantYaw - b.yaw)) < 0.12;
-    if (b.reaction <= 0 && onTarget) {
+    if (b.reaction <= 0 && onTarget && !duck) {
       b.burstT += TICK_DT;
       const cycle = BOT.burstOn + BOT.burstOff;
       if (b.burstT % cycle < BOT.burstOn || !def.auto) buttons |= BTN_COMBAT.FIRE;
     }
     if (!def.auto && b.prevFire) buttons &= ~BTN_COMBAT.FIRE; // semi-auto: a fresh press per shot
     if (b.prevFire && mag === 0) buttons &= ~BTN_COMBAT.FIRE; // release so the next press reloads
-    if (b.state === "fight") {
+    if (b.state === "fight" && b.coverNode < 0) {
       b.strafeT -= TICK_DT;
       if (b.strafeT <= 0) {
         b.strafeT = BOT.strafeEvery * (0.6 + 0.8 * hash01(p.id, tick, 3));
         b.strafe = hash01(p.id, tick, 4) < 0.5 ? -1 : 1;
+        if (hash01(p.id, tick, 44) < S.jumpy) buttons |= BTN.JUMP;
       }
       strafe = b.strafe;
-      forward = dist > 14 ? 1 : 0;
+      forward = dist > S.push ? 1 : 0;
     }
+  } else if (b.state === "fight" && b.coverNode >= 0) {
+    // ducked behind cover: keep the gun on where the enemy was
+    wantYaw = yawToward(b.lastX - ex, b.lastZ - ez);
   }
 
   // ---- move
-  if (b.state === "retreat") {
+  if (b.state === "fight" && b.coverNode >= 0 && !inCover) {
+    dir = follow(p, b, v); // run to the cover point, shooting on the way
+  } else if (b.state === "retreat") {
     dir = follow(p, b, v);
     if (dir) {
       if (!shootBack) wantYaw = yawToward(dir[0], dir[1]);
@@ -378,27 +534,49 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       b.holdT += TICK_DT;
       if (!shootBack) wantYaw = yawToward(b.threatX - m.x, b.threatZ - m.z);
       if (mag < def.mag && gun.reload === 0 && !(gun.prevButtons & BTN_COMBAT.RELOAD)) buttons |= BTN_COMBAT.RELOAD;
-      if (b.holdT > BOT.retreatHold && gun.reload === 0) investigate(p, b, v, b.threatX, b.threatY, b.threatZ, RANK_HURT);
+      if (b.holdT > BOT.retreatHold * S.hold && gun.reload === 0) investigate(p, b, v, b.threatX, b.threatY, b.threatZ, RANK_HURT);
     }
   } else if (b.state === "investigate") {
     dir = follow(p, b, v);
+    const toGoal = Math.hypot(b.goalX - m.x, b.goalZ - m.z);
+    if (b.scanArmed && toGoal < SCAN.radius - 2) {
+      buttons |= BTN_ABILITY.SCAN;
+      b.scanArmed = false;
+      b.stats.scans++;
+    }
     if (dir) {
       wantYaw = yawToward(dir[0], dir[1]);
-      // close in quietly (walking steps can't be heard past 4 m); easy bots just run in
-      if (b.level !== "easy" && Math.hypot(b.goalX - m.x, b.goalZ - m.z) < BOT.quietApproach) buttons |= BTN.WALK;
+      // close in quietly (walking steps can't be heard past 4 m); easy bots and loud personalities just run in
+      if ((S.quiet && b.level !== "easy" && toGoal < BOT.quietApproach) || S.roamWalk) buttons |= BTN.WALK;
     } else {
       if (b.lookT === 0) b.lookYaw = yawToward(b.goalX - m.x, b.goalZ - m.z);
       b.lookT += TICK_DT;
       wantYaw = b.lookYaw + Math.sin(b.lookT * 2.2) * 1.3;
-      if (b.lookT > BOT.lookAround) setState(b, "roam");
+      if (b.lookT > BOT.lookAround * S.look) setState(b, "roam");
     }
   } else if (b.state === "roam") {
     if (!b.hasGoal) pickRoamGoal(p, b, v);
     dir = follow(p, b, v);
-    if (dir) wantYaw = yawToward(dir[0], dir[1]);
-    else b.hasGoal = false;
+    if (dir) {
+      wantYaw = yawToward(dir[0], dir[1]);
+      if (S.roamWalk) buttons |= BTN.WALK;
+    } else {
+      // arrived: watch the area for a while (long for defensive and patient bots), then move on
+      if (b.lookT === 0) b.lookYaw = b.yaw;
+      b.lookT += TICK_DT;
+      wantYaw = b.lookYaw + Math.sin(b.lookT * 1.6) * 1.2;
+      if (b.lookT > BOT.lookAround * S.look * 0.6) {
+        b.hasGoal = false;
+        b.lookT = 0;
+      }
+    }
   }
   if (b.state !== "fight" && !target && mag < def.mag * 0.4 && gun.reload === 0 && !(gun.prevButtons & BTN_COMBAT.RELOAD)) buttons |= BTN_COMBAT.RELOAD;
+  // a chaotic bot throws a phantom now and then while it moves about
+  if (S.phantomPerMin > 0 && dir && !target && p.abil.phantomCharges > 0 && p.abil.history.size >= PHANTOM.seconds / TICK_DT && hash01(p.id, tick, 45) < (S.phantomPerMin / 60) * TICK_DT) {
+    buttons |= BTN_ABILITY.PHANTOM;
+    b.stats.phantoms++;
+  }
 
   // ---- stuck check (every second): re-plan, then jump, then give up on the goal
   const moving = dir !== null || strafe !== 0 || forward !== 0;
@@ -410,6 +588,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
         if (b.stuckN >= 2) buttons |= BTN.JUMP;
         if (b.hasGoal && b.stuckN < 4) goTo(p, b, v, b.goalX, b.goalY, b.goalZ);
         else if (b.stuckN >= 4 && b.state !== "fight") setState(b, "roam");
+        else if (b.stuckN >= 4) b.coverNode = -1;
       } else b.stuckN = 0;
       b.stuckT = 0;
       b.stuckX = m.x;
@@ -439,16 +618,17 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   return { seq: b.seq, moveX, moveZ, yaw: b.yaw, pitch: b.pitch, buttons, slot: 0 };
 }
 
-/** Somewhere worth walking to: a core site or terminal half the time, otherwise any node on the map. */
+/** Somewhere worth walking to: a core site or terminal (share set by personality), otherwise any node on the map. */
 function pickRoamGoal(p: SimPlayer, b: BotBrain, v: BotView): void {
   const pts = [...v.map.coreSites, ...v.map.terminals];
   const r = hash01(p.id, v.tick, 21);
-  if (r < 0.5 && pts.length) {
+  if (r < BOT_STYLE[b.style].objective && pts.length) {
     const q = pts[Math.floor(hash01(p.id, v.tick, 22) * pts.length)]!;
     goTo(p, b, v, q.x, q.y, q.z);
   } else {
     const n = Math.floor(hash01(p.id, v.tick, 23) * v.nav.x.length);
     goTo(p, b, v, v.nav.x[n]!, v.nav.y[n]!, v.nav.z[n]!);
   }
+  b.lookT = 0;
   if (b.path.length === 0) b.hasGoal = false;
 }

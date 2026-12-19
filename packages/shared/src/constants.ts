@@ -155,6 +155,46 @@ export const BOT = {
 } as const;
 
 export type BotLevel = "easy" | "normal" | "hard";
+
+export type BotStyle = "aggressive" | "defensive" | "patient" | "opportunist" | "chaotic";
+export const BOT_STYLES: readonly BotStyle[] = ["aggressive", "defensive", "patient", "opportunist", "chaotic"];
+/**
+ * Personalities (B5b, GDD §10): one brain, different numbers. Each field biases a decision the brain
+ * already makes (data-driven personality parameters, TECH.md Sources). Chances are per decision.
+ */
+export interface BotStyleDef {
+  /** In a fight, close in while the target is farther than this (m). */
+  push: number;
+  /** Chance to take a cover point when a fight starts. */
+  cover: number;
+  /** Multipliers on the retreat hold and the look-around after an investigation. */
+  hold: number;
+  look: number;
+  /** Walks the last 12 m to a sound (quiet steps). `roamWalk`: walks everywhere (always quiet). */
+  quiet: boolean;
+  roamWalk: boolean;
+  /** Chance to drop a Phantom when it starts a retreat (GDD: the "fake retreat"). */
+  fakeRetreat: number;
+  /** Phantoms per minute used at random while not fighting. */
+  phantomPerMin: number;
+  /** Chance to Scan Pulse when it goes to investigate a sound. */
+  scan: number;
+  /** Share of roam goals at core sites and terminals (the rest: anywhere). */
+  objective: number;
+  /** Extra rank for gunshots: it goes to other people's fights. */
+  shotRank: number;
+  /** Target choice: distance counts this much less for an enemy facing away (third-partying, backstabs). */
+  backstab: number;
+  /** Chance to jump when it changes strafe direction. */
+  jumpy: number;
+}
+export const BOT_STYLE: Record<BotStyle, BotStyleDef> = {
+  aggressive: { push: 6, cover: 0.1, hold: 0.6, look: 0.6, quiet: false, roamWalk: false, fakeRetreat: 0.3, phantomPerMin: 0, scan: 0.15, objective: 0.4, shotRank: 1, backstab: 0, jumpy: 0.1 },
+  defensive: { push: 30, cover: 0.9, hold: 1.6, look: 2, quiet: true, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 0, scan: 0.5, objective: 0.9, shotRank: 0, backstab: 0, jumpy: 0 },
+  patient: { push: 30, cover: 0.7, hold: 1.4, look: 3, quiet: true, roamWalk: true, fakeRetreat: 0.2, phantomPerMin: 0, scan: 0.7, objective: 0.5, shotRank: 0, backstab: 0.2, jumpy: 0 },
+  opportunist: { push: 14, cover: 0.5, hold: 1, look: 1, quiet: true, roamWalk: false, fakeRetreat: 0.5, phantomPerMin: 0, scan: 0.4, objective: 0.3, shotRank: 2, backstab: 0.5, jumpy: 0 },
+  chaotic: { push: 10, cover: 0.3, hold: 0.8, look: 0.7, quiet: false, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 2, scan: 0.3, objective: 0.5, shotRank: 0, backstab: 0, jumpy: 0.35 },
+};
 /**
  * Difficulty (GDD §10): reaction 200–450 ms across the levels, aim error, and how often a bot
  * recognises a residual echo for what it is (`discern`); a fooled bot goes to investigate a sound

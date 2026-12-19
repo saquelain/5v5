@@ -1,6 +1,6 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, BOT_STYLES, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
 
 /** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
 const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
@@ -19,7 +19,11 @@ function start(mode: LocalMode, name: string, level: BotLevel): void {
   if (mode === "skirmish") {
     let n = 0;
     for (let squad = 0; squad < SQUADS; squad++) {
-      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) w.addBot(BOT_NAMES[n++ % BOT_NAMES.length]!, squad, level);
+      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) {
+        // every personality plays: one each, then round again (deterministic)
+        w.addBot(BOT_NAMES[n % BOT_NAMES.length]!, squad, level, BOT_STYLES[n % BOT_STYLES.length]);
+        n++;
+      }
     }
   }
   world = w;

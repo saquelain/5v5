@@ -1,6 +1,7 @@
 import { PLAYER, TICK_DT } from "../../constants.js";
 import type { AABB, BoxGrid } from "../../math/aabb.js";
 import type { GameMap } from "../../map/types.js";
+import { rayAABB } from "../../math/ray.js";
 import { newMoveState, stepMovement, type PlayerInput } from "../movement.js";
 
 /**
@@ -23,6 +24,37 @@ export interface NavGraph {
   readonly cols: Map<number, number[]>;
   readonly ox: number;
   readonly oz: number;
+  /**
+   * Cover (B5b), bit d = something solid within COVER_REACH in direction d (d·45°, see coverDir):
+   * `coverLow` at 0.9 m (hides a crouched body), `coverHigh` at 1.7 m (hides a standing head).
+   * Low without high = half cover: crouch to hide, stand to shoot over it.
+   */
+  readonly coverLow: Uint8Array;
+  readonly coverHigh: Uint8Array;
+}
+
+export const COVER_REACH = 1.2;
+const COVER_DIRS: [number, number][] = Array.from({ length: 8 }, (_, d) => [Math.cos((d * Math.PI) / 4), Math.sin((d * Math.PI) / 4)]);
+
+/** Which of the 8 cover directions points along (dx, dz). */
+export function coverDir(dx: number, dz: number): number {
+  return (((Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) % 8) + 8) % 8);
+}
+
+const seg: AABB = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+/** Does a horizontal ray from (x, y, z) along (dx, dz) hit a box within len? */
+function rayBlocked(grid: BoxGrid, x: number, y: number, z: number, dx: number, dz: number, len: number): boolean {
+  seg.minX = Math.min(x, x + dx * len);
+  seg.maxX = Math.max(x, x + dx * len);
+  seg.minZ = Math.min(z, z + dz * len);
+  seg.maxZ = Math.max(z, z + dz * len);
+  seg.minY = y - 0.01;
+  seg.maxY = y + 0.01;
+  let hit = false;
+  grid.forEachOverlap(seg, (b) => {
+    if (!hit && rayAABB(x, y, z, dx, 0, dz, b, len)) hit = true;
+  });
+  return hit;
 }
 
 const tmp: AABB = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
@@ -195,7 +227,15 @@ export function buildNav(map: GameMap, grid: BoxGrid, spacing = 1): NavGraph {
     if (!l) cols.set(col[i]!, (l = []));
     l.push(k);
   }
-  return { spacing, x: gx, y: gy, z: gz, edges, cols, ox, oz };
+  const coverLow = new Uint8Array(n);
+  const coverHigh = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    COVER_DIRS.forEach(([dx, dz], d) => {
+      if (rayBlocked(grid, gx[k]!, gy[k]! + 0.9, gz[k]!, dx, dz, COVER_REACH)) coverLow[k]! |= 1 << d;
+      if (rayBlocked(grid, gx[k]!, gy[k]! + 1.7, gz[k]!, dx, dz, COVER_REACH)) coverHigh[k]! |= 1 << d;
+    });
+  }
+  return { spacing, x: gx, y: gy, z: gz, edges, cols, ox, oz, coverLow, coverHigh };
 }
 
 /** Graph is a pure function of the map: build once per map and share it across Worlds (tests build many). */
@@ -206,28 +246,34 @@ export function navFor(map: GameMap, grid: BoxGrid): NavGraph {
   return g;
 }
 
-/** Nearest node to a position, preferring the surface the feet are on (searches a 5×5 column block). */
-export function nearestNode(g: NavGraph, x: number, y: number, z: number): number {
+/**
+ * Nearest node to a position, preferring the surface the feet are on and a node it can walk straight to
+ * (a pillar or wall can stand between a bot and the closest column). Pass `grid` to check that.
+ */
+export function nearestNode(g: NavGraph, x: number, y: number, z: number, grid?: BoxGrid): number {
   const ix = Math.round((x - g.ox) / g.spacing);
   const iz = Math.round((z - g.oz) / g.spacing);
-  let best = -1;
-  let bestD = Infinity;
-  for (let r = 0; r <= 4 && best < 0; r += 2) {
+  const cand: { i: number; d: number }[] = [];
+  for (let r = 2; r <= 6 && cand.length === 0; r += 2) {
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         for (const i of g.cols.get(colKey(ix + dx, iz + dz)) ?? []) {
           const dy = g.y[i]! - y;
           // a node well above the feet is on another floor: heavily penalised
-          const d = Math.hypot(g.x[i]! - x, g.z[i]! - z) + Math.abs(dy) * (dy > 0.5 ? 8 : 2);
-          if (d < bestD) {
-            bestD = d;
-            best = i;
-          }
+          cand.push({ i, d: Math.hypot(g.x[i]! - x, g.z[i]! - z) + Math.abs(dy) * (dy > 0.5 ? 8 : 2) });
         }
       }
     }
   }
-  return best;
+  if (cand.length === 0) return -1;
+  cand.sort((a, b) => a.d - b.d || a.i - b.i);
+  if (grid) {
+    for (const c of cand.slice(0, 8)) {
+      const ny = g.y[c.i]!;
+      if (Math.abs(ny - y) > 0.05 || flatWalkable(grid, x, z, g.x[c.i]!, g.z[c.i]!, ny)) return c.i;
+    }
+  }
+  return cand[0]!.i;
 }
 
 /** Min-heap A*. Returns node ids from start to goal (inclusive), or null when unreachable. */

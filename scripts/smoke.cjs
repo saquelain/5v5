@@ -149,6 +149,7 @@ const { chromium } = require("playwright");
     botsTagged: bots.every((b) => b.name.startsWith("[BOT] ")),
     audio,
     overlayHard,
+    botStyles: [...new Set(bots.map((b) => b.style))].sort(),
     botsMoved,
     killsSeen: sk.killsSeen,
     killfeedRows: sk.killfeedRows,
@@ -156,7 +157,7 @@ const { chromium } = require("playwright");
     dead: { respawnT: +dead.me.respawnT.toFixed(2), spectating: dead.spectating, camToMate: +specCam.toFixed(2), squad: dead.players.filter((p) => p.squad === dead.me.squad).map((p) => `${p.name}:${p.alive ? "alive" : "dead"}`) },
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
-  const skirmishOk = overlayHard && botsMoved >= 5 && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
+  const skirmishOk = overlayHard && skirmish.botStyles.length === 5 && !skirmish.botStyles.includes(null) && botsMoved >= 5 && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
   const result = { abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();

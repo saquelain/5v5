@@ -1,4 +1,4 @@
-import type { BotLevel } from "../constants.js";
+import type { BotLevel, BotStyle } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
@@ -19,6 +19,8 @@ export interface PlayerSnap {
   name: string;
   squad: number;
   isBot: boolean;
+  /** Bot personality (B5b), shown on the death screen. Undefined for humans. */
+  style?: BotStyle;
   lastSeq: number;
   hp: number;
   alive: boolean;
@@ -65,6 +67,7 @@ export function snapPlayer(p: SimPlayer): PlayerSnap {
     name: p.name,
     squad: p.squad,
     isBot: p.isBot,
+    style: p.style,
     lastSeq: p.lastSeq,
     hp: p.hp,
     alive: p.alive,

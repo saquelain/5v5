@@ -100,7 +100,7 @@ const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l =
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `Skirmish: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
+    : `Skirmish: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -118,6 +118,8 @@ let targets: TargetSnap[] = [];
 let hitsShown = 0;
 let mySnap: PlayerSnap | null = null;
 const names = new Map<number, string>();
+/** Bot personalities by id (B5b), for the death screen. */
+const styles = new Map<number, string>();
 let players: PlayerSnap[] = [];
 let phantoms: PhantomSnap[] = [];
 let ripplesSeen = 0;
@@ -141,7 +143,10 @@ transport.onMessage((msg: ServerMsg) => {
     players = msg.players;
     phantoms = msg.phantoms;
     dummyView.sync(targets);
-    for (const p of msg.players) names.set(p.id, p.name);
+    for (const p of msg.players) {
+      names.set(p.id, p.name);
+      if (p.style) styles.set(p.id, p.style);
+    }
     const snap = msg.players.find((p) => p.id === myId);
     if (!snap) return;
     // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag.
@@ -380,7 +385,8 @@ function frame(now: number): void {
       const kv = mySnap.killedBy ? operatives.view(mySnap.killedBy, now) : null;
       if (kv) camera.lookAt(kv.x, kv.y, kv.z);
     }
-    const by = mySnap.killedBy ? `by ${names.get(mySnap.killedBy) ?? "?"}` : "";
+    const style = styles.get(mySnap.killedBy);
+    const by = mySnap.killedBy ? `by ${names.get(mySnap.killedBy) ?? "?"}${style ? ` · ${style}` : ""}` : "";
     hud.setDeath({ by, respawn: Math.max(0, mySnap.respawnT), spectating });
   } else {
     hud.setDeath(null);
@@ -454,7 +460,7 @@ requestAnimationFrame(frame);
     hitsShown,
     targets: targets.map((t) => ({ id: t.id, hp: t.hp, alive: t.alive })),
     me: mySnap ? { hp: mySnap.hp, alive: mySnap.alive, respawnT: mySnap.respawnT, squad: mySnap.squad, protected: mySnap.protected, kills: mySnap.kills, deaths: mySnap.deaths } : null,
-    players: players.map((p) => ({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, alive: p.alive, x: p.move.x, z: p.move.z })),
+    players: players.map((p) => ({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, style: p.style ?? null, alive: p.alive, x: p.move.x, z: p.move.z })),
     deaths,
     respawns,
     damageTaken,
