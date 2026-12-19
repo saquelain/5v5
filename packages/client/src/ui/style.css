@@ -94,3 +94,10 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .death .rs b { color: var(--ink); font-size: 18px; font-variant-numeric: tabular-nums; }
 .death .spec { position: absolute; left: 0; right: 0; bottom: 96px; font-size: 13px; letter-spacing: 0.25em; color: var(--teal); }
 .hud.dead .crosshair, .hud.dead .ammo, .hud.dead .health, .hud.dead .status { display: none; }
+
+/* ---- B4a sound ring: loud sounds around the crosshair. Solid = real, hollow = echo (the visual tell). */
+.ring { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.ring i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #e8edf2; border: 2px solid #e8edf2; box-shadow: 0 0 6px rgba(0, 0, 0, 0.8); transform: rotate(var(--a)) translateY(-150px) scale(var(--s)); animation: ringfade 1.6s ease-out forwards; }
+.ring i.echo { background: transparent; border-color: var(--teal); box-shadow: 0 0 6px rgba(63, 242, 220, 0.5); }
+@keyframes ringfade { 0% { opacity: 0.95; } 70% { opacity: 0.6; } 100% { opacity: 0; } }
+.hud.dead .ring { display: none; }

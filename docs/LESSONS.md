@@ -72,6 +72,8 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 
 15. **The sim is deterministic, so timing races in browser tests repeat exactly.** A check that "the teammate is alive" passed, then the teammate died 0.7 s later in every run, because the bots replay the same fight. Run timing-sensitive checks at a quiet, known moment (start of the match), not after waiting for an event. *Why (B3):* the spectate check failed 3 runs in a row.
 16. **Same-typed positional arguments get swapped.** `addKill(killer, weapon, victim)` was called as `(killer, victim, weapon)` and the killfeed showed the wrong columns; the compiler couldn't see it. Use a named-object parameter when a function takes 3+ strings or numbers. *Why (B3).*
+17. **Set up a delayed effect completely before it can first fire.** The echo check walked and *then* turned around, but the echo (5–8 s) could replay before the turn, so its marker landed "behind" and looked like a bug. Do all movement before the earliest trigger time, then assert the exact value (the strafe test now asserts −90°). *Why (B4a).*
+18. **Count drops by reason.** One "culled" counter mixed out-of-range sounds with voice-cap drops and hid that the cap was full. Separate counters showed it at once. *Why (B4a).*
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

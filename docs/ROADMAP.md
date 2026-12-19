@@ -20,7 +20,8 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
   - Static target dummies with health.
   - *Done when:* each gun feels distinct and shooting feels instant.
 - [x] **B3: Combat loop**: health, damage, death, killfeed, respawn timer, spectate teammate, squads (4×2), damage direction indicator.
-- [ ] **B4: Echo System v1**: SoundEvents, residual echoes with audio tells, HRTF audio, sound ring HUD, Phantom (Q) with ring buffer, phantom ripple-on-hit, Scan Pulse gadget. Tests for residual timing and the phantom buffer.
+- [x] **B4a: Echo v1, sound**: SoundEvents (shots, running steps, landings, reloads), residual echoes 5–8 s later with the audio tell, HRTF positional audio with occlusion, sound ring HUD (hollow marker = echo). Tests for residual timing.
+- [ ] **B4b: Echo v1, Phantom & Scan**: Phantom (Q) with a 6 s ring buffer, phantom ripple-on-hit, Scan Pulse gadget (F). Tests for the phantom buffer.
 - [ ] **B5: Bots v1**: nav graph, perception (sight plus SoundEvents only), states (roam, investigate, fight, retreat, objective), personalities, difficulty, Phantom usage, `[BOT]` tag.
 - [ ] **B6: BLACKSITE mode**: cores, carrying rules, core hum, rotating terminals, contested extraction, scoring, 7-min timer, 1 map event, match-end awards screen, "Play again" in one click.
   - **Phase 1 gate:** the user playtests 3+ matches. If it isn't fun, fix that before Phase 2.
@@ -52,6 +53,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 ## Progress Log
 (newest first; 2–5 lines per batch)
 
+**B4a, 2026-12-19:** The sim emits SoundEvents: gunshots, running steps (shared stride detector; walk/crouch steps are 4 m and leave no residual), landings, reload starts. Every loud sound queues a residual that replays once 5–8 s later at the original spot, even if the owner moved or died; one delay per 2 s burst/run window keeps rhythm. Client: HRTF 3D audio (12 HRTF voices, then equal-power; 32-voice cap with steps yielding to shots), wall occlusion by ray, the echo tell (comb + detune + pre-swell at 70 %), and the sound ring (solid = real shot, hollow teal = echo). 40 tests (+7), 4 mutation checks, smoke checks your own echo replays on the correct side (−90° measured) and bots are heard. 0.06 ms per tick with 8 bots. Build is 154 KB gzipped.
+Not done or known: bots still ignore sound (B5). Ring shows gunshots only (no footsteps, by design). Echo-tell audibility is untested by ear: please listen. Online servers must cull sounds by distance (B8 note in TECH.md).
+
 **B3, 2026-12-19:** Players take damage, die and respawn in the shared sim: 5 s timer, at the squad spawn or on a teammate who's been calm for 3 s, 2 s spawn protection that firing ends, friendly fire off, kill/spawn events, shooter position on hits. Client: killfeed, health bar, damage direction arcs plus a hurt vignette, death screen with a third-person spectate camera on the living teammate (death cam otherwise), placeholder box operatives (squad colours, teammate name tags), other players' tracers and distance-scaled shots. Offline default is now a **skirmish**: you + a `[BOT]` teammate vs 3 `[BOT]` duos, run by a placeholder sparring brain (fixed patrol per squad, sight-only, reaction delay, aim error, bursts); `?mode=range` keeps the B2 range. 33 tests (+8), 4 mutation checks, smoke covers die → spectate → respawn and a bot kill. Build is 152 KB gzipped.
 Not done or known: no scoreboard (Tab) yet; bots ignore sound and walk fixed routes (B5); spectate is third person only; shots aren't positioned in 3D (B4). Default operative model requested in ASSETS.md.
 
@@ -67,3 +71,5 @@ Not done or known: real-GPU FPS not measured (headless is software-rendered), li
 
 ## Decision Changes
 (log any change to a LOCKED item here: date, what, why)
+- 2026-12-19: echo delay is random per 2 s burst/run window instead of per single sound (GDD §4.1), so bursts and runs echo coherently.
+- 2026-12-19: B4 split into B4a (sound + residual echoes) and B4b (Phantom + Scan Pulse): it was about twice the size of B3 (CLAUDE.md: keep batches small).

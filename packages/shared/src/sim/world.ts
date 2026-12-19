@@ -5,10 +5,12 @@ import {
   MAX_HP,
   MAX_INPUTS_PER_TICK,
   RESPAWN_TIME,
+  LAND_SPEED,
   SPAWN_PROTECT,
   TICK_DT,
   TICK_RATE,
   WEAPONS,
+  type SoundKind,
   type WeaponId,
 } from "../constants.js";
 import { BoxGrid } from "../math/aabb.js";
@@ -16,6 +18,7 @@ import type { GameMap } from "../map/types.js";
 import { trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
+import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js";
 import { botThink, newBrain, type BotBrain } from "./sparringBot.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 
@@ -38,6 +41,8 @@ export interface SimPlayer {
   deaths: number;
   /** Who killed this player last (0 = nobody / the world). The death camera looks at them. */
   killedBy: number;
+  /** Footstep cadence (B4a). */
+  steps: StepTracker;
   /** Last input seq applied: the client reconciles from here. */
   lastSeq: number;
   inputs: PlayerInput[];
@@ -68,7 +73,14 @@ export type SimEvent =
       sz: number;
     }
   | { e: "kill"; killer: number; victim: number; weapon: WeaponId | null; head: boolean }
-  | { e: "spawn"; id: number; x: number; y: number; z: number; onTeammate: boolean };
+  | { e: "spawn"; id: number; x: number; y: number; z: number; onTeammate: boolean }
+  /**
+   * A sound (GDD §4.1). `echo` = the residual replay of an earlier sound, at the ORIGINAL position.
+   * `quiet` = a walking/crouching step (4 m, no residual). Hearing radius per kind: SOUND in constants.
+   */
+  | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null };
+
+export type SoundEvent = Extract<SimEvent, { e: "sound" }>;
 
 /** Movement + weapon step for one player. The client predicts with exactly this. */
 export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, grid: BoxGrid, playerId: number): Shot[] {
@@ -87,6 +99,8 @@ export class World {
   readonly dummies: Dummy[] = [];
   /** Placeholder sparring-bot brains (B3). B5 replaces them with the real bot AI. */
   readonly brains = new Map<number, BotBrain>();
+  /** Residual echoes waiting to replay (GDD §4.1), in emission order. */
+  readonly residuals: { at: number; ev: SoundEvent }[] = [];
   /** Events since the host last drained them (sent with the next snapshot). */
   events: SimEvent[] = [];
   private nextId = 1;
@@ -122,6 +136,7 @@ export class World {
       kills: 0,
       deaths: 0,
       killedBy: 0,
+      steps: newStepTracker(),
       lastSeq: 0,
       inputs: [],
     };
@@ -149,6 +164,7 @@ export class World {
 
   step(): void {
     this.stepDummies();
+    this.replayResiduals();
     for (const [id, brain] of this.brains) {
       const p = this.players.get(id);
       if (p?.alive) p.inputs.push(botThink(p, brain, this.players.values(), this.map, this.tick));
@@ -170,8 +186,21 @@ export class World {
       while (p.inputs.length > 0 && n < MAX_INPUTS_PER_TICK) {
         const input = p.inputs.shift()!;
         if (input.seq <= p.lastSeq) continue;
+        const bx = p.move.x;
+        const bz = p.move.z;
+        const wasGround = p.move.onGround;
+        const fallSpeed = -p.move.vy;
+        const reloadBefore = p.gun.reload;
         const shots = stepPlayer(p.move, p.gun, input, this.grid, p.id);
         if (shots.length > 0) p.protectT = 0;
+        // ---- sounds (B4a)
+        const m = p.move;
+        const step = footstep(p.steps, { x: bx, z: bz }, m);
+        if (step) this.sound(p, "step", m.x, m.y, m.z, step === "quiet");
+        // fall speed before this tick's gravity is a slight underestimate: fine for a threshold
+        if (!wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p, "land", m.x, m.y, m.z, false);
+        if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p, "reload", m.x, m.y, m.z, false);
+        for (const s of shots) this.sound(p, "shot", s.ox, s.oy, s.oz, false, s.weapon);
         for (const s of shots) this.resolveShot(p, s);
         p.lastSeq = input.seq;
         n++;
@@ -203,6 +232,23 @@ export class World {
     return dealt;
   }
 
+  /** Emit a real sound now and (unless quiet) queue its residual echo. */
+  private sound(p: SimPlayer, kind: SoundKind, x: number, y: number, z: number, quiet: boolean, weapon: WeaponId | null = null): void {
+    const ev: SoundEvent = { e: "sound", kind, owner: p.id, x, y, z, echo: false, quiet, weapon };
+    this.events.push(ev);
+    if (!quiet) this.residuals.push({ at: echoTick(p.id, kind, this.tick), ev: { ...ev, echo: true } });
+  }
+
+  /** Residuals due this tick replay once, then are gone (owner moved, dead or left: it doesn't matter). */
+  private replayResiduals(): void {
+    let keep = 0;
+    for (const r of this.residuals) {
+      if (r.at <= this.tick) this.events.push(r.ev);
+      else this.residuals[keep++] = r;
+    }
+    this.residuals.length = keep;
+  }
+
   /** GDD §2: at a living teammate who has been out of combat for CALM_FOR_TEAM_SPAWN s, else at the squad spawn. */
   private respawn(p: SimPlayer): void {
     let mate: SimPlayer | null = null;
@@ -220,6 +266,7 @@ export class World {
     }
     p.move = newMoveState(x, y, z, yaw);
     p.gun = newGun();
+    p.steps = newStepTracker();
     p.hp = MAX_HP;
     p.alive = true;
     p.respawnT = 0;

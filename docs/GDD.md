@@ -36,7 +36,8 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 
 ### 4.1 Residual Echoes (MVP, passive, everyone)
 - Every **noisy action** records a residual at its world position: footsteps (running only; walking or crouching is silent), gunshots, reloads, doors, landings, and the core hum.
-- Each residual **replays once, 5–8 s later** (random per event), at the original spot, at about 70 % volume.
+- Each residual **replays once, 5–8 s later**, at the original spot, at about 70 % volume. The delay is random per *burst or run*: sounds of one player and kind within the same 2 s window share a delay, so a burst echoes as a burst and a run as a run (B4a; a delay per single sound scrambled them into noise).
+- Landings count when you fall faster than 5.5 m/s (every jump, or a drop from about 0.8 m); walking down stairs is silent.
 - **The tell:** echo audio has a faint metallic "phase shimmer" (a short comb filter plus a slight detune) and a reversed-reverb pre-swell. A careful listener can tell an echo apart; a panicked one can't.
 - **What it does:** sound is now unreliable. Chasing a gunshot may lead you to where someone *was* 6 s ago, which can be a trap. Shooting twice gives away your position twice.
 - **Accessibility:** the HUD shows a **sound ring** marking loud sounds (gunshots, explosions, core hum) in your direction. It shows echoes too, with the *same* icon but a hollow centre, so the tell can be read visually as well. Hearing the tell is just faster.

@@ -37,18 +37,33 @@ const { chromium } = require("playwright");
     if (c.shotsFired >= 4 && c.hitsShown >= 1) break;
   }
   await page.mouse.up();
-  await page.waitForTimeout(400);
+  // B4a: strafe right, away from where we fired: our own residual gunshots must replay 5–8 s
+  // after the burst, on our LEFT, as hollow ring markers.
+  await page.keyboard.down("KeyD");
+  await page.waitForTimeout(1000);
+  await page.keyboard.up("KeyD");
   const combat = await page.evaluate(() => window.__echo.combat());
   const gun = await page.evaluate(() => window.__echo.gun());
   await page.keyboard.press("KeyR");
   // Headless renders in software (~10-20 fps) and frames >100 ms are capped, so sim time runs slow: wait generously.
   await page.waitForTimeout(4000);
   const gunAfter = await page.evaluate(() => window.__echo.gun());
+  // B4a (range, no bots, deterministic): wait for our own echo (5–8 s after the burst).
+  let echoRange = null;
+  for (let t = 0; t < 40; t++) {
+    echoRange = await page.evaluate(() => window.__echo.audio());
+    if (echoRange.ringEchoPings >= 1) break;
+    await page.waitForTimeout(250);
+  }
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-echo.png") });
+  // left = negative angle; allow ±50° (we drift a little while strafing)
+  const echoLeft = echoRange.lastEchoAngle !== null && Math.abs(echoRange.lastEchoAngle + Math.PI / 2) < 0.87;
+  const echoOk = echoRange.ctx === "running" && echoRange.echoes >= 1 && echoRange.ringEchoPings >= 1 && echoLeft;
   const paused = await page.evaluate(() => !document.querySelector(".overlay").hidden);
   const perf = await page.evaluate(() => window.__echo.perf());
   if (shot) await page.screenshot({ path: shot });
   const moved = Math.hypot(end.x - start.x, end.z - start.z);
-  const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25;
+  const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25 && echoOk;
 
   // ---- Part 2: skirmish
   await page.goto(url);
@@ -88,20 +103,24 @@ const { chromium } = require("playwright");
     if (sk.killsSeen >= back.killsSeen + 1) break;
   }
   const killfeedOk = sk.killsSeen >= back.killsSeen + 1 && sk.killfeedRows >= 1; // a kill between bots, after my own death
+  // B4a: the bots' gunfire is heard in 3D and marked on the sound ring.
+  const audio = await page.evaluate(() => window.__echo.audio());
+  const audioOk = audio.ctx === "running" && audio.heard >= 1 && audio.ringPings >= 1;
   if (shot) await page.screenshot({ path: shot.replace(".png", "-skirmish.png") });
   const deathOk = dead.spectating.startsWith("SPECTATING [BOT]") && specCam < 4.5 && !dead.me.alive && dead.deathScreen && dead.deaths > before.deaths && back.me.alive && !back.deathScreen && back.me.hp === 100 && backState.correction < 0.01;
   const skirmish = {
     players: roster.length,
     bots: bots.length,
     botsTagged: bots.every((b) => b.name.startsWith("[BOT] ")),
+    audio,
     killsSeen: sk.killsSeen,
     killfeedRows: sk.killfeedRows,
     damageTaken: back.damageTaken,
     dead: { respawnT: +dead.me.respawnT.toFixed(2), spectating: dead.spectating, camToMate: +specCam.toFixed(2), squad: dead.players.filter((p) => p.squad === dead.me.squad).map((p) => `${p.name}:${p.alive ? "alive" : "dead"}`) },
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
-  const skirmishOk = roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
-  const result = { skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  const skirmishOk = audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
+  const result = { echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
   const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk;

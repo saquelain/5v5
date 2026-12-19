@@ -13,6 +13,7 @@ import {
   type LocalMode,
   type PlayerSnap,
   type ServerMsg,
+  type SoundEvent,
   type Shot,
   type Target,
   type TargetSnap,
@@ -90,7 +91,7 @@ const mode: LocalMode = new URLSearchParams(location.search).get("mode") === "ra
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : "Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. These are simple placeholder bots; real bot AI arrives in B5. Practice range: add ?mode=range to the URL.",
+    : "Skirmish: you + a [BOT] teammate vs 3 [BOT] duos (placeholder bots; real bot AI arrives in B5). Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.",
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -174,14 +175,14 @@ transport.onMessage((msg: ServerMsg) => {
           operatives.flash(ev.target, ev.head);
         }
       } else if (ev.e === "shot" && ev.shooter !== myId) {
-        // other players' shots: tracer + distance-scaled sound (3D audio arrives in B4)
+        // other players' shots: tracer + muzzle light (the sound comes as a SoundEvent)
         remoteFrom.set(ev.o[0], ev.o[1] - 0.15, ev.o[2]);
         remoteTo.set(ev.ends[0]!, ev.ends[1]!, ev.ends[2]!);
         remoteFrom.lerp(remoteTo, Math.min(0.5, 0.6 / Math.max(remoteFrom.distanceTo(remoteTo), 0.01)));
         fx.tracer(remoteFrom, remoteTo);
         fx.muzzleLight(remoteFrom);
-        const d = Math.hypot(ev.o[0] - camera.position.x, ev.o[1] - camera.position.y, ev.o[2] - camera.position.z);
-        sfx.gunshot(ev.weapon, Math.min(1, 1 / (1 + d / 10)));
+      } else if (ev.e === "sound") {
+        playWorldSound(ev);
       } else if (ev.e === "kill") {
         killsSeen++;
         const killer = ev.killer ? (names.get(ev.killer) ?? "?") : "";
@@ -203,6 +204,44 @@ transport.onMessage((msg: ServerMsg) => {
   }
 });
 transport.send({ t: "join", name: "Operative", mode });
+
+// ---------------------------------------------------------------- world sounds + echoes (B4a, GDD §4.1)
+let soundEvents = 0;
+let echoEvents = 0;
+let ringPings = 0;
+let ringEchoPings = 0;
+let lastEchoAngle: number | null = null;
+
+function playWorldSound(ev: SoundEvent): void {
+  soundEvents++;
+  if (ev.echo) echoEvents++;
+  if (ev.owner === myId && !ev.echo) return; // own real sounds were already played locally (predicted)
+  const l = camera.position;
+  const dx = ev.x - l.x;
+  const dy = ev.y + 1.0 - l.y;
+  const dz = ev.z - l.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const radius = Sfx.radius(ev);
+  if (dist > radius) {
+    sfx.world(ev, dist, false); // counted as culled
+    return;
+  }
+  // muffled through walls: one ray from the ears to the source
+  const r = dist > 0.5 ? trace(map.boxes, [], -1, l.x, l.y, l.z, dx / dist, dy / dist, dz / dist, dist) : null;
+  const occluded = !!r && r.t < dist - 0.3;
+  if (!sfx.world(ev, dist, occluded)) return;
+  if (ev.kind === "shot") {
+    let a = camera.rotation.y - Math.atan2(-dx, -dz);
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    hud.ringPing(a, ev.echo, 1 - dist / radius);
+    ringPings++;
+    if (ev.echo) {
+      ringEchoPings++;
+      lastEchoAngle = a;
+    }
+  }
+}
 
 // ---------------------------------------------------------------- local shot effects (instant, predicted)
 const tmpA = new THREE.Vector3();
@@ -258,6 +297,8 @@ function frame(now: number): void {
     if (tfx.reloadStart) sfx.magOut();
     if (tfx.ammoIn) (WEAPONS[me.gun.loadout[me.gun.slot]].shellReload ? sfx.shell() : sfx.magIn());
     if (tfx.switched) sfx.draw();
+    if (tfx.step) sfx.step(tfx.step === "quiet", true);
+    if (tfx.land) sfx.land(true);
   }
 
   const s = me?.move ?? fallback;
@@ -318,6 +359,7 @@ function frame(now: number): void {
     camera.updateProjectionMatrix();
   }
   camera.updateMatrixWorld();
+  sfx.setListener(camera.position.x, camera.position.y, camera.position.z, camera.rotation.y, camera.rotation.x);
 
   if (mySnap) hud.setHealth(mySnap.hp, mySnap.protected);
   if (gun && !dead) {
@@ -381,6 +423,7 @@ requestAnimationFrame(frame);
   }),
   /** Offline worker only: kill the local player (tests the death → spectate → respawn path). */
   devDie: () => transport.send({ t: "dev", cmd: "die" }),
+  audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {

@@ -145,3 +145,29 @@ export const SPARRING_BOT = {
   turnRate: 7, // rad/s max
   memory: 2.5, // s it keeps hunting a target it lost sight of
 } as const;
+
+// ---------------------------------------------------------------- B4a sound + residual echoes (GDD §4.1, TECH.md tiers)
+export type SoundKind = "shot" | "step" | "land" | "reload";
+/** Hearing radius (m) of the real sound and of its residual echo. */
+export const SOUND: Record<SoundKind, { real: number; echo: number }> = {
+  shot: { real: 60, echo: 45 },
+  step: { real: 18, echo: 13 },
+  land: { real: 15, echo: 11 },
+  reload: { real: 8, echo: 6 },
+};
+/** Walking (Z) and crouching: a 4 m step, no residual. */
+export const QUIET_STEP_RADIUS = 4;
+/** A residual replays once, this many seconds later. */
+export const ECHO_DELAY: [number, number] = [5, 8];
+/**
+ * Sounds of one owner and kind inside the same window share one delay, so a burst replays as a burst
+ * and a run as a run (a separate delay per step would scramble them into noise).
+ */
+export const ECHO_GROUP_TIME = 2;
+export const ECHO_VOLUME = 0.7;
+/** Metres per footstep. */
+export const STRIDE = { run: 2.0, sprint: 2.4, quiet: 1.4 };
+/** Moving faster than this (m/s, on the ground) makes a loud step: between walk (2.6) and ADS-run (3.25). */
+export const LOUD_STEP_SPEED = 3.0;
+/** Landing faster than this (m/s down) makes a landing sound: a plain jump lands at ~7. */
+export const LAND_SPEED = 5.5;

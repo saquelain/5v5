@@ -53,7 +53,10 @@
 - Each noisy event is added to `World.residuals` with `replayAt = t + rand(5..8)s` (the condition can modify this). When the time is reached, the sim emits the same event with `isEcho=true`.
 - **Phantom:** each player keeps a ring buffer of the last 6 s of `{pos, yaw, pitch, crouch, firedThisTick}` (180 samples at 30 Hz). Activating spawns a `Phantom` entity that plays the buffer back. Bullets ray-test it separately and return `phantomHit` (ripple FX), never damage.
 - **Bots perceive only SoundEvents and line of sight,** never the true positions of unseen players. Echo deception therefore works on bots too.
-- **Audio tells:** the client builds echo variants of each synth sound (comb filter about 9 ms + 1.5 % detune + reversed swell). They're generated once at load and cached as AudioBuffers.
+- **Audio tells:** every synth voice plays through a route: direct (own sounds), or a `PannerNode` (others), muffled by a lowpass when a ray from the ears to the source hits the map, and for echoes through a 9 ms comb (feedback 0.55) + 1.5 % detune + a 0.18 s bandpassed pre-swell, at 70 % volume. Built live per sound (cheap at our counts), not cached buffers.
+- **HRTF budget:** HRTF for up to 12 voices at once, equal-power beyond; 32 world voices max, and footsteps may only use 60 % of them so gunshots are never dropped for steps. F3/`__echo.audio()` counts heard, culled (out of range), capped, occluded.
+- Footsteps and landings use one shared detector (`sim/sound.ts`): the client plays its own instantly, the authority emits the same ones for everyone else. Measured with 8 bots fighting: 0.06 ms per tick, at most 158 queued residuals.
+- **B8 anti-cheat note:** the offline worker sends every sound to the client. Online, the server must drop sounds beyond hearing radius per client (otherwise a hacked client hears the whole map).
 
 ## Netcode budget
 - Snapshot of 8 players + projectiles + phantoms: aim for **under 600 bytes**, about 18 KB/s per client at 30 Hz. Send only what's needed: quantize positions to cm and angles to 16 bits.
@@ -97,5 +100,6 @@ Walking and crouching make no residual and a 4 m real sound.
 
 ## Sources (checked 2026-12-19)
 - CrazyGames requirements: [technical](https://docs.crazygames.com/requirements/technical/), [multiplayer](https://docs.crazygames.com/requirements/multiplayer/), [HTML5 SDK v3](https://docs.crazygames.com/sdk/html5-v3/intro)
+- WebAudio 3D cost (B4a): HRTF is the expensive mode (convolution), rule of thumb ~10x equal-power; cap polyphony and use equal-power for low-priority voices: [HdM Stuttgart, Web Audio performance tips](https://blog.mi.hdm-stuttgart.de/index.php/2021/02/24/web-audio-api-tips-for-performance/), [MDN spatialization basics](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Web_audio_spatialization_basics), [abratabia audio performance](https://www.abratabia.com/web-game-audio/audio-performance.php) (unbenchmarked figures).
 - Spawn protection (B3): plugin defaults cluster at 3–5 s and commonly end early when the player fires, e.g. [SourceMod spawn-protection](https://github.com/gamemann/spawn-protection) (`sm_sp_on_fire`); ours is shorter (2 s) because respawns are fast and TTK is low.
 - Authoritative-server Three.js FPS references: [open-browser-fps](https://github.com/whitwhoa/open-browser-fps), [Notblox](https://github.com/iErcann/Notblox), [MavonEngine](https://mavonengine.github.io/). They confirm the pattern: server authority, client prediction and reconciliation, 100 ms interpolation, server-side hitboxes.

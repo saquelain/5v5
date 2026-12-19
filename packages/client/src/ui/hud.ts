@@ -16,6 +16,7 @@ export class Hud {
   private readonly dmgdir: HTMLDivElement;
   private readonly hurt: HTMLDivElement;
   private readonly death: HTMLDivElement;
+  private readonly ring: HTMLDivElement;
   private lastDeathKey = "";
   debugVisible = false;
 
@@ -31,6 +32,7 @@ export class Hud {
     this.killfeed = el("div", "killfeed");
     this.dmgdir = el("div", "dmgdir");
     this.hurt = el("div", "hurt");
+    this.ring = el("div", "ring");
     this.death = el("div", "death");
     this.death.hidden = true;
     this.debug = el("pre", "debug");
@@ -50,7 +52,7 @@ export class Hud {
       </div>`;
     this.overlay.addEventListener("click", onPlay);
     this.root.prepend(this.hurt);
-    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.death, this.status, this.debug, this.overlay);
+    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.death, this.status, this.debug, this.overlay);
     parent.append(this.root);
   }
 
@@ -132,6 +134,24 @@ export class Hud {
     this.hurt.className = "hurt";
     void this.hurt.offsetWidth;
     this.hurt.className = "hurt show";
+  }
+
+  /**
+   * Sound ring marker (GDD §4.1 accessibility). `angle` 0 = ahead, + = right. `strength` 0..1 from distance.
+   * Echoes get the same marker with a hollow centre.
+   */
+  ringPing(angle: number, echo: boolean, strength: number): void {
+    const i = document.createElement("i");
+    if (echo) i.className = "echo";
+    i.style.setProperty("--a", `${angle}rad`);
+    i.style.setProperty("--s", (0.55 + 0.45 * strength).toFixed(2));
+    i.addEventListener("animationend", () => i.remove());
+    this.ring.append(i);
+    while (this.ring.children.length > 10) this.ring.firstElementChild!.remove();
+  }
+
+  get ringCount(): number {
+    return this.ring.children.length;
   }
 
   /** Death screen. null = alive. */

@@ -1,4 +1,4 @@
-import { stepPlayer, type BoxGrid, type GunState, type MoveState, type PlayerInput, type PlayerSnap, type Shot } from "@echo/shared";
+import { LAND_SPEED, footstep, newStepTracker, stepPlayer, type StepTracker, type BoxGrid, type GunState, type MoveState, type PlayerInput, type PlayerSnap, type Shot } from "@echo/shared";
 
 /** Things the local player did this tick that the client turns into sound/animation (never on replay). */
 export interface TickFx {
@@ -7,6 +7,9 @@ export interface TickFx {
   reloadStart: boolean;
   ammoIn: boolean; // a magazine or shell went in
   switched: boolean;
+  /** Own footstep this tick (the same shared detection the authority runs). */
+  step: "loud" | "quiet" | null;
+  land: boolean;
 }
 
 /**
@@ -22,6 +25,7 @@ export class LocalPlayer {
   prevGun: GunState;
   private readonly pending: PlayerInput[] = [];
   private seq = 0;
+  private readonly steps: StepTracker = newStepTracker();
   /** Distance of the last correction (m): should stay ~0 against a local worker. Shown in F3. */
   lastCorrection = 0;
 
@@ -42,7 +46,10 @@ export class LocalPlayer {
     this.prev = { ...this.move };
     this.prevGun = structuredClone(this.gun);
     const before = this.prevGun;
+    const fallSpeed = -this.prev.vy;
     const shots = stepPlayer(this.move, this.gun, input, this.grid, this.id);
+    const step = footstep(this.steps, this.prev, this.move);
+    const land = !this.prev.onGround && this.move.onGround && fallSpeed > LAND_SPEED;
     const g = this.gun;
     const s = g.slot;
     const fx: TickFx = {
@@ -51,6 +58,8 @@ export class LocalPlayer {
       reloadStart: before.reload === 0 && g.reload > 0 && before.slot === s,
       ammoIn: before.slot === s && g.mag[s] > before.mag[s] && shots.length === 0,
       switched: before.slot !== s || before.loadout[0] !== g.loadout[0],
+      step,
+      land,
     };
     this.pending.push(input);
     if (this.pending.length > 120) this.pending.shift(); // authority unreachable: don't grow forever
@@ -76,6 +85,7 @@ export class LocalPlayer {
   /** Respawn (or any teleport): take the authority's state as is, drop pending inputs, no interpolation across the map. */
   reset(snap: PlayerSnap): void {
     this.pending.length = 0;
+    Object.assign(this.steps, newStepTracker());
     this.move = { ...snap.move };
     this.gun = structuredClone(snap.gun);
     this.prev = { ...snap.move };
