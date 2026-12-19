@@ -62,3 +62,4 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 ## C. Git rule agreed for this repo
 - **Pending the user's answer (asked 2026-12-19).** Proposed: at the end of each batch, Claude commits and pushes to its own `claude/…` work branch after listing the commands in chat. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
 - **Slip owned:** the B0 commit and push (2026-12-19) ran without asking first. Harmless, because it only touched the work branch, but it was against rule A1.
+- **The MJ docs repo (`MJ-Digital-Services/mj-digital-docs`) is read-only reference.** Never edit, commit, branch or push there (the user, 2026-12-19: "i don't want you to do anything in the mjdigital docs"). Only read it.
