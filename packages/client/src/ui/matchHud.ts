@@ -5,7 +5,7 @@ export const SQUAD_NAMES = ["TEAL", "EMBER", "VIOLET", "GOLD"];
 const SQUAD_CSS = ["#3ff2dc", "#ff7a3a", "#e04aff", "#ffd23f"];
 
 export interface MarkerIn {
-  kind: "core" | "terminal" | "next" | "mate";
+  kind: "core" | "terminal" | "next" | "mate" | "ping";
   label: string;
   /** Screen position (px), already clamped to the screen edge when off-screen. */
   x: number;
@@ -45,9 +45,10 @@ export class MatchHud {
   private readonly prog = el("div", "mprog");
   private readonly prompt = el("div", "mprompt");
   private readonly feed = el("div", "mfeed");
+  private readonly event = el("div", "mevent");
   private readonly marks = el("div", "marks");
   private readonly results = el("div", "results");
-  private keys = { bar: "", obj: "", prog: "", prompt: "", results: "" };
+  private keys = { bar: "", obj: "", prog: "", prompt: "", results: "", event: "" };
   private readonly pool: HTMLDivElement[] = [];
   feedCount = 0;
 
@@ -56,12 +57,14 @@ export class MatchHud {
     this.results.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).closest(".again")) onPlayAgain();
     });
-    root.append(this.marks, this.bar, this.obj, this.prog, this.prompt, this.feed, this.results);
+    this.event.hidden = true;
+    root.append(this.marks, this.bar, this.obj, this.event, this.prog, this.prompt, this.feed, this.results);
   }
 
   /** Hide everything (practice range: no match). */
   setVisible(v: boolean): void {
     for (const e of [this.bar, this.obj, this.prog, this.prompt, this.feed, this.marks]) e.hidden = !v;
+    if (!v) this.setEvent(null);
   }
 
   setBar(m: MatchSnap, mySquad: number): void {
@@ -84,6 +87,26 @@ export class MatchHud {
     this.obj.innerHTML = `<div class="t"></div><div class="w"></div>`;
     this.obj.querySelector(".t")!.textContent = text;
     this.obj.querySelector(".w")!.textContent = warn;
+  }
+
+  /**
+   * Map-event banner (B6b) under the objective line: the event name with its countdown, and one line on what it means.
+   * `alert` turns the second line red (you were just pinged by the Alarm Sweep). null = hidden.
+   */
+  setEvent(e: { kind: string; title: string; sub: string; warn: boolean; alert: boolean } | null): void {
+    const key = e ? `${e.kind}|${e.title}|${e.sub}|${e.warn}|${e.alert}` : "";
+    if (key === this.keys.event) return;
+    this.keys.event = key;
+    this.event.hidden = !e;
+    if (!e) return;
+    this.event.className = `mevent ${e.kind} ${e.warn ? "warn" : ""} ${e.alert ? "alert" : ""}`;
+    this.event.innerHTML = `<div class="et"></div><div class="es"></div>`;
+    this.event.querySelector(".et")!.textContent = e.title;
+    this.event.querySelector(".es")!.textContent = e.sub;
+  }
+
+  get eventText(): string {
+    return this.event.hidden ? "" : (this.event.textContent ?? "");
   }
 
   /** Progress bar under the crosshair: pickup or upload. null = hidden. */

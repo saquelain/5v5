@@ -1,4 +1,4 @@
-import { BTN_INTERACT, MATCH, SQUADS, TICK_DT, TICK_RATE } from "../constants.js";
+import { BTN_INTERACT, MAP_EVENT, MAP_EVENT_KINDS, MATCH, SQUADS, TICK_DT, TICK_RATE, type MapEventKind } from "../constants.js";
 import { hash01 } from "../math/ray.js";
 import type { GameMap, MapPoint } from "../map/types.js";
 import type { SimPlayer } from "./world.js";
@@ -30,7 +30,22 @@ export interface Core {
 export type MatchEvent =
   | { e: "core"; action: "spawn" | "pickup" | "drop" | "extract"; core: number; player: number; squad: number; x: number; y: number; z: number }
   | { e: "terminal"; action: "warn" | "move"; terminal: number }
-  | { e: "matchEnd"; winner: number; scores: number[] };
+  | { e: "matchEnd"; winner: number; scores: number[] }
+  | { e: "mapEvent"; kind: MapEventKind; action: "warn" | "start" | "end"; doors: number[] };
+
+/**
+ * The match's one map event (B6b, GDD §7), drawn from the seed: announced `MAP_EVENT.warn` s ahead,
+ * then active for its duration. `doors` = the doors a Lockdown seals (indices into map.doors).
+ */
+export interface MapEvent {
+  kind: MapEventKind;
+  phase: "pending" | "warn" | "active" | "done";
+  /** Clock time left (s) at which it starts. */
+  startAt: number;
+  /** Seconds left in the current phase (warn or active). */
+  t: number;
+  doors: number[];
+}
 
 /** Per player, for the results screen (and B6b's awards). */
 export interface MatchStats {
@@ -47,6 +62,13 @@ export interface MatchHost {
   readonly players: ReadonlyMap<number, SimPlayer>;
   emit(ev: MatchEvent): void;
   hum(p: SimPlayer): void;
+  /** Seal exactly these doors (indices into map.doors); [] opens them all. */
+  setDoors(sealed: number[]): void;
+}
+
+export interface MatchOptions {
+  /** Force the map event's kind (playtesting: ?event=), which also moves it to MAP_EVENT.forcedAt s in. */
+  event?: MapEventKind;
 }
 
 export class Match {
@@ -67,13 +89,69 @@ export class Match {
   private readonly due: number[] = [];
   private nextCoreId = 1;
   private rolls = 0;
+  readonly event: MapEvent;
 
   constructor(
     private readonly map: GameMap,
     private readonly seed: number,
+    opts: MatchOptions = {},
   ) {
     this.terminal = this.pick(map.terminals.length);
     for (let i = 0; i < MATCH.cores; i++) this.spawnCore(null);
+    // its own hash stream, so the event never changes which sites and terminals a seed picks
+    const kind = opts.event ?? MAP_EVENT_KINDS[Math.min(2, Math.floor(hash01(seed, 0, 93) * 3))]!;
+    const doors: number[] = [];
+    for (let i = 0; kind === "lockdown" && doors.length < Math.min(MAP_EVENT.lockdownDoors, map.doors.length); i++) {
+      const d = Math.min(map.doors.length - 1, Math.floor(hash01(seed, i, 94) * map.doors.length));
+      if (!doors.includes(d)) doors.push(d);
+    }
+    this.event = { kind, phase: "pending", startAt: opts.event ? MATCH.time - MAP_EVENT.forcedAt : MAP_EVENT.at, t: 0, doors };
+  }
+
+  /** The event is running now: what the World and bots ask. */
+  eventActive(kind: MapEventKind): boolean {
+    return this.event.phase === "active" && this.event.kind === kind;
+  }
+
+  /** Test / dev hook: run the event (of this kind) `inSec` from now, with the usual warning when there's room. */
+  forceEvent(kind: MapEventKind, inSec: number = MAP_EVENT.warn): void {
+    if (this.event.phase === "active" || this.over) return;
+    this.event.kind = kind;
+    this.event.phase = "pending";
+    this.event.startAt = Math.max(0, this.timeLeft - inSec);
+    if (kind === "lockdown" && this.event.doors.length === 0) {
+      for (let i = 0; this.event.doors.length < Math.min(MAP_EVENT.lockdownDoors, this.map.doors.length); i++) {
+        const d = Math.min(this.map.doors.length - 1, Math.floor(hash01(this.seed, i, 94) * this.map.doors.length));
+        if (!this.event.doors.includes(d)) this.event.doors.push(d);
+      }
+    }
+  }
+
+  private stepEvent(host: MatchHost): void {
+    const ev = this.event;
+    const out = (action: "warn" | "start" | "end"): void => host.emit({ e: "mapEvent", kind: ev.kind, action, doors: ev.kind === "lockdown" ? [...ev.doors] : [] });
+    if (ev.phase === "pending" && this.timeLeft <= ev.startAt + MAP_EVENT.warn) {
+      ev.phase = "warn";
+      ev.t = Math.max(0, this.timeLeft - ev.startAt);
+      out("warn");
+    }
+    if (ev.phase === "warn") {
+      ev.t = Math.max(0, this.timeLeft - ev.startAt);
+      if (this.timeLeft <= ev.startAt) {
+        ev.phase = "active";
+        ev.t = MAP_EVENT.duration[ev.kind];
+        if (ev.kind === "lockdown") host.setDoors(ev.doors);
+        out("start");
+      }
+    } else if (ev.phase === "active") {
+      ev.t -= TICK_DT;
+      if (ev.t <= 1e-9) {
+        ev.phase = "done";
+        ev.t = 0;
+        if (ev.kind === "lockdown") host.setDoors([]);
+        out("end");
+      }
+    }
   }
 
   /** A deterministic roll in [0, n). */
@@ -126,6 +204,12 @@ export class Match {
     const leaders = this.scores.map((s, i) => (s === best ? i : -1)).filter((i) => i >= 0);
     this.winner = leaders.length === 1 ? leaders[0]! : -1;
     for (const c of this.cores) c.contested = false;
+    if (this.event.phase === "active" && this.event.kind === "lockdown") host.setDoors([]);
+    // the event ends with the match: doors open and the lights come back behind the results (snapshot says done)
+    if (this.event.phase === "warn" || this.event.phase === "active") {
+      this.event.phase = "done";
+      this.event.t = 0;
+    }
     host.emit({ e: "matchEnd", winner: this.winner, scores: [...this.scores] });
   }
 
@@ -134,8 +218,9 @@ export class Match {
     const dt = TICK_DT;
     const players = [...host.players.values()];
 
-    // ---- clock
+    // ---- clock, then the map event
     this.timeLeft = Math.max(0, this.timeLeft - dt);
+    this.stepEvent(host);
 
     // ---- terminal rotation, announced 15 s ahead (GDD §3)
     this.terminalT -= dt;

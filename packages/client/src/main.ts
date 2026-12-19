@@ -3,6 +3,8 @@ import {
   BLACKSITE,
   BoxGrid,
   MATCH,
+  MAP_EVENT,
+  MAP_EVENT_KINDS,
   PLAYER,
   TICK_DT,
   WEAPONS,
@@ -12,7 +14,10 @@ import {
   trace,
   zoneAt,
   type BotLevel,
+  type AABB,
   type LocalMode,
+  type MapEvent,
+  type MapEventKind,
   type MatchSnap,
   PHANTOM,
   SCAN,
@@ -35,11 +40,18 @@ import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
 import { ObjectiveView } from "./render/objective";
+import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
 import { MatchHud, SQUAD_NAMES, type MarkerIn } from "./ui/matchHud";
 
 const map = BLACKSITE;
-const grid = new BoxGrid(map.boxes); // the client predicts against the same collision data as the authority
+// The client predicts against the same collision data as the authority: the map, plus the Lockdown doors
+// (in the same order as the World's grid, off until sealed).
+const grid = new BoxGrid([...map.boxes, ...map.doors.map((d) => d.box)]);
+for (let i = 0; i < map.doors.length; i++) grid.setActive(map.boxes.length + i, false);
+/** What bullets, sounds and the spectator camera trace against: the map, plus any sealed doors. */
+let solids: readonly AABB[] = map.boxes;
+let sealedKey = "";
 
 // ---------------------------------------------------------------- renderer + scene
 const app = document.getElementById("app")!;
@@ -58,14 +70,17 @@ const SKY = 0x0a0f15;
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 25, 95);
 
-scene.add(new THREE.HemisphereLight(0xaec3dc, 0x3a3328, 2.4));
+const hemi = new THREE.HemisphereLight(0xaec3dc, 0x3a3328, 2.4);
+scene.add(hemi);
 const moon = new THREE.DirectionalLight(0xc4d2ff, 1.4);
 moon.position.set(-20, 40, 10);
 scene.add(moon);
+const points: THREE.PointLight[] = [];
 for (const l of map.lights.slice(0, 6)) {
   const p = new THREE.PointLight(l.color, l.intensity, l.distance, 1.4);
   p.position.set(l.x, l.y, l.z);
   scene.add(p);
+  points.push(p);
 }
 scene.add(buildMapMeshes(map));
 
@@ -81,6 +96,7 @@ const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
 const echoFx = new EchoFx(scene);
 const objectiveView = new ObjectiveView(scene, map);
+const eventView = new EventView(scene, camera, map, { hemi, moon, points, fog: scene.fog as THREE.Fog, background: scene.background as THREE.Color });
 const sfx = new Sfx();
 
 window.addEventListener("resize", () => {
@@ -102,17 +118,22 @@ function enterGame(): void {
 const hud = new Hud(document.body, enterGame);
 /** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
 const matchHud = new MatchHud(hud.root, () => {
-  transport.send({ t: "join", name: "Operative", mode, bots: botLevel });
+  join();
   enterGame();
 });
 const params = new URLSearchParams(location.search);
 const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
 /** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
 const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
+/** Playtesting: ?event=power|lockdown|alarm forces that map event about 25 s in (normally one random event at 3:00). */
+const forcedEvent: MapEventKind | undefined = MAP_EVENT_KINDS.find((k) => k === params.get("event"));
+function join(): void {
+  transport.send({ t: "join", name: "Operative", mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}) });
+}
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
+    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -158,6 +179,8 @@ transport.onMessage((msg: ServerMsg) => {
       mySnap = null;
       match = null;
       matchHud.setResults(null);
+      applyEvent(null);
+      pingMarks.length = 0;
       operatives.sync([], -1, 0, performance.now());
       phantoms = [];
     }
@@ -171,6 +194,7 @@ transport.onMessage((msg: ServerMsg) => {
     phantoms = msg.phantoms;
     match = msg.match;
     objectiveView.sync(match);
+    applyEvent(match?.event ?? null);
     dummyView.sync(targets);
     for (const p of msg.players) {
       names.set(p.id, p.name);
@@ -262,6 +286,16 @@ transport.onMessage((msg: ServerMsg) => {
         coreLog.push(ev.e === "core" ? `${ev.action}:${ev.player === myId ? "me" : ev.player}` : `${ev.action}:t${ev.terminal}`);
         if (coreLog.length > 20) coreLog.shift();
         objectiveFeed(ev);
+      } else if (ev.e === "mapEvent") {
+        mapEventFeed(ev);
+      } else if (ev.e === "alarmPing") {
+        pingsSeen++;
+        if (ev.id === myId) {
+          pingedUntil = now + 1200;
+          sfx.pinged();
+        } else {
+          pingMarks.push({ x: ev.x, y: ev.y, z: ev.z, until: now + 1500, mate: !!mySnap && ev.squad === mySnap.squad });
+        }
       } else if (ev.e === "matchEnd") {
         document.exitPointerLock?.(); // free the mouse for the results panel
         sfx.kill();
@@ -285,7 +319,7 @@ transport.onMessage((msg: ServerMsg) => {
     }
   }
 });
-transport.send({ t: "join", name: "Operative", mode, bots: botLevel });
+join();
 matchHud.setVisible(mode === "skirmish");
 
 /** Name of the core site nearest a point (a new core spawns exactly on one). */
@@ -314,6 +348,65 @@ function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>)
   }
 }
 
+// ---------------------------------------------------------------- map events (B6b, GDD §7)
+const EVENT_NAME: Record<MapEventKind, string> = { power: "POWER FAILURE", lockdown: "LOCKDOWN", alarm: "ALARM SWEEP" };
+const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER" };
+let pingsSeen = 0;
+let pingedUntil = 0;
+const pingMarks: { x: number; y: number; z: number; until: number; mate: boolean }[] = [];
+let powerOff = false;
+
+/** The event's effect on this client: sealed doors (collision, traces, slabs) and the power (lights, flashlights). */
+function applyEvent(ev: MapEvent | null): void {
+  const sealed = ev && ev.kind === "lockdown" && ev.phase === "active" ? ev.doors : [];
+  const key = sealed.join(",");
+  if (key !== sealedKey) {
+    sealedKey = key;
+    for (let i = 0; i < map.doors.length; i++) grid.setActive(map.boxes.length + i, sealed.includes(i));
+    solids = sealed.length ? [...map.boxes, ...sealed.map((i) => map.doors[i]!.box)] : map.boxes;
+    eventView.setDoors(sealed);
+  }
+  powerOff = !!ev && ev.kind === "power" && ev.phase === "active";
+  eventView.setPower(powerOff);
+  operatives.beams = powerOff;
+}
+
+function doorNames(doors: readonly number[]): string {
+  return doors.map((i) => (map.doors[i]?.name ?? "?").toUpperCase()).join(" · ");
+}
+
+function mapEventFeed(ev: Extract<SimEvent, { e: "mapEvent" }>): void {
+  if (ev.action === "warn") {
+    matchHud.addFeed(`WARNING: ${EVENT_NAME[ev.kind]} IN ${Math.max(1, Math.ceil(match?.event.t ?? MAP_EVENT.warn))}s`, -1, false);
+    sfx.eventWarn();
+  } else if (ev.action === "start") {
+    matchHud.addFeed(ev.kind === "lockdown" ? `LOCKDOWN: ${doorNames(ev.doors)} SEALED` : EVENT_NAME[ev.kind], -1, false);
+    if (ev.kind === "power") sfx.powerDown();
+    else if (ev.kind === "lockdown") sfx.klaxon();
+    else sfx.siren();
+  } else {
+    matchHud.addFeed(EVENT_END[ev.kind], -1, false);
+    sfx.eventEnd();
+  }
+}
+
+function eventBanner(ev: MapEvent, now: number): void {
+  if (ev.phase !== "warn" && ev.phase !== "active") {
+    matchHud.setEvent(null);
+    return;
+  }
+  const warn = ev.phase === "warn";
+  const t = Math.ceil(ev.t);
+  const title = warn ? `${EVENT_NAME[ev.kind]} IN ${t}` : `${EVENT_NAME[ev.kind]} · ${t}s`;
+  const pinged = ev.kind === "alarm" && !warn && now < pingedUntil;
+  const sub = {
+    power: warn ? "THE LIGHTS ARE ABOUT TO GO OUT" : "LIGHTS OUT · FLASHLIGHTS GIVE EVERYONE AWAY",
+    lockdown: warn ? "DOORS ARE ABOUT TO SEAL" : `SEALED: ${doorNames(ev.doors)}`,
+    alarm: pinged ? "YOU WERE PINGED · WALK (Z) OR CROUCH" : warn ? "RUNNERS WILL BE PINGED TO EVERYONE" : "RUNNERS ARE PINGED TO EVERYONE · WALK OR CROUCH",
+  }[ev.kind];
+  matchHud.setEvent({ kind: ev.kind, title, sub, warn, alert: pinged });
+}
+
 // ---------------------------------------------------------------- world sounds + echoes (B4a, GDD §4.1)
 let soundEvents = 0;
 let echoEvents = 0;
@@ -336,7 +429,7 @@ function playWorldSound(ev: SoundEvent): void {
     return;
   }
   // muffled through walls: one ray from the ears to the source
-  const r = dist > 0.5 ? trace(map.boxes, [], -1, l.x, l.y, l.z, dx / dist, dy / dist, dz / dist, dist) : null;
+  const r = dist > 0.5 ? trace(solids, [], -1, l.x, l.y, l.z, dx / dist, dy / dist, dz / dist, dist) : null;
   const occluded = !!r && r.t < dist - 0.3;
   if (!sfx.world(ev, dist, occluded)) return;
   if (ev.kind === "shot" || ev.kind === "hum") {
@@ -367,7 +460,7 @@ function playShot(s: Shot): void {
   const live: Target[] = [...targets.map((t) => ({ ...t, kind: "dummy" as const })), ...operatives.targets(mySnap?.squad ?? 0, performance.now())];
   const def = WEAPONS[s.weapon];
   for (let i = 0; i < s.dirs.length; i += 3) {
-    const r = trace(map.boxes, live, myId, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
+    const r = trace(solids, live, myId, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
     tmpB.set(r.x, r.y, r.z);
     if (i === 0 || def.pellets <= 1 || i % 6 === 0) fx.tracer(muzzle, tmpB);
     if (r.t < def.range) fx.impact(tmpB, tmpN.set(r.nx, r.ny, r.nz), !!r.target);
@@ -440,7 +533,7 @@ function frame(now: number): void {
       const pitch = Math.max(-0.6, Math.min(0.5, v.pitch)) - 0.12;
       const back = tmpA.set(Math.sin(v.yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(v.yaw) * Math.cos(pitch));
       const want = 2.8;
-      const r = trace(map.boxes, [], -1, v.x, v.y + 0.3, v.z, back.x, back.y, back.z, want);
+      const r = trace(solids, [], -1, v.x, v.y + 0.3, v.z, back.x, back.y, back.z, want);
       const dist = Math.max(0.3, r.t - 0.25);
       camera.position.set(v.x + back.x * dist, v.y + 0.3 + back.y * dist, v.z + back.z * dist);
       camera.rotation.set(pitch, v.yaw, 0);
@@ -486,6 +579,7 @@ function frame(now: number): void {
   operatives.update(dt, now);
   echoFx.update(dt, camera, (id) => operatives.view(id, now));
   objectiveView.update(dt);
+  eventView.update(dt);
   if (mySnap) hud.setAbilities(mySnap, PHANTOM.charges, SCAN.charges);
   if (match && mySnap) updateMatchHud(match, mySnap, s, now);
 
@@ -540,6 +634,7 @@ function toScreen(x: number, y: number, z: number): { x: number; y: number } {
 
 function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: number; z: number }, now: number): void {
   matchHud.setBar(m, snap.squad);
+  eventBanner(m.event, now);
   const squadOf = (id: number): number => players.find((p) => p.id === id)?.squad ?? -1;
   const myCore = m.cores.find((c) => c.state === "carried" && c.carrier === myId);
   const term = map.terminals[m.terminal]!;
@@ -579,6 +674,9 @@ function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: numbe
       const v = operatives.view(mateCore.carrier, now);
       if (v) add("mate", "ESCORT", v.x, v.y + 0.6, v.z);
     }
+    // Alarm Sweep pings (1.5 s each): where somebody ran
+    for (let i = pingMarks.length - 1; i >= 0; i--) if (pingMarks[i]!.until < now) pingMarks.splice(i, 1);
+    for (const pm of pingMarks) add("ping", pm.mate ? "ALLY PING" : "PING", pm.x, pm.y + 1.6, pm.z);
   }
   matchHud.setMarkers(list);
 
@@ -652,6 +750,15 @@ function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: numbe
           progress: document.querySelector<HTMLElement>(".mprog")?.hidden === false ? (document.querySelector(".mprog")?.textContent ?? "") : "",
           prompt: document.querySelector(".mprompt")?.textContent ?? "",
           results: matchHud.resultsVisible,
+          event: { ...match.event, doors: [...match.event.doors] },
+          darkness: eventView.darkness,
+          flashlight: eventView.flashlight.intensity,
+          beams: operatives.beamsShown,
+          doorsShown: eventView.doorsShown,
+          solids: solids.length,
+          pingsSeen,
+          pingMarkers: pingMarks.length,
+          banner: matchHud.eventText,
           overlay: !document.querySelector<HTMLElement>(".overlay")!.hidden,
         }
       : null,
@@ -661,6 +768,19 @@ function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: numbe
   devShield: () => transport.send({ t: "dev", cmd: "shield" }),
   /** Offline worker only: end the match now (tests the results panel and Play again). */
   devEndMatch: () => transport.send({ t: "dev", cmd: "endMatch" }),
+  /** Offline worker only: start a map event in 1 s (the 1 s warning first). */
+  devEvent: (kind: MapEventKind) => transport.send({ t: "dev", cmd: "event", kind }),
+  /** Would the local player's collision stop them inside door i? (client grid, same data the prediction uses) */
+  doorBlocks: (i: number) => {
+    const b = map.doors[i]!.box;
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    return grid.anyOverlap({ minX: cx - 0.1, minY: 0.5 + b.minY, minZ: cz - 0.1, maxX: cx + 0.1, maxY: 1 + b.minY, maxZ: cz + 0.1 });
+  },
+  doorCenter: (i: number) => {
+    const b = map.doors[i]!.box;
+    return { x: (b.minX + b.maxX) / 2, y: b.minY, z: (b.minZ + b.maxZ) / 2, name: map.doors[i]!.name, thinX: b.maxX - b.minX < b.maxZ - b.minZ };
+  },
   terminalPos: () => (match ? map.terminals[match.terminal] : null),
   playAgain: () => (document.querySelector(".results .again") as HTMLButtonElement | null)?.click(),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),

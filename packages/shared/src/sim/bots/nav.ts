@@ -276,8 +276,8 @@ export function nearestNode(g: NavGraph, x: number, y: number, z: number, grid?:
   return cand[0]!.i;
 }
 
-/** Min-heap A*. Returns node ids from start to goal (inclusive), or null when unreachable. */
-export function findPath(g: NavGraph, start: number, goal: number): number[] | null {
+/** Min-heap A*. Returns node ids from start to goal (inclusive), or null when unreachable. `blocked`: edges cut (from * nodes + to). */
+export function findPath(g: NavGraph, start: number, goal: number, blocked?: ReadonlySet<number> | null): number[] | null {
   if (start < 0 || goal < 0) return null;
   if (start === goal) return [start];
   const n = g.x.length;
@@ -334,6 +334,7 @@ export function findPath(g: NavGraph, start: number, goal: number): number[] | n
     if (closed[c]) continue;
     closed[c] = 1;
     for (const j of g.edges[c]!) {
+      if (blocked?.has(c * n + j)) continue; // a sealed door (B6b) cuts this edge
       const cost = gs[c]! + Math.hypot(g.x[j]! - g.x[c]!, g.y[j]! - g.y[c]!, g.z[j]! - g.z[c]!);
       if (cost < gs[j]!) {
         gs[j] = cost;

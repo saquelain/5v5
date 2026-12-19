@@ -276,3 +276,18 @@ export const MATCH = {
   terminalRadius: 2.5, // m
   contestRadius: 4, // m: an enemy this close pauses the upload
 } as const;
+
+// ---------------------------------------------------------------- B6b map events (GDD §7): one per match
+export type MapEventKind = "power" | "lockdown" | "alarm";
+export const MAP_EVENT_KINDS: readonly MapEventKind[] = ["power", "lockdown", "alarm"];
+export const MAP_EVENT = {
+  at: 180, // s LEFT on the clock when it starts (the HUD reads 3:00)
+  warn: 5, // s of warning before it starts
+  /** How long each lasts (s). */
+  duration: { power: 20, lockdown: 30, alarm: 10 } as Record<MapEventKind, number>,
+  lockdownDoors: 2,
+  alarmEvery: 1, // s between alarm pings
+  powerSight: 20, // m: how far bots see in the dark (BOT.viewDist otherwise)
+  pingChase: 30, // m: bots go after an enemy's alarm ping this close (they ignore sounds past BOT.matchHearing)
+  forcedAt: 25, // s INTO the match when a kind is forced with ?event= (playtesting)
+} as const;

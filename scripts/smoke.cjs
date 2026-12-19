@@ -1,6 +1,8 @@
 // Headless smoke test. Part 1 (practice range): walk, shoot a dummy, reload.
 // Part 2 (skirmish, ?bots=hard): 7 [BOT]s that move around, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
 // Part 3 (B6a): pick up a Data Core, extract it at the terminal, end the match → results → Play again.
+// Part 4 (B6b): force each map event (dev hook): Power Failure (dark + flashlights), Alarm Sweep (running pings you),
+// Lockdown (2 doors sealed: slabs shown, you can't walk through one, an open door still lets you through, all open after).
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
 const { chromium } = require("playwright");
 
@@ -230,10 +232,99 @@ const { chromium } = require("playwright");
     m0.bar.includes("FIRST TO 5") && m0.markers >= 2 && pickedUp && sawPickupBar.includes("PICKING UP") && carryHud.objective.includes("YOU HAVE A CORE") && extracted &&
     sawUpload.length > 0 && ended.m.over && ended.m.results && ended.rows === 8 && !ended.m.overlay && again.m.matchesPlayed === 2 && !again.m.results && again.m.timeLeft > 410 &&
     again.m.scores.every((x) => x === 0) && again.players === 8;
-  const result = { match: matchRes, abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  // ---- Part 4 (B6b): map events, each forced to start in 1 s, then waited out.
+  const ev = async () => page.evaluate(() => window.__echo.match());
+  const waitPhase = async (phase, ms) => page.waitForFunction((ph) => window.__echo.match().event.phase === ph, phase, { timeout: ms });
+  await page.evaluate(() => window.__echo.devShield());
+  const solidsBase = (await ev()).solids;
+  // Power Failure
+  await page.evaluate(() => window.__echo.devEvent("power"));
+  // the forced warning lasts 1 s: wait for its banner text itself, not for a poll that might land after it
+  const powerWarn = await page
+    .waitForFunction(() => { const b = window.__echo.match().banner; return b.includes("POWER FAILURE IN") ? b : false; }, null, { timeout: 3000, polling: 50 })
+    .then((h) => h.jsonValue())
+    .catch(() => "");
+  await waitPhase("active", 3000);
+  // the fade takes 0.35 s of frame time; headless SwiftShader draws only a few frames a second
+  await page.waitForFunction(() => window.__echo.match().darkness > 0.99, null, { timeout: 4000 }).catch(() => {});
+  const pw = await ev();
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-power.png") });
+  await waitPhase("done", 25000);
+  await page.waitForTimeout(1500);
+  const pwAfter = await ev();
+  const power = { warn: powerWarn, banner: pw.banner, darkness: +pw.darkness.toFixed(2), flashlight: pw.flashlight, beams: pw.beams, after: { darkness: pwAfter.darkness, flashlight: pwAfter.flashlight, beams: pwAfter.beams, banner: pwAfter.banner } };
+  const powerOk = powerWarn.includes("POWER FAILURE IN") && pw.banner.includes("POWER FAILURE") && pw.darkness > 0.9 && pw.flashlight > 50 && pw.beams >= 1 && pwAfter.darkness === 0 && pwAfter.flashlight === 0 && pwAfter.beams === 0 && pwAfter.banner === "";
+  // Alarm Sweep: run in the open yard and get pinged
+  await page.evaluate(() => window.__echo.devShield());
+  await page.evaluate(() => window.__echo.devEvent("alarm"));
+  await waitPhase("active", 4000);
+  await page.evaluate(() => window.__echo.devTeleport(-22, 0.05, -17));
+  await page.waitForTimeout(200);
+  let alarmBanner = "";
+  let pingMarkersMax = 0;
+  const pingsBefore = (await ev()).pingsSeen;
+  await page.keyboard.down("KeyW");
+  for (let t = 0; t < 25; t++) {
+    await page.evaluate((k) => window.__echo.setLook(k * 0.5, 0), t); // run in a circle
+    await page.waitForTimeout(100);
+    const mm = await ev();
+    if (mm.banner.includes("PINGED")) alarmBanner = mm.banner;
+    pingMarkersMax = Math.max(pingMarkersMax, mm.pingMarkers);
+  }
+  await page.keyboard.up("KeyW");
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-alarm.png") });
+  const al = await ev();
+  await waitPhase("done", 12000);
+  const alarm = { banner: alarmBanner, pings: al.pingsSeen - pingsBefore, pingMarkersMax };
+  const alarmOk = alarmBanner.includes("YOU WERE PINGED") && alarm.pings >= 1;
+  // Lockdown
+  await page.evaluate(() => window.__echo.devShield());
+  await page.evaluate(() => window.__echo.devEvent("lockdown"));
+  await waitPhase("active", 4000);
+  await page.waitForTimeout(500);
+  const ld = await ev();
+  const sealed = ld.event.doors;
+  const open = [0, 1, 2, 3].find((i) => !sealed.includes(i));
+  const blocks = await page.evaluate((d) => ({ sealed: d.sealed.map((i) => window.__echo.doorBlocks(i)), open: window.__echo.doorBlocks(d.open) }), { sealed, open });
+  // walk at a door from 1.2 m out for 1.5 s: s = how far past its middle we got (negative = stopped)
+  const walkAt = async (i) => {
+    const c = await page.evaluate((k) => window.__echo.doorCenter(k), i);
+    const ax = c.thinX ? { x: 1, z: 0 } : { x: 0, z: 1 };
+    await page.evaluate((p) => window.__echo.devTeleport(p.x, p.y, p.z), { x: c.x - ax.x * 1.2, y: c.y + 0.05, z: c.z - ax.z * 1.2 });
+    await page.waitForTimeout(250);
+    await page.evaluate((a) => window.__echo.setLook(Math.atan2(-a.x, -a.z), 0), ax);
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(1500);
+    await page.keyboard.up("KeyW");
+    const st = await page.evaluate(() => window.__echo.state());
+    return { door: c.name, s: +((st.x - c.x) * ax.x + (st.z - c.z) * ax.z).toFixed(2) };
+  };
+  const throughSealed = await walkAt(sealed[0]);
+  if (shot) {
+    const c = await page.evaluate((k) => window.__echo.doorCenter(k), sealed[0]);
+    const ax = c.thinX ? { x: 1, z: 0 } : { x: 0, z: 1 };
+    await page.evaluate((p) => window.__echo.devTeleport(p.x, p.y, p.z), { x: c.x - ax.x * 3, y: c.y + 0.05, z: c.z - ax.z * 3 });
+    await page.evaluate((a) => window.__echo.setLook(Math.atan2(-a.x, -a.z), -0.05), ax);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: shot.replace(".png", "-lockdown.png") });
+  }
+  // hidden markers must not be drawn (the pool kept stale PING markers on screen before the [hidden] CSS fix)
+  const staleMarkers = await page.evaluate(() => [...document.querySelectorAll(".mk")].filter((e) => e.hidden && getComputedStyle(e).display !== "none").length);
+  const throughOpen = await walkAt(open);
+  await waitPhase("done", 35000);
+  await page.waitForTimeout(800);
+  const ldAfter = await ev();
+  const blocksAfter = await page.evaluate((d) => d.map((i) => window.__echo.doorBlocks(i)), sealed);
+  const lockdown = { staleMarkers, banner: ld.banner, sealed, doorsShown: ld.doorsShown, solids: ld.solids - solidsBase, blocks, throughSealed, throughOpen, after: { doorsShown: ldAfter.doorsShown, solids: ldAfter.solids - solidsBase, blocks: blocksAfter } };
+  const lockdownOk =
+    staleMarkers === 0 && ld.banner.includes("LOCKDOWN") && sealed.length === 2 && ld.doorsShown === 2 && ld.solids === solidsBase + 2 && blocks.sealed.every(Boolean) && !blocks.open && throughSealed.s < -0.3 && throughOpen.s > 0.3 &&
+    ldAfter.doorsShown === 0 && ldAfter.solids === solidsBase && blocksAfter.every((b) => !b);
+  const events = { power, alarm, lockdown, feedRows: ldAfter.feedRows };
+  const eventsOk = powerOk && alarmOk && lockdownOk;
+  const result = { parts: { combatOk, skirmishOk, matchOk, eventsOk }, events, eventsOk: { powerOk, alarmOk, lockdownOk }, match: matchRes, abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
-  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk && matchOk;
+  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk && matchOk && eventsOk;
   console.log(ok ? "SMOKE OK" : "SMOKE FAIL");
   process.exit(ok ? 0 : 1);
 })();

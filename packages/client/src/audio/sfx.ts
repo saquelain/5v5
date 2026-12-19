@@ -375,7 +375,52 @@ export class Sfx {
     this.tone(147, 0.5, 0.16, "triangle", 0.02, 155);
   }
 
-    /** Scan Pulse: a sonar ping. */
+  /** Map event coming (B6b): three short beeps. */
+  eventWarn(): void {
+    if (!this.ready) return;
+    for (let i = 0; i < 3; i++) this.tone(880, 0.09, 0.14, "square", i * 0.18);
+  }
+
+  /** Power Failure: the grid winds down with a thump. */
+  powerDown(): void {
+    if (!this.ready) return;
+    this.tone(180, 1.4, 0.35, "sawtooth", 0, 30);
+    this.tone(60, 0.5, 0.4, "sine", 0.05, 35);
+    this.click(300, 0.25, 0.4);
+  }
+
+  /** Lockdown: a two-tone klaxon, then the doors slam. */
+  klaxon(): void {
+    if (!this.ready) return;
+    for (let i = 0; i < 3; i++) {
+      this.tone(420, 0.22, 0.16, "square", i * 0.5);
+      this.tone(320, 0.22, 0.16, "square", i * 0.5 + 0.25);
+    }
+    this.tone(70, 0.3, 0.45, "sine", 0.3, 40);
+    this.click(200, 0.2, 0.45, 0.3);
+  }
+
+  /** Alarm Sweep: a rising siren. */
+  siren(): void {
+    if (!this.ready) return;
+    this.tone(500, 0.8, 0.16, "sawtooth", 0, 1100);
+    this.tone(500, 0.8, 0.16, "sawtooth", 0.85, 1100);
+  }
+
+  /** The alarm pinged you: a sharp chirp (only you hear it). */
+  pinged(): void {
+    if (!this.ready) return;
+    this.tone(1600, 0.07, 0.16, "square");
+    this.tone(1600, 0.07, 0.16, "square", 0.1);
+  }
+
+  /** The event is over: power hum back / doors open. */
+  eventEnd(): void {
+    if (!this.ready) return;
+    this.tone(120, 0.6, 0.2, "sine", 0, 240);
+  }
+
+  /** Scan Pulse: a sonar ping. */
   scan(): void {
     if (!this.ready) return;
     this.tone(1250, 0.5, 0.22, "sine", 0, 1180);

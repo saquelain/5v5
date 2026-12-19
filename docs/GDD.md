@@ -103,6 +103,7 @@ Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a senso
   - Power Failure: 20 s of emergency red lighting, flashlights auto-on.
   - Lockdown: 2 doors seal for 30 s.
   - Alarm Sweep: for 10 s, anyone *running* is pinged to everyone.
+  - *Built (B6b):* "at 3:00" = 3:00 left on the clock, with a 5 s warning banner. Power Failure: only your own flashlight lights the world; everyone else's shows as a beam (it gives them away); bots see 20 m. Lockdown: 2 of the 12 ground doors (3 per room: to the Reactor and to the two yards) seal; hatches and tunnel mouths never do, so every room stays reachable. Alarm Sweep: "running" = faster than walk speed + 0.3 m/s, checked once a second; a ping shows for 1.5 s. Playtests can force one with `?event=power|lockdown|alarm` (starts about 25 s in).
 - LATER maps: DEAD CITY, THE FREQUENCY.
 
 ## 8. Mission conditions (LATER, Phase 3)

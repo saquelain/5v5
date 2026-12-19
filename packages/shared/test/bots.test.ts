@@ -104,7 +104,7 @@ describe("nav graph on a made-up map", () => {
     // floor, two 3 m high platforms with a 0.9 m gap at x 1.55..2.45, and a stair-free ramp of crates nowhere
     const boxes = [box(-6, -1, -6, 6, 0, 6), box(-6, 0, -2, 1.55, 3, 2), box(2.45, 0, -2, 6, 3, 2)];
     const map = {
-      name: "gap", boxes, decor: [], zones: [], lights: [], coreSites: [], terminals: [],
+      name: "gap", boxes, decor: [], zones: [], lights: [], coreSites: [], terminals: [], doors: [],
       spawns: [[{ x: 0.5, y: 3, z: 0.5 }]],
       bounds: { minX: -6, minY: -1, minZ: -6, maxX: 6, maxY: 6, maxZ: 6 },
     };

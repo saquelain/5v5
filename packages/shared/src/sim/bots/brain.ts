@@ -6,6 +6,7 @@ import {
   BTN_ABILITY,
   BTN_COMBAT,
   BTN_INTERACT,
+  MAP_EVENT,
   MATCH,
   PHANTOM,
   QUIET_STEP_RADIUS,
@@ -17,12 +18,12 @@ import {
   type BotStyle,
   type SoundKind,
 } from "../../constants.js";
-import type { BoxGrid } from "../../math/aabb.js";
+import type { AABB, BoxGrid } from "../../math/aabb.js";
 import { hash01 } from "../../math/ray.js";
 import type { GameMap } from "../../map/types.js";
 import { trace } from "../combat.js";
 import { eyeHeight, type PlayerInput } from "../movement.js";
-import type { AbilityEvent, SimPlayer, SoundEvent } from "../world.js";
+import type { AlarmPing, AbilityEvent, SimPlayer, SoundEvent } from "../world.js";
 import type { Match } from "../match.js";
 import { coverDir, findPath, flatWalkable, nearestNode, type NavGraph } from "./nav.js";
 
@@ -53,6 +54,17 @@ export interface BotView {
    * its own and its teammates' carried cores, how many cores enemies carry (not where), and the terminals.
    */
   match: Match | null;
+  /**
+   * B6b map events. `solids`: what blocks sight (the map plus sealed doors; default map.boxes). `blocked`: nav edges
+   * a sealed door cuts (key from * nodes + to). `navEpoch` changes when doors do. `sight`: how far the bot can see
+   * (short in a Power Failure). `alarm`: an Alarm Sweep is on. `pings`: alarm pings since last tick (everyone sees them).
+   */
+  solids?: readonly AABB[];
+  blocked?: ReadonlySet<number> | null;
+  navEpoch?: number;
+  sight?: number;
+  alarm?: boolean;
+  pings?: readonly AlarmPing[];
 }
 
 export type BotState = "roam" | "investigate" | "fight" | "retreat" | "objective";
@@ -135,7 +147,9 @@ export interface BotBrain {
   /** Phantom ids this bot has seen ripple or scanned: ignored from then on. */
   fakes: Set<number>;
   /** Lifetime counters for tests and tuning. */
-  stats: { heard: number; fooled: number; discerned: number; retreats: number; covers: number; phantoms: number; scans: number; scanSaved: number };
+  stats: { heard: number; fooled: number; discerned: number; retreats: number; covers: number; phantoms: number; scans: number; scanSaved: number; pings: number };
+  /** The World's navEpoch this bot last planned with: when doors change, it re-plans (B6b). */
+  navEpoch: number;
 }
 
 /** A style for bots added without one: spread by id so a squad isn't all the same. */
@@ -154,7 +168,8 @@ export function newBrain(level: BotLevel = "normal", style: BotStyle = "opportun
     retreated: false, holdT: 0, threatX: 0, threatY: 0, threatZ: 0,
     scanArmed: false, echoSpots: [], role: null, roleIn: 0, ambushNode: -1, ambushFor: -1,
     stuckT: 0, stuckX: 0, stuckZ: 0, stuckN: 0,
-    fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, scanSaved: 0 },
+    fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, scanSaved: 0, pings: 0 },
+    navEpoch: 0,
   };
 }
 
@@ -191,13 +206,13 @@ function chestY(o: Body): number {
   return o.move.y + (o.move.crouched ? 0.75 : 1.15);
 }
 
-function canSee(map: GameMap, ex: number, ey: number, ez: number, tx: number, ty: number, tz: number): boolean {
+function canSee(solids: readonly AABB[], ex: number, ey: number, ez: number, tx: number, ty: number, tz: number): boolean {
   const dx = tx - ex;
   const dy = ty - ey;
   const dz = tz - ez;
   const d = Math.hypot(dx, dy, dz);
   if (d < 1e-3) return true;
-  const r = trace(map.boxes, [], -1, ex, ey, ez, dx / d, dy / d, dz / d, d);
+  const r = trace(solids, [], -1, ex, ey, ez, dx / d, dy / d, dz / d, d);
   return r.t >= d - 0.05;
 }
 
@@ -209,7 +224,7 @@ function goTo(p: SimPlayer, b: BotBrain, v: BotView, x: number, y: number, z: nu
   b.hasGoal = true;
   const from = nearestNode(v.nav, p.move.x, p.move.y, p.move.z, v.grid);
   const to = nearestNode(v.nav, x, y, z);
-  b.path = findPath(v.nav, from, to) ?? [];
+  b.path = findPath(v.nav, from, to, v.blocked) ?? [];
   b.pathI = 0;
 }
 
@@ -277,6 +292,7 @@ function bfs(v: BotView, from: number, maxDepth: number, visit: (node: number, d
     if (visit(c, dc)) return c;
     if (dc >= maxDepth) continue;
     for (const j of v.nav.edges[c]!) {
+      if (v.blocked?.has(c * v.nav.x.length + j)) continue;
       if (!depth.has(j)) {
         depth.set(j, dc + 1);
         queue.push(j);
@@ -307,7 +323,7 @@ function coverFrom(p: SimPlayer, v: BotView, tx: number, ty: number, tz: number)
     }
     if (dc >= 3 && checks < RETREAT_RAYS) {
       checks++;
-      return !canSee(v.map, tx, eyeY, tz, g.x[c]!, g.y[c]! + 1.6, g.z[c]!);
+      return !canSee(v.solids ?? v.map.boxes, tx, eyeY, tz, g.x[c]!, g.y[c]! + 1.6, g.z[c]!);
     }
     return false;
   });
@@ -333,7 +349,7 @@ export function findCover(p: SimPlayer, v: BotView, tx: number, ty: number, tz: 
     if (!(g.coverLow[c]! & (1 << d)) || g.coverHigh[c]! & (1 << d)) return false;
     if (Math.hypot(tx - x, tz - z) < 4 || checks >= 30) return false;
     checks++;
-    return !canSee(v.map, tx, eyeY, tz, x, y + COVER_HIDE_Y, z) && canSee(v.map, tx, eyeY, tz, x, y + COVER_PEEK_Y, z);
+    return !canSee(v.solids ?? v.map.boxes, tx, eyeY, tz, x, y + COVER_HIDE_Y, z) && canSee(v.solids ?? v.map.boxes, tx, eyeY, tz, x, y + COVER_PEEK_Y, z);
   });
 }
 
@@ -347,6 +363,14 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   if (Number.isNaN(b.yaw)) {
     b.yaw = m.yaw;
     b.pitch = 0;
+  }
+  // doors sealed or opened (Lockdown): the old path may run into a door, so plan again; cover and ambush spots too
+  if ((v.navEpoch ?? 0) !== b.navEpoch) {
+    b.navEpoch = v.navEpoch ?? 0;
+    if (b.hasGoal) goTo(p, b, v, b.goalX, b.goalY, b.goalZ);
+    b.ambushFor = -1;
+    b.coverNode = -1;
+    b.coverSearched = false;
   }
   const ex = m.x;
   const ey = m.y + eyeHeight(m);
@@ -372,7 +396,8 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   // ---- sight, every 3rd tick, staggered by id
   let target: Body | null = null;
   if ((tick + p.id) % 3 === 0) {
-    let best: number = BOT.viewDist;
+    const sight = v.sight ?? BOT.viewDist;
+    let best: number = sight;
     for (const o of v.bodies) {
       if (o === p || !o.alive || o.squad === p.squad || b.fakes.has(o.id)) continue;
       const dx = o.move.x - ex;
@@ -380,12 +405,12 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
       const dist = Math.hypot(dx, dz);
       const tracked = o.id === b.target && b.lostT === 0;
       const facing = (-Math.sin(b.yaw) * dx - Math.cos(b.yaw) * dz) / Math.max(dist, 1e-3);
-      if (dist >= BOT.viewDist || (!tracked && facing < BOT.fovCos && dist > 4)) continue;
+      if (dist >= sight || (!tracked && facing < BOT.fovCos && dist > 4)) continue;
       // an enemy looking away counts as closer for a backstabber (its forward is (-sin yaw, -cos yaw))
       const away = -Math.sin(o.move.yaw) * dx - Math.cos(o.move.yaw) * dz > 0;
       const score = (tracked ? dist * 0.7 : dist) * (away ? 1 - S.backstab : 1);
       if (score >= best) continue;
-      if (!canSee(v.map, ex, ey, ez, o.move.x, chestY(o), o.move.z)) continue;
+      if (!canSee(v.solids ?? v.map.boxes, ex, ey, ez, o.move.x, chestY(o), o.move.z)) continue;
       best = score;
       target = o;
     }
@@ -441,6 +466,20 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     }
   }
 
+  let heardPing = false;
+  for (const pg of v.pings ?? []) {
+    if (pg.id === p.id || pg.squad === p.squad) continue;
+    const d = Math.hypot(pg.x - m.x, pg.y - m.y, pg.z - m.z);
+    if (d > MAP_EVENT.pingChase) continue;
+    b.stats.pings++;
+    if (SOUND_RANK.shot >= heardRank && d < heardD) {
+      heard = { e: "sound", kind: "step", owner: pg.id, x: pg.x, y: pg.y, z: pg.z, echo: false, quiet: false, weapon: null };
+      heardRank = SOUND_RANK.shot;
+      heardD = d;
+      heardPing = true;
+    }
+  }
+
   // ---- state transitions
   const hurtNow = b.alertAt >= 0 && tick - b.alertAt <= 1;
   // in a match, sounds across the map don't pull bots off the objective (or it plays as a deathmatch)
@@ -476,7 +515,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     else if (hurtNow && b.state !== "fight") investigate(p, b, v, b.alertX, b.alertY, b.alertZ, RANK_HURT);
     else if (stepMark && b.state !== "fight" && (b.state !== "investigate" || Math.hypot(b.goalX - stepMark.x, b.goalZ - stepMark.z) > 2)) {
       investigate(p, b, v, stepMark.x, stepMark.y, stepMark.z, RANK_HURT);
-    } else if (heard && b.state !== "fight" && (!inMatch || heardD < BOT.matchHearing)) {
+    } else if (heard && b.state !== "fight" && (!inMatch || heardD < BOT.matchHearing || heardPing)) {
       const stale = tick - b.soundAt > BOT.soundStale / TICK_DT;
       if (b.state === "roam" || b.state === "objective" || heardRank >= b.soundPri || stale) investigate(p, b, v, heard.x, heard.y, heard.z, heardRank);
     }
@@ -653,6 +692,10 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     // sprint only works going forward; a sideways retreat just runs
     if (moveZ < 0.7) buttons &= ~BTN.SPRINT;
   }
+  if (v.alarm && S.quiet && b.state !== "fight") {
+    buttons |= BTN.WALK;
+    buttons &= ~BTN.SPRINT;
+  }
   b.prevFire = (buttons & BTN_COMBAT.FIRE) !== 0;
   b.seq = Math.max(b.seq, p.lastSeq) + 1;
   return { seq: b.seq, moveX, moveZ, yaw: b.yaw, pitch: b.pitch, buttons, slot: 0 };
@@ -707,7 +750,7 @@ function ambushSpot(p: SimPlayer, b: BotBrain, v: BotView, terminal: number): nu
   if (start < 0) return -1;
   const cands: number[] = [];
   bfs(v, start, 9, (c, d) => {
-    if (d >= 5 && cands.length < 12 && canSee(v.map, g.x[c]!, g.y[c]! + 1.62, g.z[c]!, t.x, t.y + 1, t.z)) cands.push(c);
+    if (d >= 5 && cands.length < 12 && canSee(v.solids ?? v.map.boxes, g.x[c]!, g.y[c]! + 1.62, g.z[c]!, t.x, t.y + 1, t.z)) cands.push(c);
     return false;
   });
   b.ambushFor = terminal;

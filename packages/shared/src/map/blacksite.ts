@@ -1,5 +1,5 @@
 import { aabb } from "../math/aabb.js";
-import type { GameMap, MapBox, MapLight, MapPoint, Material, Zone } from "./types.js";
+import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, Material, Zone } from "./types.js";
 
 /*
   THE BLACKSITE — greybox (B1).
@@ -122,6 +122,14 @@ const spawns: MapPoint[][] = [];
 const coreSites: MapPoint[] = [];
 const terminals: MapPoint[] = [];
 const lights: MapLight[] = [];
+const doors: MapDoor[] = [];
+
+/** A sealable door filling an opening (canonical frame), the wall's thickness. */
+function door(k: number, x0: number, z0: number, x1: number, z1: number, name: string): void {
+  const [ax, az] = rotXZ(k, x0, z0);
+  const [bx, bz] = rotXZ(k, x1, z1);
+  doors.push({ box: aabb(Math.min(ax, bx), 0, Math.min(az, bz), Math.max(ax, bx), DOOR_H, Math.max(az, bz)), name });
+}
 
 // ---------------------------------------------------------------- per-quadrant geometry
 for (let k = 0; k < 4; k++) {
@@ -156,6 +164,10 @@ for (let k = 0; k < 4; k++) {
   ];
   if (isNorth) rightOps.push([-21, -18, H_UP, H_UP + DOOR_H]);
   wallZ(k, 12, -35, -12.2, 0, FULL_H, rightOps);
+  // the room's 3 ground doors can be sealed by a Lockdown (B6b); hatches and tunnel mouths never are
+  door(k, 2, -12 - WALL_T / 2, 5, -12 + WALL_T / 2, `${ROOM_NAMES[k]} / Reactor`);
+  door(k, -12 - WALL_T / 2, -24, -12 + WALL_T / 2, -21, `${ROOM_NAMES[k]} / ${YARD_NAMES[k]}`);
+  door(k, 12 - WALL_T / 2, -28, 12 + WALL_T / 2, -25, `${ROOM_NAMES[k]} / ${YARD_NAMES[(k + 1) % 4]}`);
 
   // ---- yard props (yard k is the one at canonical x<-12, z<-12)
   rbox(k, -18.6, 0, -30.6, -17.4, 1.2, -29.4, "crate");
@@ -264,6 +276,7 @@ export const BLACKSITE: GameMap = {
   coreSites,
   terminals,
   lights,
+  doors,
   bounds: aabb(-35, -1, -35, 35, FULL_H + 1, 35),
 };
 

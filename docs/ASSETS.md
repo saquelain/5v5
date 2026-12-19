@@ -26,6 +26,7 @@
 | Operative (default) | B3 other players and bots | operative rules above | **REQUESTED** (B3 uses hitbox-sized boxes with a squad-colour visor and band; needed by B5/B6 playtests) | n/a |
 | Data Core | B6a: the objective, on the floor and on a carrier's back | prop rules above; about 0.35 m cube-ish, must glow (an emissive part), readable at 30 m; origin at the bottom centre | **REQUESTED** (B6a uses a glowing white box, plus a box on the carrier's back) | n/a |
 | Extraction terminal | B6a: the 3 terminals (the active one lights up) | prop rules above, ≤ 1.5 m tall, with an emissive screen part the game can recolour | **REQUESTED** (B6a draws only a floor ring and a light beam) | n/a |
+| Blast door (Lockdown) | B6b: the slab that seals a doorway | prop rules above; 3.0 m wide × 2.8 m tall × 0.4 m thick, origin at the bottom centre; hazard markings on both faces | **REQUESTED** (B6b uses a dark red box with an amber band) | n/a |
 | GHOST, SPECTRE, WRAITH | B10 | operative rules, distinct silhouettes (GDD §6) | not yet needed | n/a |
 
-REQUESTED now: the operative, the Data Core and the terminal. Placeholders stay until they arrive, and the game is playable without them.
+REQUESTED now: the operative, the Data Core, the terminal and the blast door. Placeholders stay until they arrive, and the game is playable without them.

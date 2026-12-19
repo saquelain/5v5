@@ -13,6 +13,10 @@ export interface BodySnap {
 /** Squad colours. Squad 0 is always the local player's squad in the offline host. */
 export const SQUAD_COLORS = [0x3ff2dc, 0xff7a3a, 0xe04aff, 0xffd23f];
 
+/** A flashlight beam: an open cone, apex at the head, 9 m along -Z (forward). Additive, so it reads in the dark. */
+const BEAM_GEO = new THREE.ConeGeometry(1.5, 9, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, -4.5);
+const BEAM_MAT = new THREE.MeshBasicMaterial({ color: 0xfff2dc, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+
 /** Data Core look (placeholder): a bright cold-white glow, so a carrier is easy to spot. */
 export const CORE_MAT = new THREE.MeshBasicMaterial({ color: 0xdff8ff });
 
@@ -32,6 +36,8 @@ interface Op {
   tag: THREE.Sprite | null;
   /** PLACEHOLDER Data Core on the back while carrying (the user supplies the model: docs/ASSETS.md). */
   pack: THREE.Mesh;
+  /** Flashlight beam (B6b Power Failure), pivoting with the view pitch. */
+  beam: THREE.Object3D;
   crouched: boolean;
   prev: Pose;
   cur: Pose;
@@ -77,6 +83,8 @@ function nameTag(text: string, color: number): THREE.Sprite {
  */
 export class OperativeView {
   private readonly ops = new Map<number, Op>();
+  /** Power Failure: everyone's flashlight is on. */
+  beams = false;
   private readonly bodyMat = new THREE.MeshLambertMaterial({ color: 0x5d636d });
   private readonly headMat = new THREE.MeshLambertMaterial({ color: 0x8a9099 });
 
@@ -101,7 +109,11 @@ export class OperativeView {
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT);
     pack.position.set(0, hb.body.maxY * 0.62, hb.body.maxZ + 0.13);
     pack.visible = !!p.move.carrying;
-    group.add(body, head, visor, band, gun, pack);
+    const beam = new THREE.Object3D();
+    beam.position.y = head.position.y;
+    beam.add(new THREE.Mesh(BEAM_GEO, BEAM_MAT));
+    beam.visible = false;
+    group.add(body, head, visor, band, gun, pack, beam);
     let tag: THREE.Sprite | null = null;
     if (p.squad === mySquad) {
       tag = nameTag(p.name, color);
@@ -110,7 +122,7 @@ export class OperativeView {
     }
     this.scene.add(group);
     const pose: Pose = { x: p.move.x, y: p.move.y, z: p.move.z, yaw: p.move.yaw, pitch: p.move.pitch, crouched: p.move.crouched };
-    return { group, body, head, tag, pack, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
+    return { group, body, head, tag, pack, beam, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
   }
 
   sync(players: BodySnap[], myId: number, mySquad: number, now: number): void {
@@ -184,11 +196,19 @@ export class OperativeView {
     ((head ? op.head : op.body).material as THREE.MeshLambertMaterial).emissive.setHex(head ? 0xff2020 : 0xffffff);
   }
 
+  get beamsShown(): number {
+    let n = 0;
+    for (const op of this.ops.values()) if (op.beam.visible) n++;
+    return n;
+  }
+
   update(dt: number, now: number): void {
     for (const op of this.ops.values()) {
       const p = this.pose(op, now);
       op.group.position.set(p.x, p.y, p.z);
       op.group.rotation.set(0, p.yaw, 0);
+      op.beam.visible = this.beams && op.alive;
+      op.beam.rotation.x = p.pitch;
       if (op.alive) {
         op.group.visible = true;
         op.group.rotation.x = 0;

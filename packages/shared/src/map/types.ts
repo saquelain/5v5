@@ -46,5 +46,13 @@ export interface GameMap {
   coreSites: MapPoint[];
   terminals: MapPoint[];
   lights: MapLight[];
+  /** Doorways that can be sealed (B6b Lockdown): a box filling the opening, solid only while sealed. */
+  doors: MapDoor[];
   bounds: AABB;
+}
+
+export interface MapDoor {
+  box: AABB;
+  /** Where it leads, for the HUD ("Medical Bay / Reactor"). */
+  name: string;
 }

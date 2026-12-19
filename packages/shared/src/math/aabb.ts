@@ -36,12 +36,15 @@ export class BoxGrid {
   private readonly cells = new Map<number, number[]>();
   private readonly stamp: Uint32Array;
   private query = 0;
+  /** Boxes switched off (B6b: an open door). Off boxes are skipped by every query. */
+  private readonly off: Uint8Array;
 
   constructor(
     readonly boxes: readonly AABB[],
     private readonly cellSize = 4,
   ) {
     this.stamp = new Uint32Array(boxes.length);
+    this.off = new Uint8Array(boxes.length);
     boxes.forEach((b, i) => {
       for (let cx = this.cell(b.minX); cx <= this.cell(b.maxX); cx++) {
         for (let cz = this.cell(b.minZ); cz <= this.cell(b.maxZ); cz++) {
@@ -70,13 +73,18 @@ export class BoxGrid {
         const list = this.cells.get(this.key(cx, cz));
         if (!list) continue;
         for (const i of list) {
-          if (this.stamp[i] === this.query) continue;
+          if (this.stamp[i] === this.query || this.off[i]) continue;
           this.stamp[i] = this.query;
           const b = this.boxes[i]!;
           if (overlaps(q, b)) fn(b);
         }
       }
     }
+  }
+
+  /** Switch box `i` on (solid) or off. */
+  setActive(i: number, on: boolean): void {
+    this.off[i] = on ? 0 : 1;
   }
 
   anyOverlap(q: AABB): boolean {

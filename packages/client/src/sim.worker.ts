@@ -1,6 +1,6 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, BOT_STYLES, SQUADS, SQUAD_SIZE, TICK_DT, World, snapMatch, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, BOT_STYLES, SQUADS, SQUAD_SIZE, TICK_DT, World, snapMatch, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
 
 /** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
 const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
@@ -13,9 +13,9 @@ function post(msg: ServerMsg): void {
 }
 
 /** Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. Range: the B2 practice dummies, nobody shoots back. */
-function start(mode: LocalMode, name: string, level: BotLevel): void {
+function start(mode: LocalMode, name: string, level: BotLevel, event?: MapEventKind): void {
   // skirmish = a BLACKSITE match (B6a); a new seed per match picks the core sites and terminal moves
-  const w = new World(BLACKSITE, { practice: mode === "range", match: mode === "skirmish", seed: Math.floor(Math.random() * 1e9) });
+  const w = new World(BLACKSITE, { practice: mode === "range", match: mode === "skirmish", seed: Math.floor(Math.random() * 1e9), ...(event ? { event } : {}) });
   const me = w.addPlayer(name, 0);
   if (mode === "skirmish") {
     let n = 0;
@@ -35,7 +35,7 @@ function start(mode: LocalMode, name: string, level: BotLevel): void {
 self.onmessage = (e: MessageEvent<ClientMsg>) => {
   const msg = e.data;
   if (msg.t === "join") {
-    start(msg.mode ?? "skirmish", msg.name, msg.bots ?? "normal");
+    start(msg.mode ?? "skirmish", msg.name, msg.bots ?? "normal", msg.event);
   } else if (!world || !clientPlayerId) {
     return;
   } else if (msg.t === "input") {
@@ -52,6 +52,8 @@ self.onmessage = (e: MessageEvent<ClientMsg>) => {
   } else if (msg.t === "dev" && msg.cmd === "shield") {
     const p = world.players.get(clientPlayerId);
     if (p) p.protectT = 600; // test hook: spawn protection for 10 min (ends when you fire, like the real one)
+  } else if (msg.t === "dev" && msg.cmd === "event") {
+    world.match?.forceEvent(msg.kind, 1); // test hook: the event starts in 1 s
   } else if (msg.t === "dev" && msg.cmd === "endMatch") {
     if (world.match) world.match.timeLeft = 0; // the next step ends it on time
   }

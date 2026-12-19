@@ -1,4 +1,5 @@
 import {
+  BOT,
   BTN_ABILITY,
   CALM_FOR_TEAM_SPAWN,
   DUMMY_RESPAWN,
@@ -6,6 +7,8 @@ import {
   MAX_HP,
   MAX_INPUTS_PER_TICK,
   LAND_SPEED,
+  MAP_EVENT,
+  PLAYER,
   RESPAWN_TIME,
   SCAN,
   SPAWN_PROTECT,
@@ -14,10 +17,11 @@ import {
   WEAPONS,
   type BotLevel,
   type BotStyle,
+  type MapEventKind,
   type SoundKind,
   type WeaponId,
 } from "../constants.js";
-import { BoxGrid } from "../math/aabb.js";
+import { BoxGrid, type AABB } from "../math/aabb.js";
 import { rayAABB } from "../math/ray.js";
 import {
   newAbilities,
@@ -37,6 +41,9 @@ import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanM
 import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 import { Match, type MatchEvent, type MatchHost } from "./match.js";
+
+/** B6b Alarm Sweep: a running player's position, shown to everyone. */
+export type AlarmPing = { e: "alarmPing"; id: number; squad: number; x: number; y: number; z: number };
 
 export interface SimPlayer {
   id: number;
@@ -102,7 +109,8 @@ export type SimEvent =
    */
   | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null }
   | AbilityEvent
-  | MatchEvent;
+  | MatchEvent
+  | AlarmPing;
 
 export type SoundEvent = Extract<SimEvent, { e: "sound" }>;
 
@@ -126,7 +134,19 @@ export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, g
  * No DOM, no Node APIs, no wall-clock time: the host calls step() at TICK_RATE.
  */
 export class World implements MatchHost {
+  /** Collision: the map's boxes plus its doors (index map.boxes.length + d), doors off until sealed (B6b). */
   readonly grid: BoxGrid;
+  /** What bullets and sight lines stop at: the map's boxes plus any sealed doors. */
+  solids: readonly AABB[];
+  /** Sealed doors (indices into map.doors) and the nav edges they cut (key from * nodes + to). */
+  sealed: readonly number[] = [];
+  navBlocked: ReadonlySet<number> | null = null;
+  /** Bumped whenever doors change, so bots re-plan. */
+  navEpoch = 0;
+  private staticGrid: BoxGrid | null = null;
+  /** Alarm pings since the bots last thought, and ticks to the next ping round. */
+  private pings: AlarmPing[] = [];
+  private alarmIn = 0;
   tick = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly dummies: Dummy[] = [];
@@ -149,10 +169,12 @@ export class World implements MatchHost {
 
   constructor(
     readonly map: GameMap,
-    opts: { practice?: boolean; match?: boolean; seed?: number } = {},
+    opts: { practice?: boolean; match?: boolean; seed?: number; event?: MapEventKind } = {},
   ) {
-    this.grid = new BoxGrid(map.boxes);
-    this.match = opts.match ? new Match(map, opts.seed ?? 1) : null;
+    this.grid = new BoxGrid([...map.boxes, ...map.doors.map((d) => d.box)]);
+    map.doors.forEach((_, i) => this.grid.setActive(map.boxes.length + i, false));
+    this.solids = map.boxes;
+    this.match = opts.match ? new Match(map, opts.seed ?? 1, opts.event ? { event: opts.event } : {}) : null;
     if (opts.practice) {
       for (const def of PRACTICE_DUMMIES) {
         this.dummies.push({ id: 1000 + this.dummies.length, kind: "dummy", x: def.x, y: def.y, z: def.z, crouched: !!def.crouched, alive: true, hp: MAX_HP, respawn: 0, def });
@@ -199,7 +221,73 @@ export class World implements MatchHost {
 
   /** Nav graph for this map, built on first use and shared by every World on the same map. */
   get nav(): NavGraph {
-    return navFor(this.map, this.grid);
+    // built on the map's own boxes, never with a door sealed (the graph is cached per map)
+    return navFor(this.map, (this.staticGrid ??= new BoxGrid(this.map.boxes)));
+  }
+
+  /**
+   * MatchHost (B6b Lockdown): seal exactly these doors. Collision, bullets and sight lines see them at once;
+   * nav edges through them are cut and bots re-plan; anyone standing in a doorway is pushed out of it.
+   */
+  setDoors(sealed: number[]): void {
+    const doors = this.map.doors;
+    this.sealed = [...sealed];
+    doors.forEach((_, i) => this.grid.setActive(this.map.boxes.length + i, sealed.includes(i)));
+    this.solids = sealed.length ? [...this.map.boxes, ...sealed.map((i) => doors[i]!.box)] : this.map.boxes;
+    this.navEpoch++;
+    if (!sealed.length) {
+      this.navBlocked = null;
+      return;
+    }
+    const g = this.nav;
+    const n = g.x.length;
+    const cut = new Set<number>();
+    for (let a = 0; a < n; a++) {
+      for (const b of g.edges[a]!) {
+        const dx = g.x[b]! - g.x[a]!;
+        const dz = g.z[b]! - g.z[a]!;
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-6) continue;
+        for (const i of sealed) {
+          const d = doors[i]!.box;
+          // grown by the player's radius: an edge that scrapes the doorway can't be walked either
+          const grown = { minX: d.minX - PLAYER.radius, maxX: d.maxX + PLAYER.radius, minY: d.minY, maxY: d.maxY, minZ: d.minZ - PLAYER.radius, maxZ: d.maxZ + PLAYER.radius };
+          if (rayAABB(g.x[a]!, Math.max(g.y[a]!, g.y[b]!) + 0.5, g.z[a]!, dx / len, 0, dz / len, grown, len)) {
+            cut.add(a * n + b);
+            break;
+          }
+        }
+      }
+    }
+    this.navBlocked = cut;
+    // nobody gets sealed inside a door: push them out to the nearer side along its thin axis
+    for (const p of this.players.values()) {
+      const m = p.move;
+      for (const i of sealed) {
+        const d = doors[i]!.box;
+        const r = PLAYER.radius + 0.02;
+        if (m.x <= d.minX - r || m.x >= d.maxX + r || m.z <= d.minZ - r || m.z >= d.maxZ + r || m.y >= d.maxY || m.y + PLAYER.heightStand <= d.minY) continue;
+        if (d.maxX - d.minX < d.maxZ - d.minZ) m.x = m.x < (d.minX + d.maxX) / 2 ? d.minX - r - 0.01 : d.maxX + r + 0.01;
+        else m.z = m.z < (d.minZ + d.maxZ) / 2 ? d.minZ - r - 0.01 : d.maxZ + r + 0.01;
+      }
+    }
+  }
+
+  /** Alarm Sweep (B6b): once a second while it runs, everyone moving faster than a walk is pinged to everyone. */
+  private stepAlarm(): void {
+    if (!this.match?.eventActive("alarm")) {
+      this.alarmIn = 0;
+      return;
+    }
+    if (this.alarmIn-- > 0) return;
+    this.alarmIn = Math.round(MAP_EVENT.alarmEvery * TICK_RATE) - 1;
+    for (const p of this.players.values()) {
+      const m = p.move;
+      if (!p.alive || !m.onGround || Math.hypot(m.vx, m.vz) <= PLAYER.speedWalk + 0.3) continue;
+      const ping: AlarmPing = { e: "alarmPing", id: p.id, squad: p.squad, x: m.x, y: m.y, z: m.z };
+      this.events.push(ping);
+      this.pings.push(ping);
+    }
   }
 
   removePlayer(id: number): void {
@@ -242,7 +330,13 @@ export class World implements MatchHost {
       const view = {
         map: this.map,
         grid: this.grid,
+        solids: this.solids,
         nav: this.nav,
+        blocked: this.navBlocked,
+        navEpoch: this.navEpoch,
+        sight: this.match?.eventActive("power") ? MAP_EVENT.powerSight : BOT.viewDist,
+        alarm: !!this.match?.eventActive("alarm"),
+        pings: this.pings,
         tick: this.tick,
         bodies: [...this.players.values(), ...this.phantoms],
         sounds: this.audible,
@@ -257,6 +351,7 @@ export class World implements MatchHost {
     }
     this.audible = [];
     this.marks = [];
+    this.pings = [];
     for (const p of this.players.values()) {
       stepAbilities(p.abil, TICK_DT);
       if (!p.alive) {
@@ -310,6 +405,7 @@ export class World implements MatchHost {
       if (pressed & BTN_ABILITY.SCAN && useScanCharge(p.abil)) this.scanPulse(p);
     }
     this.match?.step(this);
+    this.stepAlarm();
     this.tick++;
   }
 
@@ -341,7 +437,7 @@ export class World implements MatchHost {
         this.sound(ph.owner, r.kind, r.x, r.y, r.z, r.quiet, r.weapon, null, null, true);
         if (r.kind === "shot" && r.dir && r.weapon) {
           // a fake tracer: map only, no damage (and it passes through everyone)
-          const t = trace(this.map.boxes, [], -1, r.x, r.y, r.z, r.dir[0], r.dir[1], r.dir[2], WEAPONS[r.weapon].range);
+          const t = trace(this.solids, [], -1, r.x, r.y, r.z, r.dir[0], r.dir[1], r.dir[2], WEAPONS[r.weapon].range);
           this.events.push({ e: "shot", shooter: ph.owner, weapon: r.weapon, o: [r.x, r.y, r.z], ends: [t.x, t.y, t.z] });
         }
       }
@@ -523,7 +619,7 @@ export class World implements MatchHost {
     const rippled = new Set<Phantom>();
     const dmgByTarget = new Map<Target, { dmg: number; head: boolean; x: number; y: number; z: number }>();
     for (let i = 0; i < s.dirs.length; i += 3) {
-      const r = trace(this.map.boxes, targets, p.id, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
+      const r = trace(this.solids, targets, p.id, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
       ends.push(r.x, r.y, r.z);
       // phantoms: the bullet passes through with a ripple (GDD §4.2 tell), never damage, never a hit marker
       for (const ph of this.phantoms) {
