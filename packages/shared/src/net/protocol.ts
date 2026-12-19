@@ -2,7 +2,7 @@ import type { BotLevel, BotStyle, MapEventKind } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
-import type { Core, Match, MapEvent } from "../sim/match.js";
+import type { Core, Match, MapEvent, MatchStats } from "../sim/match.js";
 import type { SimEvent, SimPlayer } from "../sim/world.js";
 
 /** Offline modes the worker host can run. */
@@ -125,7 +125,7 @@ export interface MatchSnap {
   terminalT: number;
   over: boolean;
   winner: number;
-  stats: { id: number; pickups: number; extractions: number; stopped: number }[];
+  stats: ({ id: number } & MatchStats)[];
   /** The map event (B6b). Doors only for a Lockdown. */
   event: MapEvent;
 }

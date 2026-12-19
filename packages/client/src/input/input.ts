@@ -17,6 +17,7 @@ export const BINDINGS = {
   phantom: ["KeyQ"],
   scan: ["KeyF"],
   interact: ["KeyE"],
+  scoreboard: ["Tab"], // held; bound, so the browser never moves focus with it
   debug: ["F3"],
 } as const;
 

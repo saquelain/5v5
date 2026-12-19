@@ -26,7 +26,7 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 - [x] **B5b: Bots v1, character**: personalities (Aggressive, Defensive, Patient, Opportunist, Chaotic), cover points, Phantom and Scan Pulse usage.
 - [x] **B6a: BLACKSITE loop**: cores (2 of 6 sites, new one 20 s after an extraction), hold-E pickup, carrying rules, core hum, rotating terminals with warning, contested extraction, scoring to 5, 7-min timer, match end + results + "Play again" in one click, bot objective roles (fetch, carry, escort, hunt/ambush).
 - [x] **B6b: map events**: one per match at 3:00 with a 5 s warning (Power Failure / Lockdown / Alarm Sweep), bots react to each, `?event=` forces one for playtests.
-- [ ] **B6c: match-end awards cards, Tab scoreboard.**
+- [x] **B6c: match-end awards cards, Tab scoreboard.**
   - **Phase 1 gate:** the user playtests 3+ matches. If it isn't fun, fix that before Phase 2.
 
 ## Phase 2: Real online multiplayer
@@ -55,6 +55,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 
 ## Progress Log
 (newest first; 2–5 lines per batch)
+
+**B6c, 2026-12-19:** A personal match score (shared `sim/awards.ts`: kill 100, pickup 100, extraction 300, stopped carrier +100, phantom victim 50; the squad score is still extractions only) sorts a hold-Tab scoreboard (squads in standing order, players by score, dead greyed) and picks the MVP. The match now counts trigger pulls, pulls that damaged an enemy player, and Ghost Story victims (each enemy that shot, or as a bot locked onto, one of your phantoms, once per phantom). The results panel deals 6 award cards (MVP, Sharpshooter 15+ shots, Ghost Story, Courier, Closer, Spoilsport; ties: score, then fewer deaths, then id; "nobody" on zero) above the table, which gains a SCORE column. 104 tests (+7), 14 mutation checks all caught, smoke holds Tab (8 rows, hidden on release, focus doesn't move) and checks 6 cards. 8 bots: 0.11–0.14 ms per tick. Build is 166 KB gzipped.
+Not done or known: score weights are first guesses (constants `SCORE`); bots fool each other with phantoms a lot (about 35 per 100 s), so Ghost Story often goes to a bot. Not playtested by a human: **the Phase 1 gate is next.**
 
 **B6b, 2026-12-19:** One map event per match, drawn from the seed on its own hash stream (sites and terminals unchanged), warned 5 s ahead, starting at 3:00 left. Power Failure (20 s): lights fade to a pulsing emergency red and fog closes in; your flashlight is a real SpotLight, everyone else's a cheap additive cone; bots see 20 m instead of 42. Lockdown (30 s): 2 of the 12 ground doors seal: solid for movement (client prediction too), bullets, sound occlusion and bot sight; the nav edges through them are cut and bots re-plan; anyone in the doorway is pushed out; a slab slams down. Alarm Sweep (10 s): once a second anyone faster than walking is pinged to everyone (red marker 1.5 s, "YOU WERE PINGED"); quiet bots walk, bots chase enemy pings within 30 m. Banner with countdown, feed lines, sounds (beeps, power-down, klaxon, siren). 97 tests (+15), 18 mutation checks all caught, smoke forces all 3 in the browser. 8 bots: 0.09–0.12 ms per tick, sealing doors ~5 ms once. Build is 164 KB gzipped.
 Not done or known: fixed a B6a bug: hidden HUD markers stayed on screen (a CSS `display` beat `[hidden]`). The match end now closes the event too (doors open, lights back). The smoke test failed once in 6 runs in parts 1–3 (not the events); it now prints which part failed. Awards and the Tab scoreboard are B6c. Not playtested by a human.

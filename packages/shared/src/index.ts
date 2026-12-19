@@ -14,3 +14,4 @@ export * from "./sim/bots/nav.js";
 export * from "./sim/sound.js";
 export * from "./sim/abilities.js";
 export * from "./sim/match.js";
+export * from "./sim/awards.js";

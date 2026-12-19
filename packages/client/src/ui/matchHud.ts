@@ -1,8 +1,8 @@
-import { MATCH, type MatchSnap } from "@echo/shared";
+import { MATCH, type AwardKey, type MatchSnap } from "@echo/shared";
 
 /** Squad display names and colours (CSS), in squad order. Original placeholder names. */
 export const SQUAD_NAMES = ["TEAL", "EMBER", "VIOLET", "GOLD"];
-const SQUAD_CSS = ["#3ff2dc", "#ff7a3a", "#e04aff", "#ffd23f"];
+export const SQUAD_CSS = ["#3ff2dc", "#ff7a3a", "#e04aff", "#ffd23f"];
 
 export interface MarkerIn {
   kind: "core" | "terminal" | "next" | "mate" | "ping";
@@ -16,6 +16,7 @@ export interface MarkerIn {
 export interface ResultRow {
   name: string;
   squad: number;
+  score: number;
   kills: number;
   deaths: number;
   pickups: number;
@@ -23,6 +24,25 @@ export interface ResultRow {
   stopped: number;
   me: boolean;
 }
+
+/** One match-end award card (B6c). id < 0: nobody earned it. */
+export interface AwardCard {
+  key: AwardKey;
+  name: string;
+  squad: number;
+  value: number;
+  me: boolean;
+}
+
+/** Card text (original wording): title, what it's for, and the number line. */
+const AWARD_TEXT: Record<AwardKey, { title: string; what: string; line: (v: number) => string }> = {
+  mvp: { title: "MVP", what: "top match score", line: (v) => `${v} PTS` },
+  sharpshooter: { title: "SHARPSHOOTER", what: "best accuracy, 15+ shots", line: (v) => `${Math.round(v * 100)}% ON TARGET` },
+  ghost: { title: "GHOST STORY", what: "enemies fooled by phantoms", line: (v) => `${v} FOOLED` },
+  courier: { title: "COURIER", what: "most cores picked up", line: (v) => `${v} ${v === 1 ? "CORE" : "CORES"}` },
+  closer: { title: "CLOSER", what: "most extractions", line: (v) => `${v} EXTRACTED` },
+  spoilsport: { title: "SPOILSPORT", what: "most carriers stopped", line: (v) => `${v} ${v === 1 ? "CARRIER" : "CARRIERS"} STOPPED` },
+};
 
 function fmtTime(s: number): string {
   const t = Math.max(0, Math.ceil(s));
@@ -162,19 +182,20 @@ export class MatchHud {
   }
 
   /** Match-end results. null = hidden. */
-  setResults(r: { winner: number; mySquad: number; scores: number[]; rows: ResultRow[] } | null): void {
+  setResults(r: { winner: number; mySquad: number; scores: number[]; rows: ResultRow[]; awards: AwardCard[] } | null): void {
     const key = r ? JSON.stringify(r) : "";
     if (key === this.keys.results) return;
     this.keys.results = key;
     this.results.hidden = !r;
     if (!r) return;
     const title = r.winner < 0 ? "DRAW" : r.winner === r.mySquad ? "YOUR SQUAD WINS" : `SQUAD ${SQUAD_NAMES[r.winner]} WINS`;
-    const rows = [...r.rows].sort((a, b) => r.scores[b.squad]! - r.scores[a.squad]! || a.squad - b.squad || b.extractions - a.extractions || b.kills - a.kills);
+    const rows = [...r.rows].sort((a, b) => r.scores[b.squad]! - r.scores[a.squad]! || a.squad - b.squad || b.score - a.score || b.kills - a.kills);
     this.results.innerHTML = `
       <div class="panel">
         <div class="rt ${r.winner === r.mySquad ? "win" : ""}">${title}</div>
         <div class="rs">${r.scores.map((s, i) => `<span style="--c:${SQUAD_CSS[i]}">${SQUAD_NAMES[i]} ${s}</span>`).join("")}</div>
-        <table><thead><tr><th></th><th>K</th><th>D</th><th>CORES</th><th>EXTRACTED</th><th>STOPPED</th></tr></thead><tbody></tbody></table>
+        <div class="awards"></div>
+        <table><thead><tr><th></th><th>SCORE</th><th>K</th><th>D</th><th>CORES</th><th>EXTRACTED</th><th>STOPPED</th></tr></thead><tbody></tbody></table>
         <button class="play again">PLAY AGAIN</button>
       </div>`;
     const body = this.results.querySelector("tbody")!;
@@ -184,9 +205,28 @@ export class MatchHud {
       const name = el("td", "n");
       name.textContent = x.name;
       tr.append(name);
-      for (const v of [x.kills, x.deaths, x.pickups, x.extractions, x.stopped]) tr.append(Object.assign(document.createElement("td"), { textContent: String(v) }));
+      for (const v of [x.score, x.kills, x.deaths, x.pickups, x.extractions, x.stopped]) tr.append(Object.assign(document.createElement("td"), { textContent: String(v) }));
       body.append(tr);
     }
+    // award cards: deal in one after another
+    const cards = this.results.querySelector(".awards")!;
+    r.awards.forEach((a, i) => {
+      const t = AWARD_TEXT[a.key];
+      const won = a.name !== "";
+      const card = el("div", `card ${a.key} ${a.me ? "me" : ""} ${won ? "" : "none"}`);
+      card.style.setProperty("--c", SQUAD_CSS[a.squad] ?? "#55606b");
+      card.style.animationDelay = `${0.25 + i * 0.12}s`;
+      card.innerHTML = `<div class="at"></div><div class="aw"></div><div class="an"></div><div class="av"></div>`;
+      card.querySelector(".at")!.textContent = t.title;
+      card.querySelector(".aw")!.textContent = t.what;
+      card.querySelector(".an")!.textContent = won ? (a.me ? `YOU · ${a.name}` : a.name) : "NOBODY";
+      card.querySelector(".av")!.textContent = won ? t.line(a.value) : "—";
+      cards.append(card);
+    });
+  }
+
+  get awardsText(): string[] {
+    return [...this.results.querySelectorAll(".awards .card")].map((c) => [...c.children].map((x) => x.textContent).join(" | "));
   }
 
   get resultsVisible(): boolean {

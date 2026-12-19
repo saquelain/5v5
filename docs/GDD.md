@@ -32,6 +32,7 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 - **Scoring:** extraction = 1 point. Kills score 0 points but give XP. This stops it turning into a deathmatch.
 - *B6a (built): the core hums from the moment it's picked up, then every 2 s; a dropped core lies where the carrier last stood on the ground; "within 4 m" for contesting is horizontal, within 2.5 m height. HUD markers show cores on the floor, the active terminal, the announced next one and your carrying teammate, but never an enemy carrier: the hum trail is how you hunt them. The results table shows kills, deaths, cores taken, extractions and carriers stopped.*
 - **Match-end awards** (shown as fun cards): MVP, Sharpshooter (accuracy), **Ghost Story** (most enemies who shot or investigated your phantoms), Courier (cores carried), Closer (extractions), Spoilsport (carriers stopped).
+- *B6c (built): a personal **match score** (kill 100, core pickup 100, extraction 300, carrier stopped +100 on the kill, phantom victim 50) sorts the hold-Tab scoreboard and picks the MVP. It never touches the squad score, which stays extractions only. Sharpshooter = hits ÷ trigger pulls, 15 pulls minimum. Ghost Story counts each enemy once per phantom that shot it, or (a bot) locked onto it; a human walking up to a phantom without shooting can't be measured, so it doesn't count. An award with no qualifier says "nobody". The Tab board shows kills and deaths: the killfeed already shows every death, so it leaks nothing.*
 
 ## 4. The Echo System (the signature mechanic)
 

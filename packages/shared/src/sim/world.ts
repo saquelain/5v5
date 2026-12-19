@@ -346,7 +346,13 @@ export class World implements MatchHost {
       };
       for (const [id, brain] of this.brains) {
         const p = this.players.get(id);
-        if (p?.alive) p.inputs.push(botThink(p, brain, view));
+        if (!p?.alive) continue;
+        p.inputs.push(botThink(p, brain, view));
+        // a bot locked onto an enemy's phantom was taken in by it (Ghost Story, B6c)
+        if (this.match && brain.target && brain.lostT === 0) {
+          const ph = this.phantoms.find((x) => x.id === brain.target);
+          if (ph && ph.squad !== p.squad) this.match.ghost(ph.owner, ph.id, p.id);
+        }
       }
     }
     this.audible = [];
@@ -632,6 +638,7 @@ export class World implements MatchHost {
         if (!h) continue;
         rippled.add(ph);
         this.events.push({ e: "ripple", shooter: p.id, phantom: ph.id, x: s.ox + dx * h.t, y: s.oy + dy * h.t, z: s.oz + dz * h.t });
+        if (ph.squad !== p.squad) this.match?.ghost(ph.owner, ph.id, p.id); // Ghost Story (B6c)
         this.brains.get(p.id)?.fakes.add(ph.id); // a bot that sees the ripple knows
       }
       if (r.target) {
@@ -642,6 +649,7 @@ export class World implements MatchHost {
       }
     }
     this.events.push({ e: "shot", shooter: p.id, weapon: s.weapon, o: [s.ox, s.oy, s.oz], ends });
+    let hitPlayer = false;
     for (const [t, h] of dmgByTarget) {
       let dmg = h.dmg;
       let kill = false;
@@ -650,6 +658,7 @@ export class World implements MatchHost {
         dmg = this.damagePlayer(victim, h.dmg, p, s.weapon, h.head);
         if (dmg <= 0) continue; // spawn-protected: no hit marker
         kill = !victim.alive;
+        hitPlayer = true;
       } else {
         const d = t as Dummy;
         d.hp -= dmg;
@@ -661,5 +670,6 @@ export class World implements MatchHost {
       }
       this.events.push({ e: "hit", shooter: p.id, target: t.id, kind: t.kind, dmg, head: h.head, kill, x: h.x, y: h.y, z: h.z, sx: s.ox, sz: s.oz });
     }
+    this.match?.shot(p.id, hitPlayer); // accuracy for the Sharpshooter award (B6c)
   }
 }

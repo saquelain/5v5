@@ -1,6 +1,7 @@
 // Headless smoke test. Part 1 (practice range): walk, shoot a dummy, reload.
 // Part 2 (skirmish, ?bots=hard): 7 [BOT]s that move around, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
 // Part 3 (B6a): pick up a Data Core, extract it at the terminal, end the match → results → Play again.
+// B6c: holding Tab shows the scoreboard (8 rows), releasing hides it; the results show 6 award cards and a SCORE column.
 // Part 4 (B6b): force each map event (dev hook): Power Failure (dark + flashlights), Alarm Sweep (running pings you),
 // Lockdown (2 doors sealed: slabs shown, you can't walk through one, an open door still lets you through, all open after).
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
@@ -206,9 +207,21 @@ const { chromium } = require("playwright");
     }
   }
   const mAfter = await page.evaluate(() => window.__echo.match());
+  // ---- B6c: hold Tab
+  await page.keyboard.down("Tab");
+  await page.waitForFunction(() => window.__echo.match().scoreboard, null, { timeout: 3000 }).catch(() => {});
+  const tabDown = await page.evaluate(() => window.__echo.match());
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-board.png") });
+  await page.keyboard.up("Tab");
+  await page.waitForTimeout(300);
+  const tabUp = await page.evaluate(() => window.__echo.match());
+  const focusMoved = await page.evaluate(() => document.activeElement && document.activeElement !== document.body && document.activeElement.tagName !== "CANVAS");
+  const board = { shown: tabDown.scoreboard, rows: tabDown.boardRows, order: tabDown.boardOrder, hiddenAfter: !tabUp.scoreboard, focusMoved };
+  const boardOk = board.shown && board.rows === 8 && board.order.some((n) => n.startsWith("Operative")) && board.order.filter((n) => n.startsWith("[BOT]")).length === 7 && board.hiddenAfter && !focusMoved;
   await page.evaluate(() => window.__echo.devEndMatch());
   await page.waitForFunction(() => window.__echo.match().results, null, { timeout: 5000 });
-  const ended = await page.evaluate(() => ({ m: window.__echo.match(), rows: document.querySelectorAll(".results tbody tr").length, title: document.querySelector(".results .rt").textContent }));
+  await page.waitForTimeout(1200); // the award cards deal in over about 1 s
+  const ended = await page.evaluate(() => ({ m: window.__echo.match(), rows: document.querySelectorAll(".results tbody tr").length, title: document.querySelector(".results .rt").textContent, head: document.querySelector(".results thead").textContent }));
   if (shot) await page.screenshot({ path: shot.replace(".png", "-results.png") });
   await page.evaluate(() => window.__echo.playAgain());
   await page.waitForFunction(() => { const m = window.__echo.match(); return m && m.matchesPlayed === 2 && !m.over && window.__echo.ready; }, null, { timeout: 10000 });
@@ -225,13 +238,15 @@ const { chromium } = require("playwright");
     coreEvents: mAfter.coreEvents,
     coreLog: mAfter.coreLog,
     feedRows: mAfter.feedRows,
-    ended: { over: ended.m.over, results: ended.m.results, rows: ended.rows, title: ended.title, overlay: ended.m.overlay },
+    ended: { over: ended.m.over, results: ended.m.results, rows: ended.rows, title: ended.title, overlay: ended.m.overlay, awards: ended.m.awards },
+    board,
     again: { matchesPlayed: again.m.matchesPlayed, timeLeft: +again.m.timeLeft.toFixed(1), scores: again.m.scores, results: again.m.results, alive: again.alive, players: again.players },
   };
   const matchOk =
     m0.bar.includes("FIRST TO 5") && m0.markers >= 2 && pickedUp && sawPickupBar.includes("PICKING UP") && carryHud.objective.includes("YOU HAVE A CORE") && extracted &&
     sawUpload.length > 0 && ended.m.over && ended.m.results && ended.rows === 8 && !ended.m.overlay && again.m.matchesPlayed === 2 && !again.m.results && again.m.timeLeft > 410 &&
-    again.m.scores.every((x) => x === 0) && again.players === 8;
+    again.m.scores.every((x) => x === 0) && again.players === 8 &&
+    boardOk && ended.head.includes("SCORE") && ended.m.awards.length === 6 && !ended.m.awards[0].includes("NOBODY") && !ended.m.scoreboard;
   // ---- Part 4 (B6b): map events, each forced to start in 1 s, then waited out.
   const ev = async () => page.evaluate(() => window.__echo.match());
   const waitPhase = async (phase, ms) => page.waitForFunction((ph) => window.__echo.match().event.phase === ph, phase, { timeout: ms });

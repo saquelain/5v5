@@ -261,6 +261,17 @@ export const SCAN = {
 };
 
 // ---------------------------------------------------------------- B6a BLACKSITE mode (GDD §2, §3)
+/**
+ * Match score and awards (B6c, GDD §3). One score per player: it sorts the Tab scoreboard and picks the MVP.
+ * Objectives weigh most (an extraction = 3 kills); a stopped carrier is a bonus on top of the kill.
+ * Shooters publish no exact formula (Valorant, Marvel Rivals: a weighted mix): these are first guesses, tune after playtests.
+ */
+export const SCORE = { kill: 100, pickup: 100, extraction: 300, stopped: 100, ghost: 50 } as const;
+export const AWARDS = {
+  /** Sharpshooter needs this many shots fired (one trigger pull = one shot, a shotgun blast too). */
+  minShots: 15,
+} as const;
+
 export const MATCH = {
   time: 420, // s (7 min)
   scoreToWin: 5,

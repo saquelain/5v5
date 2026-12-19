@@ -47,12 +47,17 @@ export interface MapEvent {
   doors: number[];
 }
 
-/** Per player, for the results screen (and B6b's awards). */
+/** Per player, for the results screen, the Tab scoreboard and the awards (B6c). */
 export interface MatchStats {
   pickups: number;
   extractions: number;
   /** Carriers this player killed. */
   stopped: number;
+  /** Trigger pulls (a shotgun blast is one), and how many of them damaged an enemy player. */
+  shots: number;
+  hits: number;
+  /** Enemies taken in by this player's phantoms: one per (phantom, enemy) that shot it or (a bot) locked onto it. */
+  ghosts: number;
 }
 
 /** What the World does for the match: make the hum, and report what happened. */
@@ -161,8 +166,25 @@ export class Match {
 
   statsOf(id: number): MatchStats {
     let s = this.stats.get(id);
-    if (!s) this.stats.set(id, (s = { pickups: 0, extractions: 0, stopped: 0 }));
+    if (!s) this.stats.set(id, (s = { pickups: 0, extractions: 0, stopped: 0, shots: 0, hits: 0, ghosts: 0 }));
     return s;
+  }
+
+  private readonly ghostPairs = new Set<string>();
+
+  /** An enemy shot (or a bot locked onto) a phantom: counts once per phantom and enemy, for the phantom's owner. */
+  ghost(owner: number, phantom: number, enemy: number): void {
+    const key = `${phantom}:${enemy}`;
+    if (this.ghostPairs.has(key)) return;
+    this.ghostPairs.add(key);
+    this.statsOf(owner).ghosts++;
+  }
+
+  /** One trigger pull; `hit` = it damaged an enemy player. (After the end the World is frozen: nothing more comes.) */
+  shot(id: number, hit: boolean): void {
+    const s = this.statsOf(id);
+    s.shots++;
+    if (hit) s.hits++;
   }
 
   get activeTerminal(): MapPoint {

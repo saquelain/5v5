@@ -9,6 +9,8 @@ import {
   TICK_DT,
   WEAPONS,
   currentSpread,
+  matchAwards,
+  playerScore,
   eyeHeight,
   newMoveState,
   trace,
@@ -23,6 +25,7 @@ import {
   SCAN,
   type PhantomSnap,
   type PlayerSnap,
+  type ScoreRow,
   type ServerMsg,
   type SimEvent,
   type SoundEvent,
@@ -43,6 +46,7 @@ import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
 import { MatchHud, SQUAD_NAMES, type MarkerIn } from "./ui/matchHud";
+import { Scoreboard, type BoardRow } from "./ui/scoreboard";
 
 const map = BLACKSITE;
 // The client predicts against the same collision data as the authority: the map, plus the Lockdown doors
@@ -121,6 +125,7 @@ const matchHud = new MatchHud(hud.root, () => {
   join();
   enterGame();
 });
+const scoreboard = new Scoreboard(hud.root);
 const params = new URLSearchParams(location.search);
 const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
 /** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
@@ -133,7 +138,7 @@ function join(): void {
 hud.setBuildNote(
   mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
+    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`,
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -632,8 +637,34 @@ function toScreen(x: number, y: number, z: number): { x: number; y: number } {
   return { x: ((sx + 1) / 2) * w, y: ((1 - sy) / 2) * h };
 }
 
+/** Everyone's match numbers: kills and deaths from the players, the rest from the match stats (B6c). */
+function scoreRows(m: MatchSnap): (ScoreRow & { name: string; alive: boolean })[] {
+  const stats = new Map(m.stats.map((x) => [x.id, x]));
+  return players.map((p) => {
+    const st = stats.get(p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      squad: p.squad,
+      alive: p.alive,
+      kills: p.kills,
+      deaths: p.deaths,
+      pickups: st?.pickups ?? 0,
+      extractions: st?.extractions ?? 0,
+      stopped: st?.stopped ?? 0,
+      shots: st?.shots ?? 0,
+      hits: st?.hits ?? 0,
+      ghosts: st?.ghosts ?? 0,
+    };
+  });
+}
+
 function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: number; z: number }, now: number): void {
   matchHud.setBar(m, snap.squad);
+  const rows = scoreRows(m);
+  // hold Tab: the scoreboard (not over the results panel, which has the same table)
+  const board: BoardRow[] = rows.map((r) => ({ ...r, score: playerScore(r), me: r.id === myId }));
+  scoreboard.set(input.held("scoreboard") && !m.over ? m : null, board, snap.squad);
   eventBanner(m.event, now);
   const squadOf = (id: number): number => players.find((p) => p.id === id)?.squad ?? -1;
   const myCore = m.cores.find((c) => c.state === "carried" && c.carrier === myId);
@@ -681,14 +712,14 @@ function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: numbe
   matchHud.setMarkers(list);
 
   if (m.over) {
-    const stats = new Map(m.stats.map((x) => [x.id, x]));
     matchHud.setResults({
       winner: m.winner,
       mySquad: snap.squad,
       scores: m.scores,
-      rows: players.map((p) => {
-        const st = stats.get(p.id);
-        return { name: p.name, squad: p.squad, kills: p.kills, deaths: p.deaths, pickups: st?.pickups ?? 0, extractions: st?.extractions ?? 0, stopped: st?.stopped ?? 0, me: p.id === myId };
+      rows: rows.map((r) => ({ name: r.name, squad: r.squad, score: playerScore(r), kills: r.kills, deaths: r.deaths, pickups: r.pickups, extractions: r.extractions, stopped: r.stopped, me: r.id === myId })),
+      awards: matchAwards(rows).map((a) => {
+        const r = rows.find((x) => x.id === a.id);
+        return { key: a.key, name: r?.name ?? "", squad: r?.squad ?? -1, value: a.value, me: a.id === myId };
       }),
     });
   }
@@ -750,6 +781,11 @@ function updateMatchHud(m: MatchSnap, snap: PlayerSnap, s: { x: number; y: numbe
           progress: document.querySelector<HTMLElement>(".mprog")?.hidden === false ? (document.querySelector(".mprog")?.textContent ?? "") : "",
           prompt: document.querySelector(".mprompt")?.textContent ?? "",
           results: matchHud.resultsVisible,
+          awards: matchHud.awardsText,
+          scoreboard: scoreboard.visible,
+          boardRows: scoreboard.rowCount,
+          boardOrder: scoreboard.order,
+          stats: match.stats.map((x) => ({ ...x })),
           event: { ...match.event, doors: [...match.event.doors] },
           darkness: eventView.darkness,
           flashlight: eventView.flashlight.intensity,
