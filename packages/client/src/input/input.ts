@@ -1,4 +1,4 @@
-import { BTN, BTN_COMBAT } from "@echo/shared";
+import { BTN, BTN_ABILITY, BTN_COMBAT } from "@echo/shared";
 
 /** Default bindings (KeyboardEvent.code). Rebinding UI comes in B9. Ctrl is avoided: Ctrl+W closes the tab. */
 export const BINDINGS = {
@@ -14,6 +14,8 @@ export const BINDINGS = {
   primary: ["Digit1"],
   secondary: ["Digit2"],
   cyclePrimary: ["KeyT"],
+  phantom: ["KeyQ"],
+  scan: ["KeyF"],
   debug: ["F3"],
 } as const;
 
@@ -147,6 +149,8 @@ export class Input {
     if (this.adsHeld) b |= BTN_COMBAT.ADS;
     if (this.heldOrTapped("reload")) b |= BTN_COMBAT.RELOAD;
     if (this.heldOrTapped("cyclePrimary")) b |= BTN_COMBAT.CYCLE_PRIMARY;
+    if (this.heldOrTapped("phantom")) b |= BTN_ABILITY.PHANTOM;
+    if (this.heldOrTapped("scan")) b |= BTN_ABILITY.SCAN;
     this.tapLatch.clear();
     return b;
   }

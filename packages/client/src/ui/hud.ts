@@ -17,6 +17,8 @@ export class Hud {
   private readonly hurt: HTMLDivElement;
   private readonly death: HTMLDivElement;
   private readonly ring: HTMLDivElement;
+  private readonly abil: HTMLDivElement;
+  private lastAbilKey = "";
   private lastDeathKey = "";
   debugVisible = false;
 
@@ -33,6 +35,7 @@ export class Hud {
     this.dmgdir = el("div", "dmgdir");
     this.hurt = el("div", "hurt");
     this.ring = el("div", "ring");
+    this.abil = el("div", "abil");
     this.death = el("div", "death");
     this.death.hidden = true;
     this.debug = el("pre", "debug");
@@ -46,13 +49,14 @@ export class Hud {
         <div class="keys">
           <b>WASD</b> move · <b>Shift</b> sprint · <b>Space</b> jump · <b>C</b> crouch · <b>Z</b> walk (silent)<br/>
           <b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>1 / 2</b> or <b>wheel</b> switch · <b>T</b> swap primary<br/>
+          <b>Q</b> Phantom (replays your last 6 s) · <b>F</b> Scan Pulse (reveals echoes &amp; phantoms within 20 m)<br/>
           <b>Mouse</b> look · <b>Esc</b> pause · <b>F3</b> debug
         </div>
         <div class="build"></div>
       </div>`;
     this.overlay.addEventListener("click", onPlay);
     this.root.prepend(this.hurt);
-    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.death, this.status, this.debug, this.overlay);
+    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.debug, this.overlay);
     parent.append(this.root);
   }
 
@@ -148,6 +152,18 @@ export class Hud {
     i.addEventListener("animationend", () => i.remove());
     this.ring.append(i);
     while (this.ring.children.length > 10) this.ring.firstElementChild!.remove();
+  }
+
+  /** Q / F charges with recharge timers, and SCANNING while the pulse is active. */
+  setAbilities(a: { phantomCharges: number; phantomRecharge: number; scanCharges: number; scanRecharge: number; scanT: number }, maxPhantom: number, maxScan: number): void {
+    const key = `${a.phantomCharges}|${Math.ceil(a.phantomRecharge)}|${a.scanCharges}|${Math.ceil(a.scanRecharge)}|${a.scanT > 0}`;
+    if (key === this.lastAbilKey) return;
+    this.lastAbilKey = key;
+    const pips = (n: number, max: number): string => Array.from({ length: max }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("");
+    const timer = (n: number, max: number, t: number): string => (n < max ? `<span class="t">${Math.ceil(t)}s</span>` : "");
+    this.abil.innerHTML =
+      `<div class="a ${a.phantomCharges ? "" : "empty"}"><b>Q</b> PHANTOM ${pips(a.phantomCharges, maxPhantom)}${timer(a.phantomCharges, maxPhantom, a.phantomRecharge)}</div>` +
+      `<div class="a ${a.scanCharges ? "" : "empty"} ${a.scanT > 0 ? "active" : ""}"><b>F</b> ${a.scanT > 0 ? "SCANNING" : "SCAN"} ${pips(a.scanCharges, maxScan)}${timer(a.scanCharges, maxScan, a.scanRecharge)}</div>`;
   }
 
   get ringCount(): number {

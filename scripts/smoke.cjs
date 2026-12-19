@@ -59,11 +59,42 @@ const { chromium } = require("playwright");
   // left = negative angle; allow ±50° (we drift a little while strafing)
   const echoLeft = echoRange.lastEchoAngle !== null && Math.abs(echoRange.lastEchoAngle + Math.PI / 2) < 0.87;
   const echoOk = echoRange.ctx === "running" && echoRange.echoes >= 1 && echoRange.ringEchoPings >= 1 && echoLeft;
+  // B4b (range): stand still, strafe away, turn back, Q: the phantom appears where we stood 6 s ago.
+  // Shooting it must ripple (bullets pass through); F then marks it (and our pending echoes).
+  await page.waitForTimeout(6500);
+  const p0 = await page.evaluate(() => window.__echo.state());
+  await page.keyboard.down("KeyD");
+  await page.waitForTimeout(1000);
+  await page.keyboard.up("KeyD");
+  await page.waitForTimeout(200);
+  await page.evaluate((p) => {
+    const st = window.__echo.state();
+    const dx = p.x - st.x, dz = p.z - st.z;
+    window.__echo.setLook(Math.atan2(-dx, -dz), Math.atan2(1.0 - 1.62, Math.hypot(dx, dz)));
+  }, p0);
+  await page.keyboard.press("KeyQ");
+  await page.waitForFunction(() => window.__echo.abilities().phantoms.length >= 1, null, { timeout: 3000 });
+  const ab0 = await page.evaluate(() => window.__echo.abilities());
+  const ph = ab0.phantoms[0];
+  const phantomAtP0 = Math.hypot(ph.x - p0.x, ph.z - p0.z);
+  await page.mouse.down();
+  for (let t = 0; t < 20; t++) {
+    await page.waitForTimeout(100);
+    if ((await page.evaluate(() => window.__echo.abilities().ripplesSeen)) >= 1) break;
+  }
+  await page.mouse.up();
+  await page.keyboard.press("KeyF");
+  await page.waitForFunction(() => window.__echo.abilities().scanMarks >= 1, null, { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(250);
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-scan.png") });
+  const ab = await page.evaluate(() => window.__echo.abilities());
+  const phantomOk = phantomAtP0 < 0.5 && ab.phantomCharges === 1 && ab.phantomsUsed === 1 && ab.ripplesSeen >= 1 && ab.ripplesShown >= 1 && ab.scanMarks >= 1 && ab.scanCharges === 0;
+  const abilities = { phantomAtP0: +phantomAtP0.toFixed(2), phantomCharges: ab.phantomCharges, ripples: ab.ripplesSeen, scanMarks: ab.scanMarks, marksActive: ab.marksActive, scanCharges: ab.scanCharges };
   const paused = await page.evaluate(() => !document.querySelector(".overlay").hidden);
   const perf = await page.evaluate(() => window.__echo.perf());
   if (shot) await page.screenshot({ path: shot });
   const moved = Math.hypot(end.x - start.x, end.z - start.z);
-  const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25 && echoOk;
+  const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25 && echoOk && phantomOk;
 
   // ---- Part 2: skirmish
   await page.goto(url);
@@ -120,7 +151,7 @@ const { chromium } = require("playwright");
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
   const skirmishOk = audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
-  const result = { echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  const result = { abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
   const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk;

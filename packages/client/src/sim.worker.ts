@@ -1,6 +1,6 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPlayer, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPhantom, snapPlayer, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
 
 /** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
 const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
@@ -56,6 +56,7 @@ setInterval(() => {
     world.step();
     const players = [...world.players.values()].map(snapPlayer); // postMessage clones it right away
     const targets = world.dummies.map((d) => ({ id: d.id, x: d.x, y: d.y, z: d.z, crouched: d.crouched, alive: d.alive, hp: d.hp }));
-    post({ t: "snapshot", tick: world.tick, players, targets, events: world.drainEvents() });
+    const phantoms = world.phantoms.map(snapPhantom);
+    post({ t: "snapshot", tick: world.tick, players, phantoms, targets, events: world.drainEvents() });
   }
 }, 4);

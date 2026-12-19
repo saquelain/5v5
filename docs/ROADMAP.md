@@ -21,7 +21,7 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
   - *Done when:* each gun feels distinct and shooting feels instant.
 - [x] **B3: Combat loop**: health, damage, death, killfeed, respawn timer, spectate teammate, squads (4×2), damage direction indicator.
 - [x] **B4a: Echo v1, sound**: SoundEvents (shots, running steps, landings, reloads), residual echoes 5–8 s later with the audio tell, HRTF positional audio with occlusion, sound ring HUD (hollow marker = echo). Tests for residual timing.
-- [ ] **B4b: Echo v1, Phantom & Scan**: Phantom (Q) with a 6 s ring buffer, phantom ripple-on-hit, Scan Pulse gadget (F). Tests for the phantom buffer.
+- [x] **B4b: Echo v1, Phantom & Scan**: Phantom (Q) with a 6 s ring buffer, phantom ripple-on-hit, Scan Pulse gadget (F). Tests for the phantom buffer.
 - [ ] **B5: Bots v1**: nav graph, perception (sight plus SoundEvents only), states (roam, investigate, fight, retreat, objective), personalities, difficulty, Phantom usage, `[BOT]` tag.
 - [ ] **B6: BLACKSITE mode**: cores, carrying rules, core hum, rotating terminals, contested extraction, scoring, 7-min timer, 1 map event, match-end awards screen, "Play again" in one click.
   - **Phase 1 gate:** the user playtests 3+ matches. If it isn't fun, fix that before Phase 2.
@@ -52,6 +52,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 
 ## Progress Log
 (newest first; 2–5 lines per batch)
+
+**B4b, 2026-12-19:** Phantom (Q, 2 charges, 25 s each): a 180-sample ring buffer per player records pose + the sounds made each tick; the phantom replays the last 6 s from where you were, re-making your steps, shots (fake tracers) and their echoes, then vanishes. Bullets pass through any phantom with a teal ripple, never damage or a hit marker. Scan Pulse (F, 1 charge, 40 s): pulse, red X on pending echoes and phantoms within 20 m (the X follows the phantom), white rings on other players' running steps for 2 s. Ability HUD with charges/timers; own-only sounds for phantom start, scan ping and ripple. Placeholder bots shoot phantoms until they see a ripple. 49 tests (+9), 5 mutation checks, smoke: phantom appears exactly where you stood (0.00 m), shots ripple, scan marks it. Build is 156 KB gzipped.
+Not done or known: found and fixed "Q held while dead fires a phantom on respawn". Bots never use Q/F themselves (B5). Phantom/scan visuals are placeholders. B7 must hide phantoms from enemy clients' data (TECH.md notes).
 
 **B4a, 2026-12-19:** The sim emits SoundEvents: gunshots, running steps (shared stride detector; walk/crouch steps are 4 m and leave no residual), landings, reload starts. Every loud sound queues a residual that replays once 5–8 s later at the original spot, even if the owner moved or died; one delay per 2 s burst/run window keeps rhythm. Client: HRTF 3D audio (12 HRTF voices, then equal-power; 32-voice cap with steps yielding to shots), wall occlusion by ray, the echo tell (comb + detune + pre-swell at 70 %), and the sound ring (solid = real shot, hollow teal = echo). 40 tests (+7), 4 mutation checks, smoke checks your own echo replays on the correct side (−90° measured) and bots are heard. 0.06 ms per tick with 8 bots. Build is 154 KB gzipped.
 Not done or known: bots still ignore sound (B5). Ring shows gunshots only (no footsteps, by design). Echo-tell audibility is untested by ear: please listen. Online servers must cull sounds by distance (B8 note in TECH.md).

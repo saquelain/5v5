@@ -1,11 +1,13 @@
 import {
+  BTN_ABILITY,
   CALM_FOR_TEAM_SPAWN,
   DUMMY_RESPAWN,
   FRIENDLY_FIRE,
   MAX_HP,
   MAX_INPUTS_PER_TICK,
-  RESPAWN_TIME,
   LAND_SPEED,
+  RESPAWN_TIME,
+  SCAN,
   SPAWN_PROTECT,
   TICK_DT,
   TICK_RATE,
@@ -14,8 +16,18 @@ import {
   type WeaponId,
 } from "../constants.js";
 import { BoxGrid } from "../math/aabb.js";
+import { rayAABB } from "../math/ray.js";
+import {
+  newAbilities,
+  stepAbilities,
+  usePhantomCharge,
+  useScanCharge,
+  type Abilities,
+  type Phantom,
+  type RecordedSound,
+} from "./abilities.js";
 import type { GameMap } from "../map/types.js";
-import { trace, type Target } from "./combat.js";
+import { hitboxes, trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
 import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js";
@@ -43,6 +55,8 @@ export interface SimPlayer {
   killedBy: number;
   /** Footstep cadence (B4a). */
   steps: StepTracker;
+  /** Phantom + Scan Pulse charges and the 6 s history (B4b). */
+  abil: Abilities;
   /** Last input seq applied: the client reconciles from here. */
   lastSeq: number;
   inputs: PlayerInput[];
@@ -78,9 +92,19 @@ export type SimEvent =
    * A sound (GDD §4.1). `echo` = the residual replay of an earlier sound, at the ORIGINAL position.
    * `quiet` = a walking/crouching step (4 m, no residual). Hearing radius per kind: SOUND in constants.
    */
-  | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null };
+  | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null }
+  | AbilityEvent;
 
 export type SoundEvent = Extract<SimEvent, { e: "sound" }>;
+
+/**
+ * B4b events. `ripple`: a bullet passed through a phantom (everyone sees it: the tell).
+ * `scan` / `scanMark`: only for the scanning player (`owner`). B7 must send them to that client only.
+ */
+export type AbilityEvent =
+  | { e: "ripple"; shooter: number; phantom: number; x: number; y: number; z: number }
+  | { e: "scan"; owner: number; x: number; y: number; z: number }
+  | { e: "scanMark"; owner: number; kind: "echo" | "phantom" | "step"; id: number; x: number; y: number; z: number };
 
 /** Movement + weapon step for one player. The client predicts with exactly this. */
 export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, grid: BoxGrid, playerId: number): Shot[] {
@@ -101,6 +125,9 @@ export class World {
   readonly brains = new Map<number, BotBrain>();
   /** Residual echoes waiting to replay (GDD §4.1), in emission order. */
   readonly residuals: { at: number; ev: SoundEvent }[] = [];
+  /** Active phantoms (B4b). */
+  readonly phantoms: Phantom[] = [];
+  private nextPhantomId = 5000;
   /** Events since the host last drained them (sent with the next snapshot). */
   events: SimEvent[] = [];
   private nextId = 1;
@@ -137,6 +164,7 @@ export class World {
       deaths: 0,
       killedBy: 0,
       steps: newStepTracker(),
+      abil: newAbilities(),
       lastSeq: 0,
       inputs: [],
     };
@@ -165,14 +193,20 @@ export class World {
   step(): void {
     this.stepDummies();
     this.replayResiduals();
+    this.stepPhantoms();
+    const bodies = [...this.players.values(), ...this.phantoms];
     for (const [id, brain] of this.brains) {
       const p = this.players.get(id);
-      if (p?.alive) p.inputs.push(botThink(p, brain, this.players.values(), this.map, this.tick));
+      if (p?.alive) p.inputs.push(botThink(p, brain, bodies, this.map, this.tick));
     }
     for (const p of this.players.values()) {
+      stepAbilities(p.abil, TICK_DT);
       if (!p.alive) {
         // Dead: inputs are used up without effect, so the client's pending list drains.
-        for (const input of p.inputs) p.lastSeq = Math.max(p.lastSeq, input.seq);
+        for (const input of p.inputs) {
+          p.lastSeq = Math.max(p.lastSeq, input.seq);
+          p.abil.prevButtons = input.buttons; // Q held while dead must not fire on respawn
+        }
         p.inputs.length = 0;
         p.respawnT -= TICK_DT;
         if (p.respawnT <= 1e-9) this.respawn(p);
@@ -183,6 +217,7 @@ export class World {
       // Each input is exactly one step (same as the client's prediction).
       // A capped number per tick stops input flooding; a backlog carries over.
       let n = 0;
+      let pressed = 0;
       while (p.inputs.length > 0 && n < MAX_INPUTS_PER_TICK) {
         const input = p.inputs.shift()!;
         if (input.seq <= p.lastSeq) continue;
@@ -193,20 +228,84 @@ export class World {
         const reloadBefore = p.gun.reload;
         const shots = stepPlayer(p.move, p.gun, input, this.grid, p.id);
         if (shots.length > 0) p.protectT = 0;
-        // ---- sounds (B4a)
+        pressed |= input.buttons & ~p.abil.prevButtons;
+        p.abil.prevButtons = input.buttons;
+        // ---- sounds (B4a), also recorded for the phantom (B4b)
         const m = p.move;
+        const rec = p.abil.tickSounds;
         const step = footstep(p.steps, { x: bx, z: bz }, m);
-        if (step) this.sound(p, "step", m.x, m.y, m.z, step === "quiet");
+        if (step) this.sound(p.id, "step", m.x, m.y, m.z, step === "quiet", null, rec);
         // fall speed before this tick's gravity is a slight underestimate: fine for a threshold
-        if (!wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p, "land", m.x, m.y, m.z, false);
-        if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p, "reload", m.x, m.y, m.z, false);
-        for (const s of shots) this.sound(p, "shot", s.ox, s.oy, s.oz, false, s.weapon);
+        if (!wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p.id, "land", m.x, m.y, m.z, false, null, rec);
+        if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p.id, "reload", m.x, m.y, m.z, false, null, rec);
+        for (const s of shots) this.sound(p.id, "shot", s.ox, s.oy, s.oz, false, s.weapon, rec, [s.dirs[0]!, s.dirs[1]!, s.dirs[2]!]);
         for (const s of shots) this.resolveShot(p, s);
         p.lastSeq = input.seq;
         n++;
       }
+      // ---- history (one sample per tick), then abilities: Q replays up to and including this tick
+      const m = p.move;
+      p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, sounds: p.abil.tickSounds });
+      p.abil.tickSounds = [];
+      if (pressed & BTN_ABILITY.PHANTOM && usePhantomCharge(p.abil)) this.spawnPhantom(p);
+      if (pressed & BTN_ABILITY.SCAN && useScanCharge(p.abil)) this.scanPulse(p);
     }
     this.tick++;
+  }
+
+  // ---------------------------------------------------------------- B4b Phantom + Scan Pulse
+
+  private spawnPhantom(p: SimPlayer): void {
+    const samples = p.abil.history.toArray();
+    const first = samples[0]!;
+    this.phantoms.push({
+      id: this.nextPhantomId++,
+      owner: p.id,
+      squad: p.squad,
+      samples,
+      i: -1, // stepPhantoms moves it to sample 0 at the start of the next tick
+      alive: true,
+      move: { x: first.x, y: first.y, z: first.z, yaw: first.yaw, pitch: first.pitch, crouched: first.crouched },
+    });
+  }
+
+  /** Advance every phantom one sample, making the sounds (and tracers) its owner made then. */
+  private stepPhantoms(): void {
+    let keep = 0;
+    for (const ph of this.phantoms) {
+      ph.i++;
+      const s = ph.samples[ph.i];
+      if (!s) continue; // played out: gone
+      Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched });
+      for (const r of s.sounds) {
+        this.sound(ph.owner, r.kind, r.x, r.y, r.z, r.quiet, r.weapon, null, null, true);
+        if (r.kind === "shot" && r.dir && r.weapon) {
+          // a fake tracer: map only, no damage (and it passes through everyone)
+          const t = trace(this.map.boxes, [], -1, r.x, r.y, r.z, r.dir[0], r.dir[1], r.dir[2], WEAPONS[r.weapon].range);
+          this.events.push({ e: "shot", shooter: ph.owner, weapon: r.weapon, o: [r.x, r.y, r.z], ends: [t.x, t.y, t.z] });
+        }
+      }
+      this.phantoms[keep++] = ph;
+    }
+    this.phantoms.length = keep;
+  }
+
+  /** GDD §4.3: pending echoes and phantoms within 20 m now; real loud footsteps while it lasts (see sound()). */
+  private scanPulse(p: SimPlayer): void {
+    const { x, y, z } = p.move;
+    this.events.push({ e: "scan", owner: p.id, x, y, z });
+    const near = (ax: number, ay: number, az: number): boolean => Math.hypot(ax - x, ay - y, az - z) <= SCAN.radius;
+    const marked: { x: number; y: number; z: number }[] = [];
+    for (const r of this.residuals) {
+      const ev = r.ev;
+      if (!near(ev.x, ev.y, ev.z)) continue;
+      if (marked.some((m) => Math.hypot(m.x - ev.x, m.y - ev.y, m.z - ev.z) < SCAN.mergeDist)) continue;
+      marked.push(ev);
+      this.events.push({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z });
+    }
+    for (const ph of this.phantoms) {
+      if (near(ph.move.x, ph.move.y, ph.move.z)) this.events.push({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z });
+    }
   }
 
   /**
@@ -232,11 +331,33 @@ export class World {
     return dealt;
   }
 
-  /** Emit a real sound now and (unless quiet) queue its residual echo. */
-  private sound(p: SimPlayer, kind: SoundKind, x: number, y: number, z: number, quiet: boolean, weapon: WeaponId | null = null): void {
-    const ev: SoundEvent = { e: "sound", kind, owner: p.id, x, y, z, echo: false, quiet, weapon };
+  /**
+   * Emit a sound now and (unless quiet) queue its residual echo. `rec` records it for the owner's
+   * phantom. Phantom sounds look exactly like real ones on the wire (same owner): only Scan Pulse tells.
+   */
+  private sound(
+    owner: number,
+    kind: SoundKind,
+    x: number,
+    y: number,
+    z: number,
+    quiet: boolean,
+    weapon: WeaponId | null,
+    rec: RecordedSound[] | null,
+    dir: [number, number, number] | null = null,
+    fromPhantom = false,
+  ): void {
+    const ev: SoundEvent = { e: "sound", kind, owner, x, y, z, echo: false, quiet, weapon };
     this.events.push(ev);
-    if (!quiet) this.residuals.push({ at: echoTick(p.id, kind, this.tick), ev: { ...ev, echo: true } });
+    if (!quiet) this.residuals.push({ at: echoTick(owner, kind, this.tick), ev: { ...ev, echo: true } });
+    rec?.push({ kind, x, y, z, quiet, weapon, dir });
+    // Scan Pulse: real, audible footsteps of other players near an active scanner get a white outline
+    if (kind === "step" && !quiet && !fromPhantom) {
+      for (const s of this.players.values()) {
+        if (s.id === owner || !s.alive || s.abil.scanT <= 0) continue;
+        if (Math.hypot(x - s.move.x, y - s.move.y, z - s.move.z) <= SCAN.radius) this.events.push({ e: "scanMark", owner: s.id, kind: "step", id: owner, x, y, z });
+      }
+    }
   }
 
   /** Residuals due this tick replay once, then are gone (owner moved, dead or left: it doesn't matter). */
@@ -267,6 +388,8 @@ export class World {
     p.move = newMoveState(x, y, z, yaw);
     p.gun = newGun();
     p.steps = newStepTracker();
+    p.abil.history.clear(); // no phantom of a life you no longer have
+    p.abil.tickSounds = [];
     p.hp = MAX_HP;
     p.alive = true;
     p.respawnT = 0;
@@ -312,10 +435,24 @@ export class World {
       targets.push({ id: o.id, kind: "player", x: o.move.x, y: o.move.y, z: o.move.z, crouched: o.move.crouched, alive: true });
     }
     const ends: number[] = [];
+    const rippled = new Set<Phantom>();
     const dmgByTarget = new Map<Target, { dmg: number; head: boolean; x: number; y: number; z: number }>();
     for (let i = 0; i < s.dirs.length; i += 3) {
       const r = trace(this.map.boxes, targets, p.id, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
       ends.push(r.x, r.y, r.z);
+      // phantoms: the bullet passes through with a ripple (GDD §4.2 tell), never damage, never a hit marker
+      for (const ph of this.phantoms) {
+        if (rippled.has(ph)) continue; // any phantom, your own too: bullets always pass through with a ripple
+        const hb = hitboxes(ph.move);
+        const dx = s.dirs[i]!;
+        const dy = s.dirs[i + 1]!;
+        const dz = s.dirs[i + 2]!;
+        const h = rayAABB(s.ox, s.oy, s.oz, dx, dy, dz, hb.body, r.t) ?? rayAABB(s.ox, s.oy, s.oz, dx, dy, dz, hb.head, r.t);
+        if (!h) continue;
+        rippled.add(ph);
+        this.events.push({ e: "ripple", shooter: p.id, phantom: ph.id, x: s.ox + dx * h.t, y: s.oy + dy * h.t, z: s.oz + dz * h.t });
+        this.brains.get(p.id)?.fakes.add(ph.id); // a bot that sees the ripple knows
+      }
       if (r.target) {
         const acc = dmgByTarget.get(r.target) ?? { dmg: 0, head: false, x: r.x, y: r.y, z: r.z };
         acc.dmg += damageAt(def, r.t, r.head);

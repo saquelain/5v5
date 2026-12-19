@@ -47,10 +47,12 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 - It looks like a real player at a glance.
 - **Tell:** shoot it and bullets pass through with a ripple and no hit marker. You've spent ammo and made noise.
 - Phantoms deal no damage and can't carry cores.
+- *B4b details:* the phantom re-makes your footsteps and gunshots (tracers included) exactly as the real ones sounded, residual echoes too, so sound alone never gives it away. Any bullet through any phantom ripples, your own included. Teammates see a "PHANTOM" name tag on yours; enemies see a normal operative. Holding Q while dead does nothing on respawn, and a phantom never contains anything from before your last death.
 - **The skill expression:** plan your last 6 s *before* you press Q. Example: run toward the server room, stop, go the other way, then press Q. The enemy sees "you" run to the server room.
 
 ### 4.3 Counter-play
 - **Scan Pulse** (MVP gadget, 1 charge, 40 s): for 2 s, shows every echo and phantom within 20 m with a red X tag, and nearby real footsteps with a white outline.
+  - *B4b details:* "every echo" = every residual still waiting to replay within 20 m when you press F (where the fakes *will* sound). Footstep outlines are only for loud (running) steps of other real players during the 2 s: walking/crouching stays hidden, so stealth still beats scan. Placeholder bots can be fooled by phantoms until they see their own bullet ripple.
 - Experienced players learn the audio tells, the 5–8 s delay, and phantom pathing (phantoms never react).
 
 ### 4.4 Later echo mechanics (LATER, add one at a time, playtest each)

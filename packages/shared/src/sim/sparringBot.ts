@@ -5,6 +5,14 @@ import { trace } from "./combat.js";
 import { eyeHeight, type PlayerInput } from "./movement.js";
 import type { SimPlayer } from "./world.js";
 
+/** Anything a bot can see as a person: a player or a phantom (it can't tell them apart until a ripple). */
+export interface Body {
+  id: number;
+  squad: number;
+  alive: boolean;
+  move: { x: number; y: number; z: number; crouched: boolean };
+}
+
 /**
  * PLACEHOLDER sparring brain (B3) so the combat loop has someone to fight.
  * It walks a fixed patrol, shoots enemies it can SEE (same inputs as a human: no aimbot, no wallhack),
@@ -31,12 +39,14 @@ export interface BotBrain {
   yaw: number;
   pitch: number;
   prevFire: boolean;
+  /** Phantom ids this bot has seen ripple: ignored from then on. */
+  fakes: Set<number>;
 }
 
 export function newBrain(): BotBrain {
   return {
     seq: 0, wp: -1, dir: 1, target: 0, trackT: 0, lostT: 0, reaction: 0, lastX: 0, lastZ: 0,
-    burstT: 0, strafe: 1, strafeT: 0, stuckT: 0, stuckX: 0, stuckZ: 0, yaw: Number.NaN, pitch: 0, prevFire: false,
+    burstT: 0, strafe: 1, strafeT: 0, stuckT: 0, stuckX: 0, stuckZ: 0, yaw: Number.NaN, pitch: 0, prevFire: false, fakes: new Set(),
   };
 }
 
@@ -51,7 +61,7 @@ function yawToward(dx: number, dz: number): number {
   return Math.atan2(-dx, -dz);
 }
 
-function chestY(o: SimPlayer): number {
+function chestY(o: Body): number {
   return o.move.y + (o.move.crouched ? 0.75 : 1.15);
 }
 
@@ -66,7 +76,7 @@ function canSee(map: GameMap, ex: number, ey: number, ez: number, tx: number, ty
 }
 
 /** One input for this tick. The World queues it exactly like a client's input. */
-export function botThink(p: SimPlayer, b: BotBrain, players: Iterable<SimPlayer>, map: GameMap, tick: number): PlayerInput {
+export function botThink(p: SimPlayer, b: BotBrain, bodies: Iterable<Body>, map: GameMap, tick: number): PlayerInput {
   const m = p.move;
   if (Number.isNaN(b.yaw)) {
     b.yaw = m.yaw;
@@ -82,11 +92,11 @@ export function botThink(p: SimPlayer, b: BotBrain, players: Iterable<SimPlayer>
   let wantPitch = 0;
 
   // ---- perception (sight only), every 3rd tick, staggered by id
-  let target: SimPlayer | null = null;
+  let target: Body | null = null;
   if ((tick + p.id) % 3 === 0) {
     let best: number = B.viewDist;
-    for (const o of players) {
-      if (o === p || !o.alive || o.squad === p.squad) continue;
+    for (const o of bodies) {
+      if (o === p || !o.alive || o.squad === p.squad || b.fakes.has(o.id)) continue;
       const dx = o.move.x - ex;
       const dz = o.move.z - ez;
       const dist = Math.hypot(dx, dz);
@@ -112,7 +122,7 @@ export function botThink(p: SimPlayer, b: BotBrain, players: Iterable<SimPlayer>
       if (b.lostT > B.memory) b.target = 0;
     }
   } else if (b.target && b.lostT === 0) {
-    for (const o of players) if (o.id === b.target && o.alive) target = o;
+    for (const o of bodies) if (o.id === b.target && o.alive && !b.fakes.has(o.id)) target = o;
     if (!target) b.lostT = TICK_DT;
   }
 

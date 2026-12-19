@@ -101,3 +101,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .ring i.echo { background: transparent; border-color: var(--teal); box-shadow: 0 0 6px rgba(63, 242, 220, 0.5); }
 @keyframes ringfade { 0% { opacity: 0.95; } 70% { opacity: 0.6; } 100% { opacity: 0; } }
 .hud.dead .ring { display: none; }
+
+/* ---- B4b abilities */
+.abil { position: absolute; left: 28px; bottom: 84px; font-size: 12px; letter-spacing: 0.15em; text-shadow: 0 1px 3px #000; }
+.abil .a { margin-top: 5px; display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.abil .a.empty { color: var(--dim); }
+.abil .a.active { color: var(--teal); }
+.abil b { display: inline-block; min-width: 20px; padding: 1px 5px; border: 1px solid #3a4652; border-radius: 3px; text-align: center; font-weight: 600; }
+.abil i { display: inline-block; width: 9px; height: 9px; border: 1px solid var(--teal); transform: rotate(45deg); margin-left: 3px; }
+.abil i.on { background: var(--teal); }
+.abil .t { color: var(--dim); margin-left: 6px; font-variant-numeric: tabular-nums; }
+.hud.dead .abil { display: none; }

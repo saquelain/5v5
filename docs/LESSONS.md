@@ -75,6 +75,9 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 17. **Set up a delayed effect completely before it can first fire.** The echo check walked and *then* turned around, but the echo (5–8 s) could replay before the turn, so its marker landed "behind" and looked like a bug. Do all movement before the earliest trigger time, then assert the exact value (the strafe test now asserts −90°). *Why (B4a).*
 18. **Count drops by reason.** One "culled" counter mixed out-of-range sounds with voice-cap drops and hid that the cap was full. Separate counters showed it at once. *Why (B4a).*
 
+19. **A surviving mutation can mean dead code, not a missing test.** Removing the history clear on death broke no test because respawn clears it again. Delete the redundant line, then mutate the one that matters. *Why (B4b).*
+20. **Ignored inputs must still update edge state.** Dead players' inputs were dropped without updating "previous buttons", so Q held while dead fired a phantom on respawn. *Why (B4b):* caught by the death test.
+
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
 - **Slip owned:** the B0 commit and push (2026-12-19) ran without asking first. Harmless, because it only touched the work branch, but it was against rule A1.

@@ -44,6 +44,12 @@ export const BTN_COMBAT = {
   CYCLE_PRIMARY: 128, // practice range only: swap primary weapon type (loadout screen comes in B11)
 } as const;
 
+/** Ability buttons (B4b). Authority-only: the client sends them, the HUD shows the result from snapshots. */
+export const BTN_ABILITY = {
+  PHANTOM: 256, // Q
+  SCAN: 512, // F
+} as const;
+
 export const MAX_HP = 100;
 export const ADS_MOVE_MULT = 0.65;
 
@@ -171,3 +177,18 @@ export const STRIDE = { run: 2.0, sprint: 2.4, quiet: 1.4 };
 export const LOUD_STEP_SPEED = 3.0;
 /** Landing faster than this (m/s down) makes a landing sound: a plain jump lands at ~7. */
 export const LAND_SPEED = 5.5;
+
+// ---------------------------------------------------------------- B4b Phantom + Scan Pulse (GDD §4.2, §4.3)
+export const PHANTOM = {
+  seconds: 6, // history replayed (ring buffer of 6 s × 30 Hz = 180 samples)
+  charges: 2,
+  recharge: 25, // s per charge
+};
+export const SCAN = {
+  radius: 20, // m
+  duration: 2, // s
+  charges: 1,
+  recharge: 40, // s
+  /** Pending echoes closer together than this are shown as one mark. */
+  mergeDist: 1,
+};

@@ -11,6 +11,9 @@ import {
   trace,
   zoneAt,
   type LocalMode,
+  PHANTOM,
+  SCAN,
+  type PhantomSnap,
   type PlayerSnap,
   type ServerMsg,
   type SoundEvent,
@@ -24,7 +27,8 @@ import { Input } from "./input/input";
 import { LocalTransport, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes } from "./render/mapMesh";
-import { OperativeView } from "./render/operatives";
+import { EchoFx } from "./render/echoFx";
+import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
 import { Hud } from "./ui/hud";
 
@@ -69,6 +73,7 @@ viewmodel.resize(camera.aspect);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
+const echoFx = new EchoFx(scene);
 const sfx = new Sfx();
 
 window.addEventListener("resize", () => {
@@ -110,6 +115,10 @@ let hitsShown = 0;
 let mySnap: PlayerSnap | null = null;
 const names = new Map<number, string>();
 let players: PlayerSnap[] = [];
+let phantoms: PhantomSnap[] = [];
+let ripplesSeen = 0;
+let scanMarks = 0;
+let phantomsUsed = 0;
 let deaths = 0;
 let respawns = 0;
 let damageTaken = 0;
@@ -126,11 +135,27 @@ transport.onMessage((msg: ServerMsg) => {
     lastServerTick = msg.tick;
     targets = msg.targets;
     players = msg.players;
+    phantoms = msg.phantoms;
     dummyView.sync(targets);
     for (const p of msg.players) names.set(p.id, p.name);
     const snap = msg.players.find((p) => p.id === myId);
     if (!snap) return;
-    operatives.sync(msg.players, myId, snap.squad, now);
+    // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag.
+    const bodies: BodySnap[] = [
+      ...msg.players,
+      ...msg.phantoms.map((ph) => ({
+        id: ph.id,
+        name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
+        squad: ph.squad,
+        alive: true,
+        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched },
+      })),
+    ];
+    operatives.sync(bodies, myId, snap.squad, now);
+    if (mySnap && snap.phantomCharges < mySnap.phantomCharges) {
+      phantomsUsed++;
+      sfx.phantom();
+    }
     const wasAlive = mySnap ? mySnap.alive : true;
     mySnap = snap;
     if (!me) {
@@ -183,6 +208,17 @@ transport.onMessage((msg: ServerMsg) => {
         fx.muzzleLight(remoteFrom);
       } else if (ev.e === "sound") {
         playWorldSound(ev);
+      } else if (ev.e === "ripple") {
+        // the bullet passed through a phantom: everyone who sees it gets the tell
+        ripplesSeen++;
+        echoFx.ripple(new THREE.Vector3(ev.x, ev.y, ev.z));
+        if (ev.shooter === myId) sfx.ripple();
+      } else if (ev.e === "scan" && ev.owner === myId) {
+        echoFx.scan(new THREE.Vector3(ev.x, ev.y + 1, ev.z));
+        sfx.scan();
+      } else if (ev.e === "scanMark" && ev.owner === myId) {
+        scanMarks++;
+        echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : SCAN.duration);
       } else if (ev.e === "kill") {
         killsSeen++;
         const killer = ev.killer ? (names.get(ev.killer) ?? "?") : "";
@@ -374,6 +410,8 @@ function frame(now: number): void {
   fx.update(dt, camera);
   dummyView.update(dt);
   operatives.update(dt, now);
+  echoFx.update(dt, camera, (id) => operatives.view(id, now));
+  if (mySnap) hud.setAbilities(mySnap, PHANTOM.charges, SCAN.charges);
 
   hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
   renderer.info.reset();
@@ -423,6 +461,17 @@ requestAnimationFrame(frame);
   }),
   /** Offline worker only: kill the local player (tests the death → spectate → respawn path). */
   devDie: () => transport.send({ t: "dev", cmd: "die" }),
+  abilities: () => ({
+    phantomCharges: mySnap?.phantomCharges ?? 0,
+    scanCharges: mySnap?.scanCharges ?? 0,
+    scanT: mySnap?.scanT ?? 0,
+    phantomsUsed,
+    phantoms: phantoms.map((p) => ({ id: p.id, owner: p.owner, x: p.x, y: p.y, z: p.z })),
+    ripplesSeen,
+    ripplesShown: echoFx.ripplesShown,
+    scanMarks,
+    marksActive: echoFx.activeMarks,
+  }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),

@@ -1,5 +1,14 @@
 import * as THREE from "three";
-import { TICK_DT, eyeHeight, hitboxes, type PlayerSnap, type Target } from "@echo/shared";
+import { TICK_DT, eyeHeight, hitboxes, type Target } from "@echo/shared";
+
+/** What the view needs to draw a body: a player, or a phantom (which must look the same). */
+export interface BodySnap {
+  id: number;
+  name: string;
+  squad: number;
+  alive: boolean;
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean };
+}
 
 /** Squad colours. Squad 0 is always the local player's squad in the offline host. */
 export const SQUAD_COLORS = [0x3ff2dc, 0xff7a3a, 0xe04aff, 0xffd23f];
@@ -25,7 +34,7 @@ interface Op {
   alive: boolean;
   deadT: number; // seconds since death, for the fall
   flash: number;
-  snap: PlayerSnap;
+  snap: BodySnap;
 }
 
 function lerpAngle(a: number, b: number, k: number): number {
@@ -68,7 +77,7 @@ export class OperativeView {
 
   constructor(private readonly scene: THREE.Scene) {}
 
-  private build(p: PlayerSnap, mySquad: number): Op {
+  private build(p: BodySnap, mySquad: number): Op {
     const color = SQUAD_COLORS[p.squad % SQUAD_COLORS.length]!;
     const hb = hitboxes({ x: 0, y: 0, z: 0, crouched: p.move.crouched });
     const group = new THREE.Group();
@@ -96,7 +105,7 @@ export class OperativeView {
     return { group, body, head, tag, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
   }
 
-  sync(players: PlayerSnap[], myId: number, mySquad: number, now: number): void {
+  sync(players: BodySnap[], myId: number, mySquad: number, now: number): void {
     const seen = new Set<number>();
     for (const p of players) {
       if (p.id === myId) continue;

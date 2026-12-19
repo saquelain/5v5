@@ -354,6 +354,33 @@ export class Sfx {
     this.tone(900, 0.18, 0.1, "triangle", 0.08, 1400);
   }
 
+  /** Your Phantom starts (only you hear this: enemies must not get an audio tell). */
+  phantom(): void {
+    if (!this.ready) return;
+    const t = this.now;
+    const n = this.noiseSrc(1.2);
+    const bp = this.filtered("bandpass", 900, 1.5);
+    bp.frequency.setValueAtTime(400, t);
+    bp.frequency.exponentialRampToValueAtTime(3200, t + 0.35);
+    n.connect(bp).connect(this.env(0.3, 0.05, 0.35, t)).connect(this.out);
+    n.start(t, Math.random() * 0.5, 0.45);
+    this.tone(660, 0.3, 0.08, "sine", 0.05, 990);
+  }
+
+  /** Scan Pulse: a sonar ping. */
+  scan(): void {
+    if (!this.ready) return;
+    this.tone(1250, 0.5, 0.22, "sine", 0, 1180);
+    this.tone(2500, 0.25, 0.06, "sine", 0.01);
+  }
+
+  /** Your bullet went through a phantom: a glassy shimmer instead of a hit sound. */
+  ripple(): void {
+    if (!this.ready) return;
+    this.tone(2200, 0.12, 0.1, "sine", 0, 2600);
+    this.tone(3300, 0.1, 0.05, "sine", 0.03, 3900);
+  }
+
   dry(): void {
     if (this.ready) this.click(3200, 0.02, 0.35);
   }
