@@ -52,7 +52,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 ## Progress Log
 (newest first; 2–5 lines per batch)
 
-**B0, 2026-12-19:** Wrote the design and tech docs. Locked: TypeScript + Three.js + Node/ws, one shared sim (Worker offline, Node online), 4×2 Duos, BLACKSITE extraction mode, Echo v1 = residuals + Phantom + Scan Pulse. Lessons from the MJ CRM docs aren't merged yet (no repo access); see LESSONS.md.
+**B0b, 2026-12-19:** Read the MJ CRM docs and wrote 24 transferable rules into LESSONS.md §A. Web-checked the stack and CrazyGames limits (TECH.md Sources). Added: no text chat in MVP, plan for Full Launch multiplayer. Open: the git rule (LESSONS §C) is waiting on the user.
+
+**B0, 2026-12-19:** Wrote the design and tech docs. Locked: TypeScript + Three.js + Node/ws, one shared sim (Worker offline, Node online), 4×2 Duos, BLACKSITE extraction mode, Echo v1 = residuals + Phantom + Scan Pulse. 
 
 ## Decision Changes
 (log any change to a LOCKED item here: date, what, why)

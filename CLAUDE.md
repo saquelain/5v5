@@ -14,8 +14,8 @@ Don't read the whole repo. Don't re-litigate decisions marked **LOCKED**. Change
 - The batch's "Done when" checks pass (build passes, type-check passes, the game runs in a browser).
 - Tick the batch in `docs/ROADMAP.md` and add 2–5 lines to its Progress Log: what was built, what's not done, known bugs.
 - Add any new hard-won rule to `docs/LESSONS.md`.
-- Commit and push to the session's branch.
-- Tell the user exactly what to playtest and how (commands, URL, keys).
+- List the git commands in chat, then commit and push only to the session's own work branch, following the rule in LESSONS.md §C. Never touch `main`, merge or deploy without an explicit yes.
+- End the turn in the fixed format from LESSONS.md A6: changes, verification (with numbers), findings, playtest list, git, next batch.
 
 ## Hard rules
 - Never claim something works without running it. Never fake multiplayer with local bots presented as humans. Bots are always labelled `[BOT]`.
@@ -23,3 +23,5 @@ Don't read the whole repo. Don't re-litigate decisions marked **LOCKED**. Change
 - One simulation codebase (`packages/shared`) runs both offline (Web Worker) and online (Node server). Never fork the gameplay logic.
 - No copied names, maps, characters, UI or art from existing games.
 - Keep batches small. If a batch is growing, split it in ROADMAP.md and stop at a clean point.
+- Run a web search before any real design or tech decision, and cite it. Discuss before building, one question at a time.
+- Keep this file under 60 lines (LESSONS.md A19).

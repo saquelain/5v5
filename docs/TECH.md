@@ -6,7 +6,7 @@
 | Language | **TypeScript** everywhere, `strict` | one language for client, server and shared sim |
 | Rendering | **Three.js** | small, mature, no engine lock-in, fast to load (a game engine would be heavy for CrazyGames) |
 | Bundler | **Vite** | fast dev server, small production bundle |
-| Server | **Node 20+ with `ws`** | simple, authoritative, the same sim code as the client |
+| Server | **Node 20+ with `ws`** | simple, authoritative, the same sim code as the client. Transport is behind an interface; a UDP-like transport (WebRTC via geckos.io, or WebTransport) is a Phase 4 option if head-of-line blocking hurts |
 | Wire format | **msgpackr** behind one `protocol.ts` codec | compact and fast; can be swapped later in one place |
 | Physics | **custom AABB + capsule** collision against static map boxes | an FPS needs only this; a physics engine is overkill |
 | Audio | **WebAudio**, HRTF `PannerNode`, synthesized sounds | positional audio is a core mechanic |
@@ -86,6 +86,13 @@ Walking and crouching make no residual and a 4 m real sound.
 - Commands (once scaffolded): `npm run dev` (client + worker), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`.
 
 ## CrazyGames (verify current docs at Phase 5, because requirements change)
+- Limits found 2026-12-19: initial download **≤ 50 MB**, total **≤ 250 MB**, **≤ 1,500 files**, and 20 MB on mobile without the SDK. Our target is under 5 MB, so we're far inside them.
+- Multiplayer: Basic Launch makes invite links and instant multiplayer optional. **Full Launch requires them** to be listed on the Multiplayer page. Games that need a large audience can go straight to Full Launch. Plan for Full Launch (instant join from the CrazyGames UI plus invite links).
+- Chat must be moderated and profanity-filtered, and must respect the SDK's disableChat setting. So: **no text chat in MVP**, only quick-comm pings.
 - Integrate SDK v3 behind `client/src/platform/crazygames.ts`, with a no-op fallback for other hosts.
 - Use: `loadingStart/Stop`, `gameplayStart/Stop` (match start/end and pause), midgame ads **only between matches**, the data module for progression, invite links for private rooms, and the user module for display names (optional).
 - Respect: no external links, mute on ad, handle `visibilitychange`, fullscreen through the SDK/platform, and pointer lock re-acquire after ads.
+
+## Sources (checked 2026-12-19)
+- CrazyGames requirements: [technical](https://docs.crazygames.com/requirements/technical/), [multiplayer](https://docs.crazygames.com/requirements/multiplayer/), [HTML5 SDK v3](https://docs.crazygames.com/sdk/html5-v3/intro)
+- Authoritative-server Three.js FPS references: [open-browser-fps](https://github.com/whitwhoa/open-browser-fps), [Notblox](https://github.com/iErcann/Notblox), [MavonEngine](https://mavonengine.github.io/). They confirm the pattern: server authority, client prediction and reconciliation, 100 ms interpolation, server-side hitboxes.
