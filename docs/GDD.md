@@ -126,9 +126,9 @@ They run on the same sim as players and use the same inputs (no cheating aim). E
 Private rooms with an invite link (CrazyGames invite API), party queue, leaderboards (weekly extractions), and match history.
 
 ## 13. Audio & visual identity
-- **Look:** grounded industrial sci-fi, dark concrete and steel, with sodium and cold-white lights and **teal echo accents**. Enemies get a subtle rim light so they're readable in the dark. Low-poly, built in code; no external art needed for MVP.
+- **Look:** grounded industrial sci-fi, dark concrete and steel, with sodium and cold-white lights and **teal echo accents**. Enemies get a subtle rim light so they're readable in the dark. Low-poly. **The user supplies all final models** (glTF, see docs/ASSETS.md); shapes built in code are placeholders until those arrive.
 - **Audio:** WebAudio with HRTF panning. All MVP sounds are synthesized in code (small download, consistent, easy to make echo variants). Real samples can replace them in Phase 4.
 - Loudness tiers (shown in TECH.md): gunshot > explosion > door > running step > reload > core hum.
 
 ## 14. Controls (defaults, all rebindable later)
-WASD move, Shift sprint, C crouch (not Ctrl: Ctrl+W closes the browser tab), Z walk (silent), Space jump, LMB fire, RMB ADS, R reload, 1/2 weapons, E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.
+WASD move, Shift sprint, C crouch (not Ctrl: Ctrl+W closes the browser tab), Z walk (silent), Space jump, LMB fire, RMB ADS, R reload, 1/2 or mouse wheel weapons, T swap primary (practice range only, until the loadout screen in B11), E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.

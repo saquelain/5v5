@@ -13,7 +13,7 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
   - FPS controller in `shared/sim/movement.ts`: walk, sprint, crouch, jump, gravity, AABB collision, stairs and ramps. Pointer lock.
   - Sim runs in a Web Worker through LocalTransport (the architecture from day 1).
   - *Done when:* you can walk the whole map at 60 fps, with no falling through floors or snagging on walls.
-- [ ] **B2: Gunplay**
+- [x] **B2: Gunplay**
   - Hitscan weapons from the constants table: Carbine, Wasp, Breacher, Sidewinder. Recoil patterns, spread, ADS, reload, switching.
   - Viewmodel with recoil kick and reload motion. Muzzle flash, tracers, impact decals.
   - Synth gun sounds, hit marker, headshot sound, damage numbers off by default.
@@ -51,6 +51,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 
 ## Progress Log
 (newest first; 2–5 lines per batch)
+
+**B2, 2026-12-19:** Weapons in the shared sim: K-7 Carbine (10/s), Wasp (15/s), Breacher (9-pellet fixed pattern, shell reload), Sidewinder (semi). Fixed recoil patterns that the camera follows and that recover; first-shot accuracy; ADS (zoom, slower movement, lower sensitivity); reload; slot switching with draw time; damage falloff and headshots. The authority resolves hits; the client predicts shots for instant sound/flash/tracers/impacts, and hit markers come only from the authority. 9 practice dummies (2 strafing, 1 crouched behind cover) respawn in 2 s. Synth sounds for shots, reloads, hit, headshot and kill. 25 tests (fire rates, triggers, reloads, TTK, falloff, head/body/wall tracing, first-shot accuracy, recoil, prediction = authority), a mutation check on the headshot multiplier, and a smoke test that kills a dummy and reloads. Build is 148 KB gzipped.
+Not done or known: in 1 of 8 headless smoke runs a quick R tap didn't start a reload. It wasn't reproduced in 5 more runs and the cause is unknown (suspected headless timing), so the user should watch for it. No player-vs-player damage yet (B3); user-supplied models replace the box weapons and dummies (docs/ASSETS.md); weapon models are simple boxes; tracers are 1 px lines; no hit sounds positioned in 3D yet (B4).
 
 **B1, 2026-12-19:** npm workspaces (shared/client/server), TS 7 strict, Vite 8, Vitest 5, Three r187. BLACKSITE greybox (186 solid boxes + 9 decor, 9 draw calls, 2.3k tris) with zones, spawns, core sites and terminals as data. Shared `stepMovement` (run/sprint/walk/crouch/jump, AABB collision, step-up/snap-down) runs in a Web Worker as the authority, with client prediction and reconciliation (0.000 m correction measured). F3 overlay. 11 Vitest tests, including scripted walks through every door, both atrium stairs and the deck. Headless smoke test (`npm run smoke`) passes. Build is 139 KB gzipped.
 Not done or known: real-GPU FPS not measured (headless is software-rendered), lighting is a first pass, the reactor column is over-bright, and the grate texture is busy. The deck and its exterior stair give Yard Bravo the shortest route up (map fairness to check in B6 playtests).

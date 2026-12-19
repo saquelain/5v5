@@ -1,4 +1,4 @@
-import { BTN, PLAYER } from "../constants.js";
+import { ADS_MOVE_MULT, BTN, BTN_COMBAT, PLAYER } from "../constants.js";
 import type { AABB, BoxGrid } from "../math/aabb.js";
 
 /** Everything the movement step reads or writes. Must fully describe the player, so prediction can replay it. */
@@ -24,6 +24,8 @@ export interface PlayerInput {
   yaw: number;
   pitch: number;
   buttons: number;
+  /** Weapon slot wanted: 0 primary, 1 secondary. */
+  slot: number;
 }
 
 export function newMoveState(x: number, y: number, z: number, yaw = 0): MoveState {
@@ -57,10 +59,14 @@ function clampAbs(v: number, max: number): number {
 
 /** Target speed for this input. */
 export function targetSpeed(s: MoveState, input: PlayerInput): number {
-  if (s.crouched) return PLAYER.speedCrouch;
-  if (input.buttons & BTN.WALK) return PLAYER.speedWalk;
-  if (input.buttons & BTN.SPRINT && input.moveZ > 0.5) return PLAYER.speedSprint;
-  return PLAYER.speedRun;
+  const aiming = (input.buttons & BTN_COMBAT.ADS) !== 0;
+  const firing = (input.buttons & BTN_COMBAT.FIRE) !== 0;
+  let v: number;
+  if (s.crouched) v = PLAYER.speedCrouch;
+  else if (input.buttons & BTN.WALK) v = PLAYER.speedWalk;
+  else if (input.buttons & BTN.SPRINT && input.moveZ > 0.5 && !aiming && !firing) v = PLAYER.speedSprint;
+  else v = PLAYER.speedRun;
+  return aiming ? v * ADS_MOVE_MULT : v;
 }
 
 /**

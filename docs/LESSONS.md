@@ -63,6 +63,13 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 8. **Headless screenshots need `--use-gl=angle --use-angle=swiftshader`, and their FPS means nothing.** They render in software (about 16 fps). Measure real FPS on the user's machine with F3.
 9. **Map changes need a route test.** The movement tests walk scripted routes through every door and stair (`packages/shared/test/movement.test.ts`). Add a route whenever geometry changes; it caught a blocked stair entrance in B1.
 
+10. **Latch inputs shorter than one tick.** A click or key tap can start and end inside one 33 ms tick and vanish. Fire, reload, jump and swap are latched until the next input is built. *Why (B2):* a quick R tap never reloaded.
+11. **Code that runs every frame must stay stable at low FPS.** Springs and physics in render code are substepped. *Why (B2):* the recoil spring blew up at about 10 fps and the gun model disappeared. A low-end PC can hit that too.
+12. **Ignore impossible mouse jumps.** Drop single events over 400 px after pointer lock. *Why (B2):* the headless browser (and some real browsers) report one bogus jump, which snapped the aim straight up.
+13. **Scripted text edits must fail loudly.** A Python `str.replace` whose anchor isn't found changes nothing and says nothing. Assert that the anchor exists. *Why (B2):* one edit silently didn't apply and cost a debugging round.
+
+14. **The user supplies 3D models; Claude doesn't make final ones** (the user, 2026-12-19: code-built models "will look not good"). Ask for a model via docs/ASSETS.md when a batch needs one, and keep placeholders until it arrives.
+
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
 - **Slip owned:** the B0 commit and push (2026-12-19) ran without asking first. Harmless, because it only touched the work branch, but it was against rule A1.

@@ -1,4 +1,13 @@
-import { TICK_DT, stepMovement, type BoxGrid, type MoveState, type PlayerInput, type PlayerSnap } from "@echo/shared";
+import { stepPlayer, type BoxGrid, type GunState, type MoveState, type PlayerInput, type PlayerSnap, type Shot } from "@echo/shared";
+
+/** Things the local player did this tick that the client turns into sound/animation (never on replay). */
+export interface TickFx {
+  shots: Shot[];
+  dry: boolean;
+  reloadStart: boolean;
+  ammoIn: boolean; // a magazine or shell went in
+  switched: boolean;
+}
 
 /**
  * Client-side prediction for the local player (TECH.md "Simulation").
@@ -6,45 +15,62 @@ import { TICK_DT, stepMovement, type BoxGrid, type MoveState, type PlayerInput, 
  * and replayed on top of every authoritative snapshot (reconciliation by input seq).
  */
 export class LocalPlayer {
-  /** Predicted state after the latest input. */
-  state: MoveState;
+  move: MoveState;
+  gun: GunState;
   /** State one tick earlier, for render interpolation. */
   prev: MoveState;
+  prevGun: GunState;
   private readonly pending: PlayerInput[] = [];
   private seq = 0;
   /** Distance of the last correction (m): should stay ~0 against a local worker. Shown in F3. */
   lastCorrection = 0;
 
   constructor(
-    initial: MoveState,
+    snap: PlayerSnap,
     private readonly grid: BoxGrid,
+    private readonly id: number,
   ) {
-    this.state = { ...initial };
-    this.prev = { ...initial };
+    this.move = { ...snap.move };
+    this.gun = structuredClone(snap.gun);
+    this.prev = { ...snap.move };
+    this.prevGun = structuredClone(snap.gun);
   }
 
-  /** Make the next input, predict it, and return it to send. */
-  tick(moveX: number, moveZ: number, yaw: number, pitch: number, buttons: number): PlayerInput {
-    const input: PlayerInput = { seq: ++this.seq, moveX, moveZ, yaw, pitch, buttons };
-    this.prev = { ...this.state };
-    stepMovement(this.state, input, this.grid, TICK_DT);
+  /** Make the next input, predict it, and return it to send plus what happened. */
+  tick(moveX: number, moveZ: number, yaw: number, pitch: number, buttons: number, slot: number): { input: PlayerInput; fx: TickFx } {
+    const input: PlayerInput = { seq: ++this.seq, moveX, moveZ, yaw, pitch, buttons, slot };
+    this.prev = { ...this.move };
+    this.prevGun = structuredClone(this.gun);
+    const before = this.prevGun;
+    const shots = stepPlayer(this.move, this.gun, input, this.grid, this.id);
+    const g = this.gun;
+    const s = g.slot;
+    const fx: TickFx = {
+      shots,
+      dry: (buttons & 16) !== 0 && (before.prevButtons & 16) === 0 && before.mag[before.slot] === 0,
+      reloadStart: before.reload === 0 && g.reload > 0 && before.slot === s,
+      ammoIn: before.slot === s && g.mag[s] > before.mag[s] && shots.length === 0,
+      switched: before.slot !== s || before.loadout[0] !== g.loadout[0],
+    };
     this.pending.push(input);
     if (this.pending.length > 120) this.pending.shift(); // authority unreachable: don't grow forever
-    return input;
+    return { input, fx };
   }
 
   reconcile(snap: PlayerSnap): void {
     while (this.pending.length > 0 && this.pending[0]!.seq <= snap.lastSeq) this.pending.shift();
-    const replay: MoveState = { ...snap.move };
-    for (const input of this.pending) stepMovement(replay, input, this.grid, TICK_DT);
-    this.lastCorrection = Math.hypot(replay.x - this.state.x, replay.y - this.state.y, replay.z - this.state.z);
+    const move: MoveState = { ...snap.move };
+    const gun: GunState = structuredClone(snap.gun);
+    for (const input of this.pending) stepPlayer(move, gun, input, this.grid, this.id);
+    this.lastCorrection = Math.hypot(move.x - this.move.x, move.y - this.move.y, move.z - this.move.z);
     // Keep render interpolation continuous: shift prev by the same correction.
     if (this.lastCorrection > 0) {
-      this.prev.x += replay.x - this.state.x;
-      this.prev.y += replay.y - this.state.y;
-      this.prev.z += replay.z - this.state.z;
+      this.prev.x += move.x - this.move.x;
+      this.prev.y += move.y - this.move.y;
+      this.prev.z += move.z - this.move.z;
     }
-    this.state = replay;
+    this.move = move;
+    this.gun = gun;
   }
 
   get pendingCount(): number {

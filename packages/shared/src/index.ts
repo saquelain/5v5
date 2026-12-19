@@ -1,7 +1,11 @@
 export * from "./constants.js";
 export * from "./math/aabb.js";
+export * from "./math/ray.js";
 export * from "./map/types.js";
 export { BLACKSITE, zoneAt } from "./map/blacksite.js";
 export * from "./sim/movement.js";
+export * from "./sim/weapons.js";
+export * from "./sim/combat.js";
+export * from "./sim/dummies.js";
 export * from "./sim/world.js";
 export * from "./net/protocol.js";

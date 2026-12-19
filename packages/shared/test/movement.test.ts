@@ -18,7 +18,7 @@ import {
 const grid = new BoxGrid(BLACKSITE.boxes);
 
 function input(seq: number, yaw: number, moveZ = 1, buttons = 0, moveX = 0): PlayerInput {
-  return { seq, moveX, moveZ, yaw, pitch: 0, buttons };
+  return { seq, moveX, moveZ, yaw, pitch: 0, buttons, slot: 0 };
 }
 
 function yawTo(s: MoveState, x: number, z: number): number {

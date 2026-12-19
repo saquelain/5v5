@@ -4,7 +4,7 @@ import { BLACKSITE, TICK_DT, World } from "@echo/shared";
 const world = new World(BLACKSITE);
 const p = world.addPlayer("node-check", 0);
 for (let i = 1; i <= 60; i++) {
-  world.queueInput(p.id, { seq: i, moveX: 0, moveZ: 1, yaw: p.move.yaw, pitch: 0, buttons: 0 });
+  world.queueInput(p.id, { seq: i, moveX: 0, moveZ: 1, yaw: p.move.yaw, pitch: 0, buttons: 0, slot: 0 });
   world.step();
 }
 const m = p.move;

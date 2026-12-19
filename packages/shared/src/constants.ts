@@ -35,3 +35,90 @@ export const BTN = {
 } as const;
 
 export const MAX_INPUTS_PER_TICK = 4; // server-side cap: stops speed hacks by input flooding
+
+// ---------------------------------------------------------------- B2 combat
+export const BTN_COMBAT = {
+  FIRE: 16,
+  ADS: 32,
+  RELOAD: 64,
+  CYCLE_PRIMARY: 128, // practice range only: swap primary weapon type (loadout screen comes in B11)
+} as const;
+
+export const MAX_HP = 100;
+export const ADS_MOVE_MULT = 0.65;
+
+export type WeaponId = "carbine" | "wasp" | "breacher" | "sidewinder";
+export const PRIMARIES: WeaponId[] = ["carbine", "wasp", "breacher"];
+
+export interface WeaponDef {
+  name: string;
+  auto: boolean;
+  interval: number; // s between shots
+  damage: number; // per bullet/pellet at close range
+  falloffStart: number; // m
+  falloffEnd: number; // m
+  minDamage: number; // per bullet/pellet beyond falloffEnd
+  headMult: number;
+  pellets: number;
+  mag: number;
+  reserve: number;
+  reload: number; // s (per shell if shellReload)
+  shellReload: boolean;
+  draw: number; // s to switch to this weapon
+  adsTime: number; // s to fully aim
+  zoom: number; // FOV divisor while aiming
+  spreadHip: number; // radians (cone half-angle)
+  spreadAds: number;
+  spreadMove: number; // added at full run speed
+  spreadAir: number;
+  /** Fixed recoil pattern: per shot [pitch up, yaw right] in radians. Repeats its last 4 steps. */
+  recoil: [number, number][];
+  recoilRecover: number; // per second, exponential
+  range: number;
+}
+
+const r = (p: number, y: number): [number, number] => [p / 1000, y / 1000];
+
+export const WEAPONS: Record<WeaponId, WeaponDef> = {
+  carbine: {
+    name: "K-7 CARBINE", auto: true, interval: 0.1, damage: 28, falloffStart: 28, falloffEnd: 50, minDamage: 22, headMult: 2,
+    pellets: 1, mag: 25, reserve: 100, reload: 2.1, shellReload: false, draw: 0.45, adsTime: 0.22, zoom: 1.35,
+    spreadHip: 0.03, spreadAds: 0.0035, spreadMove: 0.03, spreadAir: 0.08,
+    // climbs straight up, then drifts right, then wiggles left: learnable
+    recoil: [r(14, 0), r(14, 1), r(13, -1), r(12, 1), r(10, 3), r(8, 5), r(7, 6), r(6, 6), r(5, 3), r(4, -4), r(4, -6), r(3, -6), r(3, 4), r(3, 5), r(3, -3), r(3, -4)],
+    recoilRecover: 9, range: 120,
+  },
+  wasp: {
+    name: "WASP SMG", auto: true, interval: 60 / 900, damage: 20, falloffStart: 12, falloffEnd: 30, minDamage: 13, headMult: 1.75,
+    pellets: 1, mag: 32, reserve: 128, reload: 1.8, shellReload: false, draw: 0.35, adsTime: 0.16, zoom: 1.18,
+    spreadHip: 0.035, spreadAds: 0.012, spreadMove: 0.012, spreadAir: 0.05,
+    // light, jittery climb with a left drift
+    recoil: [r(8, 0), r(8, -2), r(7, 2), r(7, -3), r(6, -3), r(5, 2), r(5, -4), r(4, 3), r(4, -3), r(4, -2)],
+    recoilRecover: 11, range: 90,
+  },
+  breacher: {
+    name: "BREACHER", auto: false, interval: 0.8, damage: 13, falloffStart: 7, falloffEnd: 20, minDamage: 4, headMult: 1.5,
+    pellets: 9, mag: 6, reserve: 24, reload: 0.5, shellReload: true, draw: 0.55, adsTime: 0.2, zoom: 1.1,
+    spreadHip: 0.075, spreadAds: 0.055, spreadMove: 0.01, spreadAir: 0.02,
+    recoil: [r(55, 4)], recoilRecover: 7, range: 45,
+  },
+  sidewinder: {
+    name: "SIDEWINDER", auto: false, interval: 0.16, damage: 34, falloffStart: 18, falloffEnd: 40, minDamage: 24, headMult: 2,
+    pellets: 1, mag: 12, reserve: 48, reload: 1.4, shellReload: false, draw: 0.25, adsTime: 0.14, zoom: 1.2,
+    spreadHip: 0.012, spreadAds: 0.002, spreadMove: 0.02, spreadAir: 0.05,
+    recoil: [r(26, 2), r(24, -3), r(24, 3), r(22, -2)], recoilRecover: 10, range: 80,
+  },
+};
+
+export const RECOIL_RESET_TIME = 0.32; // s without firing: the pattern restarts at shot 1
+export const DUMMY_RESPAWN = 2.0; // s
+
+/** Hitboxes, relative to the feet. Shared by players and dummies. */
+export const HITBOX = {
+  bodyHalf: 0.3,
+  headHalf: 0.14,
+  standBodyTop: 1.48,
+  standHeadTop: 1.82,
+  crouchBodyTop: 0.98,
+  crouchHeadTop: 1.3,
+} as const;

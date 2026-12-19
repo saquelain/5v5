@@ -24,4 +24,5 @@ Don't read the whole repo. Don't re-litigate decisions marked **LOCKED**. Change
 - No copied names, maps, characters, UI or art from existing games.
 - Keep batches small. If a batch is growing, split it in ROADMAP.md and stop at a clean point.
 - Run a web search before any real design or tech decision, and cite it. Discuss before building, one question at a time.
+- Don't make final 3D models: the user supplies them (docs/ASSETS.md). Boxes in code are placeholders; ask for a model and wait.
 - Keep this file under 60 lines (LESSONS.md A19).
