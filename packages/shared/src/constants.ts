@@ -122,3 +122,26 @@ export const HITBOX = {
   crouchBodyTop: 0.98,
   crouchHeadTop: 1.3,
 } as const;
+
+// ---------------------------------------------------------------- B3 combat loop
+export const SQUADS = 4;
+export const SQUAD_SIZE = 2;
+export const RESPAWN_TIME = 5; // s
+export const CALM_FOR_TEAM_SPAWN = 3; // s a teammate must be out of combat to respawn on them
+export const SPAWN_PROTECT = 2; // s of no damage after spawning; ends early if you fire (common plugin default behaviour, TECH.md Sources)
+export const FRIENDLY_FIRE = false;
+
+/** Placeholder sparring bots (B3). Real bot AI replaces this brain in B5. */
+export const SPARRING_BOT = {
+  viewDist: 42,
+  fovCos: Math.cos((120 / 2) * (Math.PI / 180)),
+  reaction: [0.35, 0.65] as [number, number], // s before the first shot at a newly seen enemy
+  aimErrorStart: 0.11, // rad, shrinks while tracking
+  aimErrorMin: 0.025,
+  aimSettle: 1.2, // s to go from start to min error
+  burstOn: 0.35,
+  burstOff: 0.45,
+  strafeEvery: 0.8,
+  turnRate: 7, // rad/s max
+  memory: 2.5, // s it keeps hunting a target it lost sight of
+} as const;

@@ -73,6 +73,16 @@ export class LocalPlayer {
     this.gun = gun;
   }
 
+  /** Respawn (or any teleport): take the authority's state as is, drop pending inputs, no interpolation across the map. */
+  reset(snap: PlayerSnap): void {
+    this.pending.length = 0;
+    this.move = { ...snap.move };
+    this.gun = structuredClone(snap.gun);
+    this.prev = { ...snap.move };
+    this.prevGun = structuredClone(snap.gun);
+    this.lastCorrection = 0;
+  }
+
   get pendingCount(): number {
     return this.pending.length;
   }

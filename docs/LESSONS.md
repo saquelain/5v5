@@ -70,6 +70,9 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 
 14. **The user supplies 3D models; Claude doesn't make final ones** (the user, 2026-12-19: code-built models "will look not good"). Ask for a model via docs/ASSETS.md when a batch needs one, and keep placeholders until it arrives.
 
+15. **The sim is deterministic, so timing races in browser tests repeat exactly.** A check that "the teammate is alive" passed, then the teammate died 0.7 s later in every run, because the bots replay the same fight. Run timing-sensitive checks at a quiet, known moment (start of the match), not after waiting for an event. *Why (B3):* the spectate check failed 3 runs in a row.
+16. **Same-typed positional arguments get swapped.** `addKill(killer, weapon, victim)` was called as `(killer, victim, weapon)` and the killfeed showed the wrong columns; the compiler couldn't see it. Use a named-object parameter when a function takes 3+ strings or numbers. *Why (B3).*
+
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
 - **Slip owned:** the B0 commit and push (2026-12-19) ran without asking first. Harmless, because it only touched the work branch, but it was against rule A1.

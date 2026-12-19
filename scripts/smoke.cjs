@@ -1,16 +1,18 @@
-// Headless smoke test: loads the built game, enters, walks forward, checks the sim moved the player.
+// Headless smoke test. Part 1 (practice range): walk, shoot a dummy, reload.
+// Part 2 (skirmish): 7 [BOT]s, a bot kill shows in the killfeed, die → death screen + spectate → respawn.
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
 const { chromium } = require("playwright");
 
 (async () => {
   const url = process.argv[2] || "http://localhost:4173/";
+  const sep = url.includes("?") ? "&" : "?";
   const shot = process.argv[3];
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto(url);
+  await page.goto(url + sep + "mode=range");
   await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 15000 });
   if (shot) await page.screenshot({ path: shot.replace(".png", "-menu.png") });
   await page.click(".overlay");
@@ -47,10 +49,62 @@ const { chromium } = require("playwright");
   if (shot) await page.screenshot({ path: shot });
   const moved = Math.hypot(end.x - start.x, end.z - start.z);
   const combatOk = combat.shotsFired >= 4 && combat.hitsShown >= 1 && gunAfter.mag[0] === 25;
-  const result = { paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+
+  // ---- Part 2: skirmish
+  await page.goto(url);
+  await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 15000 });
+  await page.click(".overlay");
+  await page.waitForTimeout(500);
+  const roster = (await page.evaluate(() => window.__echo.combat())).players;
+  const bots = roster.filter((p) => p.isBot);
+  // Die (debug hook), check the death screen and spectating, then the respawn.
+  // Early in the match the [BOT] teammate is still patrolling far from any fight, so there is someone to spectate.
+  await page.waitForFunction(() => {
+    const c = window.__echo.combat();
+    return c.me.alive && c.players.some((p) => p.squad === c.me.squad && p.isBot && p.alive);
+  }, null, { timeout: 15000 });
+  const before = await page.evaluate(() => window.__echo.combat());
+  await page.evaluate(() => window.__echo.devDie());
+  await page.waitForFunction(() => window.__echo.combat().deathScreen, null, { timeout: 5000 });
+  await page.waitForTimeout(700);
+  const dead = await page.evaluate(() => window.__echo.combat());
+  // the spectator camera sits behind the teammate (2.8 m back; the bot moves between reads, so allow 4.5 m)
+  const specCam = await page.evaluate(() => {
+    const c = window.__echo.combat();
+    const mate = c.players.find((p) => p.squad === c.me.squad && p.isBot);
+    const cam = window.__echo.camera();
+    return Math.hypot(cam.x - mate.x, cam.z - mate.z);
+  });
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-dead.png") });
+  await page.waitForFunction((n) => window.__echo.combat().respawns > n, before.respawns, { timeout: 12000 });
+  await page.waitForTimeout(300);
+  const back = await page.evaluate(() => window.__echo.combat());
+  const backState = await page.evaluate(() => window.__echo.state());
+  // Bots fight each other: wait for the first kill in the killfeed (sim runs in real time in the worker).
+  let sk = null;
+  for (let t = 0; t < 90; t++) {
+    await page.waitForTimeout(500);
+    sk = await page.evaluate(() => window.__echo.combat());
+    if (sk.killsSeen >= back.killsSeen + 1) break;
+  }
+  const killfeedOk = sk.killsSeen >= back.killsSeen + 1 && sk.killfeedRows >= 1; // a kill between bots, after my own death
+  if (shot) await page.screenshot({ path: shot.replace(".png", "-skirmish.png") });
+  const deathOk = dead.spectating.startsWith("SPECTATING [BOT]") && specCam < 4.5 && !dead.me.alive && dead.deathScreen && dead.deaths > before.deaths && back.me.alive && !back.deathScreen && back.me.hp === 100 && backState.correction < 0.01;
+  const skirmish = {
+    players: roster.length,
+    bots: bots.length,
+    botsTagged: bots.every((b) => b.name.startsWith("[BOT] ")),
+    killsSeen: sk.killsSeen,
+    killfeedRows: sk.killfeedRows,
+    damageTaken: back.damageTaken,
+    dead: { respawnT: +dead.me.respawnT.toFixed(2), spectating: dead.spectating, camToMate: +specCam.toFixed(2), squad: dead.players.filter((p) => p.squad === dead.me.squad).map((p) => `${p.name}:${p.alive ? "alive" : "dead"}`) },
+    respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
+  };
+  const skirmishOk = roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
+  const result = { skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
-  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk;
+  const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk;
   console.log(ok ? "SMOKE OK" : "SMOKE FAIL");
   process.exit(ok ? 0 : 1);
 })();

@@ -19,6 +19,7 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 - Why: with several squads, third-party fights and short-lived truces happen on their own (the brief's "temporary cooperation"), and there's no 5v5 round structure.
 - **7-minute match**, or until a squad reaches **5 points**.
 - Respawn: 5 s at your squad's spawn zone, or at your living teammate if they're out of combat for 3 s. While dead, you spectate your teammate.
+- **Friendly fire: off** (bullets pass through teammates). It's one constant (`FRIENDLY_FIRE`) if playtests want it on. **Spawn protection: 2 s**, ending early when you fire (B3; TECH.md Sources).
 
 ## 3. Primary mode: BLACKSITE (MVP)
 - **Data Cores** spawn at 2 of 6 core sites (picked randomly each match). New cores appear 20 s after one is extracted.
@@ -109,6 +110,8 @@ Each player carries 1 gadget in MVP and 2 later. A gadget has charges and a cool
 - LATER: Flash, Door Sensor, Barricade, Remote Echo Trigger, EMP (kills phantoms and gadgets in a radius).
 
 ## 10. Bots (MVP)
+*B3 has placeholder "sparring bots" only: fixed patrol per squad (`map.patrols`), sight-only targeting with reaction delay and aim error, burst fire. B5 replaces the brain with what's below.*
+
 They run on the same sim as players and use the same inputs (no cheating aim). Each bot has a personality: Aggressive, Defensive, Patient, Opportunist, Chaotic. Behaviour:
 - Wants cores, escorts its carrier teammate, ambushes terminals.
 - **Hearing uses the same residual system.** Bots investigate sounds, are fooled by echoes with probability that depends on difficulty, and sometimes run Scan Pulse.

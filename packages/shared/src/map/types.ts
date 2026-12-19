@@ -46,5 +46,7 @@ export interface GameMap {
   coreSites: MapPoint[];
   terminals: MapPoint[];
   lights: MapLight[];
+  /** Placeholder bot patrols (B3), one per squad, walked back and forth. Every route is covered by a test. */
+  patrols: MapPoint[][];
   bounds: AABB;
 }

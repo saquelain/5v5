@@ -83,7 +83,8 @@ Walking and crouching make no residual and a 4 m real sound.
 - All tuning numbers go in `constants.ts`. No magic numbers in logic.
 - Each new sim feature needs a Vitest test of its core rule.
 - Don't add new dependencies without a reason written in this file.
-- Commands: `npm run dev` (client + worker, http://localhost:5173), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`, `npm run smoke` (needs `npx vite preview --port 4173` running in packages/client).
+- Commands: `npm run dev` (client + worker, http://localhost:5173), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`, `npm run smoke` (needs `npx vite preview --port 4173` running in packages/client; part 1 uses `?mode=range`, part 2 the default skirmish: 7 `[BOT]`s, die → spectate → respawn, a bot kill in the killfeed).
+- Offline modes: default **skirmish** (you + a `[BOT]` teammate vs 3 `[BOT]` duos), or `?mode=range` (B2 practice dummies). `window.__echo.devDie()` kills the local player (offline worker only; test hook).
 - Map geometry is axis-aligned boxes only, so there are no ramps: vertical movement uses stairs (0.3 m steps, auto step-up 0.45 m).
 
 ## CrazyGames (verify current docs at Phase 5, because requirements change)
@@ -96,4 +97,5 @@ Walking and crouching make no residual and a 4 m real sound.
 
 ## Sources (checked 2026-12-19)
 - CrazyGames requirements: [technical](https://docs.crazygames.com/requirements/technical/), [multiplayer](https://docs.crazygames.com/requirements/multiplayer/), [HTML5 SDK v3](https://docs.crazygames.com/sdk/html5-v3/intro)
+- Spawn protection (B3): plugin defaults cluster at 3–5 s and commonly end early when the player fires, e.g. [SourceMod spawn-protection](https://github.com/gamemann/spawn-protection) (`sm_sp_on_fire`); ours is shorter (2 s) because respawns are fast and TTK is low.
 - Authoritative-server Three.js FPS references: [open-browser-fps](https://github.com/whitwhoa/open-browser-fps), [Notblox](https://github.com/iErcann/Notblox), [MavonEngine](https://mavonengine.github.io/). They confirm the pattern: server authority, client prediction and reconciliation, 100 ms interpolation, server-side hitboxes.

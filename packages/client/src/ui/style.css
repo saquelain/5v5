@@ -61,3 +61,36 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .ammo .wname { margin-top: 4px; font-size: 12px; letter-spacing: 0.25em; color: var(--teal); }
 .ammo .other { margin-top: 2px; font-size: 11px; color: var(--dim); letter-spacing: 0.1em; }
 .status { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); font-size: 12px; letter-spacing: 0.25em; color: #ffcf7a; text-shadow: 0 1px 2px #000; }
+
+/* ---- B3 combat loop */
+.health { position: absolute; left: 28px; bottom: 24px; display: flex; align-items: center; gap: 12px; text-shadow: 0 1px 3px #000; }
+.health .num { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; min-width: 2.2ch; }
+.health .bar { width: 180px; height: 8px; background: rgba(0, 0, 0, 0.55); border: 1px solid #2a3440; }
+.health .bar i { display: block; height: 100%; background: var(--ink); transition: width 120ms; }
+.health.low .num { color: #ff5a4a; }
+.health.low .bar i { background: #ff5a4a; }
+.health .prot { font-size: 11px; letter-spacing: 0.2em; color: var(--teal); }
+
+.killfeed { position: absolute; right: 20px; top: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 13px; }
+.killfeed div { padding: 4px 10px; background: rgba(5, 8, 12, 0.62); border-right: 3px solid transparent; white-space: nowrap; animation: kfin 160ms ease-out; }
+.killfeed div.mine { border-right-color: var(--teal); background: rgba(20, 60, 58, 0.6); }
+.killfeed div.me { border-right-color: #ff5a4a; }
+.killfeed .w { color: var(--dim); margin: 0 8px; font-size: 11px; letter-spacing: 0.1em; }
+.killfeed .hs { color: #ffd23f; margin-left: 6px; font-size: 11px; }
+@keyframes kfin { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+.dmgdir { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.dmgdir i { position: absolute; left: -60px; top: -130px; width: 120px; height: 120px; border-radius: 50%; border-top: 6px solid rgba(255, 60, 45, 0.9); transform-origin: 60px 130px; transform: rotate(var(--a)); filter: drop-shadow(0 0 4px rgba(255, 40, 30, 0.8)); animation: dmgfade 1.3s ease-out forwards; }
+@keyframes dmgfade { 0% { opacity: 1; } 60% { opacity: 0.8; } 100% { opacity: 0; } }
+.hurt { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(200, 0, 0, 0.45)); opacity: 0; }
+.hurt.show { animation: hurt 450ms ease-out; }
+@keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+.death { position: absolute; inset: 0; padding-top: 22vh; text-align: center; text-shadow: 0 2px 6px #000; }
+.death[hidden] { display: none; }
+.death .t { font-size: 34px; font-weight: 800; letter-spacing: 0.3em; color: #ff5a4a; }
+.death .by { margin-top: 6px; font-size: 15px; }
+.death .rs { margin-top: 14px; font-size: 13px; letter-spacing: 0.2em; color: var(--dim); }
+.death .rs b { color: var(--ink); font-size: 18px; font-variant-numeric: tabular-nums; }
+.death .spec { position: absolute; left: 0; right: 0; bottom: 96px; font-size: 13px; letter-spacing: 0.25em; color: var(--teal); }
+.hud.dead .crosshair, .hud.dead .ammo, .hud.dead .health, .hud.dead .status { display: none; }

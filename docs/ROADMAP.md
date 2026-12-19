@@ -19,7 +19,7 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
   - Synth gun sounds, hit marker, headshot sound, damage numbers off by default.
   - Static target dummies with health.
   - *Done when:* each gun feels distinct and shooting feels instant.
-- [ ] **B3: Combat loop**: health, damage, death, killfeed, respawn timer, spectate teammate, squads (4×2), damage direction indicator.
+- [x] **B3: Combat loop**: health, damage, death, killfeed, respawn timer, spectate teammate, squads (4×2), damage direction indicator.
 - [ ] **B4: Echo System v1**: SoundEvents, residual echoes with audio tells, HRTF audio, sound ring HUD, Phantom (Q) with ring buffer, phantom ripple-on-hit, Scan Pulse gadget. Tests for residual timing and the phantom buffer.
 - [ ] **B5: Bots v1**: nav graph, perception (sight plus SoundEvents only), states (roam, investigate, fight, retreat, objective), personalities, difficulty, Phantom usage, `[BOT]` tag.
 - [ ] **B6: BLACKSITE mode**: cores, carrying rules, core hum, rotating terminals, contested extraction, scoring, 7-min timer, 1 map event, match-end awards screen, "Play again" in one click.
@@ -51,6 +51,9 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 
 ## Progress Log
 (newest first; 2–5 lines per batch)
+
+**B3, 2026-12-19:** Players take damage, die and respawn in the shared sim: 5 s timer, at the squad spawn or on a teammate who's been calm for 3 s, 2 s spawn protection that firing ends, friendly fire off, kill/spawn events, shooter position on hits. Client: killfeed, health bar, damage direction arcs plus a hurt vignette, death screen with a third-person spectate camera on the living teammate (death cam otherwise), placeholder box operatives (squad colours, teammate name tags), other players' tracers and distance-scaled shots. Offline default is now a **skirmish**: you + a `[BOT]` teammate vs 3 `[BOT]` duos, run by a placeholder sparring brain (fixed patrol per squad, sight-only, reaction delay, aim error, bursts); `?mode=range` keeps the B2 range. 33 tests (+8), 4 mutation checks, smoke covers die → spectate → respawn and a bot kill. Build is 152 KB gzipped.
+Not done or known: no scoreboard (Tab) yet; bots ignore sound and walk fixed routes (B5); spectate is third person only; shots aren't positioned in 3D (B4). Default operative model requested in ASSETS.md.
 
 **B2, 2026-12-19:** Weapons in the shared sim: K-7 Carbine (10/s), Wasp (15/s), Breacher (9-pellet fixed pattern, shell reload), Sidewinder (semi). Fixed recoil patterns that the camera follows and that recover; first-shot accuracy; ADS (zoom, slower movement, lower sensitivity); reload; slot switching with draw time; damage falloff and headshots. The authority resolves hits; the client predicts shots for instant sound/flash/tracers/impacts, and hit markers come only from the authority. 9 practice dummies (2 strafing, 1 crouched behind cover) respawn in 2 s. Synth sounds for shots, reloads, hit, headshot and kill. 25 tests (fire rates, triggers, reloads, TTK, falloff, head/body/wall tracing, first-shot accuracy, recoil, prediction = authority), a mutation check on the headshot multiplier, and a smoke test that kills a dummy and reloads. Build is 148 KB gzipped.
 Not done or known: in 1 of 8 headless smoke runs a quick R tap didn't start a reload. It wasn't reproduced in 5 more runs and the cause is unknown (suspected headless timing), so the user should watch for it. No player-vs-player damage yet (B3); user-supplied models replace the box weapons and dummies (docs/ASSETS.md); weapon models are simple boxes; tracers are 1 px lines; no hit sounds positioned in 3D yet (B4).

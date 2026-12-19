@@ -10,6 +10,8 @@ import {
   newMoveState,
   trace,
   zoneAt,
+  type LocalMode,
+  type PlayerSnap,
   type ServerMsg,
   type Shot,
   type Target,
@@ -21,6 +23,7 @@ import { Input } from "./input/input";
 import { LocalTransport, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes } from "./render/mapMesh";
+import { OperativeView } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
 import { Hud } from "./ui/hud";
 
@@ -64,6 +67,7 @@ const viewmodel = new Viewmodel();
 viewmodel.resize(camera.aspect);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
+const operatives = new OperativeView(scene);
 const sfx = new Sfx();
 
 window.addEventListener("resize", () => {
@@ -82,6 +86,12 @@ const hud = new Hud(document.body, () => {
   sfx.unlock();
   input.requestLock();
 });
+const mode: LocalMode = new URLSearchParams(location.search).get("mode") === "range" ? "range" : "skirmish";
+hud.setBuildNote(
+  mode === "range"
+    ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
+    : "Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. These are simple placeholder bots; real bot AI arrives in B5. Practice range: add ?mode=range to the URL.",
+);
 input.onLockChange = (locked) => {
   if (!locked) {
     active = false;
@@ -96,36 +106,103 @@ let myId = 0;
 let lastServerTick = 0;
 let targets: TargetSnap[] = [];
 let hitsShown = 0;
+let mySnap: PlayerSnap | null = null;
+const names = new Map<number, string>();
+let players: PlayerSnap[] = [];
+let deaths = 0;
+let respawns = 0;
+let damageTaken = 0;
+let killsSeen = 0;
+let deathPos = { x: 0, y: 0, z: 0 };
+const remoteFrom = new THREE.Vector3();
+const remoteTo = new THREE.Vector3();
 
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
     myId = msg.id;
   } else if (msg.t === "snapshot") {
+    const now = performance.now();
     lastServerTick = msg.tick;
     targets = msg.targets;
+    players = msg.players;
     dummyView.sync(targets);
+    for (const p of msg.players) names.set(p.id, p.name);
     const snap = msg.players.find((p) => p.id === myId);
     if (!snap) return;
+    operatives.sync(msg.players, myId, snap.squad, now);
+    const wasAlive = mySnap ? mySnap.alive : true;
+    mySnap = snap;
     if (!me) {
       me = new LocalPlayer(snap, grid, myId);
       input.yaw = snap.move.yaw;
       input.pitch = 0;
-    } else {
+    } else if (snap.alive && !wasAlive) {
+      // respawned: take the new position as is, look where the spawn faces
+      me.reset(snap);
+      input.yaw = snap.move.yaw;
+      input.pitch = 0;
+      respawns++;
+      sfx.spawn();
+    } else if (snap.alive) {
       me.reconcile(snap);
+    } else if (wasAlive) {
+      deathPos = { x: me.move.x, y: me.move.y + eyeHeight(me.move), z: me.move.z };
     }
-    // Hit confirmation comes from the authority (never predicted): the marker means a real hit.
     for (const ev of msg.events) {
-      if (ev.e !== "hit" || ev.shooter !== myId) continue;
-      hitsShown++;
-      dummyView.flash(ev.target, ev.head);
-      hud.showHit(ev.kill ? "kill" : ev.head ? "head" : "hit");
-      if (ev.kill) sfx.kill();
-      else if (ev.head) sfx.headshot();
-      else sfx.hit();
+      if (ev.e === "hit") {
+        // Hit confirmation comes from the authority (never predicted): the marker means a real hit.
+        if (ev.shooter === myId) {
+          hitsShown++;
+          if (ev.kind === "dummy") dummyView.flash(ev.target, ev.head);
+          else operatives.flash(ev.target, ev.head);
+          hud.showHit(ev.kill ? "kill" : ev.head ? "head" : "hit");
+          if (ev.kill) sfx.kill();
+          else if (ev.head) sfx.headshot();
+          else sfx.hit();
+        } else if (ev.target === myId) {
+          damageTaken += ev.dmg;
+          operatives.flash(ev.shooter, false);
+          // angle from my view to the shooter: 0 = ahead, + = to the right
+          const s = me.move;
+          const toYaw = Math.atan2(-(ev.sx - s.x), -(ev.sz - s.z));
+          let a = input.yaw - toYaw;
+          while (a > Math.PI) a -= Math.PI * 2;
+          while (a < -Math.PI) a += Math.PI * 2;
+          hud.showDamage(a);
+          sfx.hurt();
+        } else if (ev.kind === "player") {
+          operatives.flash(ev.target, ev.head);
+        }
+      } else if (ev.e === "shot" && ev.shooter !== myId) {
+        // other players' shots: tracer + distance-scaled sound (3D audio arrives in B4)
+        remoteFrom.set(ev.o[0], ev.o[1] - 0.15, ev.o[2]);
+        remoteTo.set(ev.ends[0]!, ev.ends[1]!, ev.ends[2]!);
+        remoteFrom.lerp(remoteTo, Math.min(0.5, 0.6 / Math.max(remoteFrom.distanceTo(remoteTo), 0.01)));
+        fx.tracer(remoteFrom, remoteTo);
+        fx.muzzleLight(remoteFrom);
+        const d = Math.hypot(ev.o[0] - camera.position.x, ev.o[1] - camera.position.y, ev.o[2] - camera.position.z);
+        sfx.gunshot(ev.weapon, Math.min(1, 1 / (1 + d / 10)));
+      } else if (ev.e === "kill") {
+        killsSeen++;
+        const killer = ev.killer ? (names.get(ev.killer) ?? "?") : "";
+        const victim = names.get(ev.victim) ?? "?";
+        hud.addKill({
+          killer: killer || victim,
+          victim: killer ? victim : "eliminated",
+          weapon: ev.weapon ? WEAPONS[ev.weapon].name : "",
+          head: ev.head,
+          mine: ev.killer === myId,
+          me: ev.victim === myId,
+        });
+        if (ev.victim === myId) {
+          deaths++;
+          sfx.death();
+        }
+      }
     }
   }
 });
-transport.send({ t: "join", name: "Operative" });
+transport.send({ t: "join", name: "Operative", mode });
 
 // ---------------------------------------------------------------- local shot effects (instant, predicted)
 const tmpA = new THREE.Vector3();
@@ -139,7 +216,7 @@ function playShot(s: Shot): void {
   viewmodel.fire(s.weapon);
   const muzzle = camera.localToWorld(viewmodel.muzzleCameraSpace(tmpA.set(0, 0, 0)));
   fx.muzzleLight(muzzle);
-  const live: Target[] = targets.map((t) => ({ ...t, kind: "dummy" as const }));
+  const live: Target[] = [...targets.map((t) => ({ ...t, kind: "dummy" as const })), ...operatives.targets(mySnap?.squad ?? 0, performance.now())];
   const def = WEAPONS[s.weapon];
   for (let i = 0; i < s.dirs.length; i += 3) {
     const r = trace(map.boxes, live, myId, s.ox, s.oy, s.oz, s.dirs[i]!, s.dirs[i + 1]!, s.dirs[i + 2]!, def.range);
@@ -172,7 +249,7 @@ function frame(now: number): void {
   acc += dt;
   while (acc >= TICK_DT) {
     acc -= TICK_DT;
-    if (!me) continue;
+    if (!me || (mySnap && !mySnap.alive)) continue; // dead: no inputs until the authority respawns us
     const { moveX, moveZ } = active ? input.axes() : { moveX: 0, moveZ: 0 };
     const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() : 0, input.slot);
     transport.send({ t: "input", input: cmd });
@@ -202,6 +279,31 @@ function frame(now: number): void {
   const recoilY = gun && pg ? pg.recoilY + (gun.recoilY - pg.recoilY) * a : 0;
   camera.position.set(x, y + eye + bob, z);
   camera.rotation.set(input.pitch + recoilP, input.yaw - recoilY, 0);
+  const dead = !!mySnap && !mySnap.alive;
+  let spectating = "";
+  if (dead && mySnap) {
+    // Spectate the living teammate (third person, pulled in by walls), else look at the killer from where we fell.
+    const mate = players.find((p) => p.id !== myId && p.squad === mySnap!.squad && p.alive);
+    const v = mate ? operatives.view(mate.id, now) : null;
+    if (mate && v) {
+      spectating = mate.name;
+      const pitch = Math.max(-0.6, Math.min(0.5, v.pitch)) - 0.12;
+      const back = tmpA.set(Math.sin(v.yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(v.yaw) * Math.cos(pitch));
+      const want = 2.8;
+      const r = trace(map.boxes, [], -1, v.x, v.y + 0.3, v.z, back.x, back.y, back.z, want);
+      const dist = Math.max(0.3, r.t - 0.25);
+      camera.position.set(v.x + back.x * dist, v.y + 0.3 + back.y * dist, v.z + back.z * dist);
+      camera.rotation.set(pitch, v.yaw, 0);
+    } else {
+      camera.position.set(deathPos.x, deathPos.y, deathPos.z);
+      const kv = mySnap.killedBy ? operatives.view(mySnap.killedBy, now) : null;
+      if (kv) camera.lookAt(kv.x, kv.y, kv.z);
+    }
+    const by = mySnap.killedBy ? `by ${names.get(mySnap.killedBy) ?? "?"}` : "";
+    hud.setDeath({ by, respawn: Math.max(0, mySnap.respawnT), spectating });
+  } else {
+    hud.setDeath(null);
+  }
   if (peek) {
     camera.position.set(peek.x, peek.y, peek.z);
     camera.rotation.set(peek.pitch, peek.yaw, 0);
@@ -217,7 +319,8 @@ function frame(now: number): void {
   }
   camera.updateMatrixWorld();
 
-  if (gun) {
+  if (mySnap) hud.setHealth(mySnap.hp, mySnap.protected);
+  if (gun && !dead) {
     viewmodel.update(dt, gun, { lookDX: input.lookDX, lookDY: input.lookDY, speed, sprinting, onGround: s.onGround, bob: bobPhase });
     const spread = currentSpread(gun, s);
     const gapPx = (Math.tan(spread) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (window.innerHeight / 2);
@@ -228,13 +331,14 @@ function frame(now: number): void {
   input.endFrame();
   fx.update(dt, camera);
   dummyView.update(dt);
+  operatives.update(dt, now);
 
-  hud.setZone(zoneAt(map, s.x, s.y + 0.1, s.z));
+  hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
   renderer.info.reset();
   renderer.clear();
   renderer.render(scene, camera);
   renderer.clearDepth();
-  if (!peek) renderer.render(viewmodel.scene, viewmodel.camera);
+  if (!peek && !dead) renderer.render(viewmodel.scene, viewmodel.camera);
 
   if (hud.debugVisible) {
     const info = renderer.info.render;
@@ -261,7 +365,23 @@ requestAnimationFrame(frame);
   },
   state: () => (me ? { ...me.move, correction: me.lastCorrection, zone: zoneAt(map, me.move.x, me.move.y + 0.1, me.move.z) } : null),
   gun: () => (me ? structuredClone(me.gun) : null),
-  combat: () => ({ shotsFired, hitsShown, targets: targets.map((t) => ({ id: t.id, hp: t.hp, alive: t.alive })) }),
+  combat: () => ({
+    shotsFired,
+    hitsShown,
+    targets: targets.map((t) => ({ id: t.id, hp: t.hp, alive: t.alive })),
+    me: mySnap ? { hp: mySnap.hp, alive: mySnap.alive, respawnT: mySnap.respawnT, squad: mySnap.squad, protected: mySnap.protected, kills: mySnap.kills, deaths: mySnap.deaths } : null,
+    players: players.map((p) => ({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, alive: p.alive, x: p.move.x, z: p.move.z })),
+    deaths,
+    respawns,
+    damageTaken,
+    killsSeen,
+    killfeedRows: hud.killfeedCount,
+    deathScreen: !document.querySelector<HTMLElement>(".death")!.hidden,
+    spectating: document.querySelector(".death .spec")?.textContent ?? "",
+  }),
+  /** Offline worker only: kill the local player (tests the death → spectate → respawn path). */
+  devDie: () => transport.send({ t: "dev", cmd: "die" }),
+  camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {
     peek = { x, y, z, yaw, pitch };

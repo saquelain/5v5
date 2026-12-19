@@ -23,7 +23,7 @@
 | Breacher shotgun (FP) | B2 | weapon rules above | placeholder | n/a |
 | Sidewinder pistol (FP) | B2 | weapon rules above | placeholder | n/a |
 | Practice dummy | B2 range | ~1.8 m tall, origin at feet | placeholder | n/a |
-| Operative (default) | B3 other players and bots | operative rules above | not yet needed | n/a |
+| Operative (default) | B3 other players and bots | operative rules above | **REQUESTED** (B3 uses hitbox-sized boxes with a squad-colour visor and band; needed by B5/B6 playtests) | n/a |
 | GHOST, SPECTRE, WRAITH | B10 | operative rules, distinct silhouettes (GDD §6) | not yet needed | n/a |
 
 Nothing is REQUESTED yet: the box placeholders are fine for playtesting the B2–B6 game loop. Claude will ask for the first models when a batch actually needs them (likely operatives in B3 or B5).

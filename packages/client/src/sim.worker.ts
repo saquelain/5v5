@@ -1,22 +1,46 @@
-// Offline/practice host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
+// Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, TICK_DT, World, type ClientMsg, type PlayerSnap, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, SQUADS, SQUAD_SIZE, TICK_DT, World, snapPlayer, type ClientMsg, type LocalMode, type ServerMsg } from "@echo/shared";
 
-const world = new World(BLACKSITE, { practice: true });
+/** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
+const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
+
+let world: World | null = null;
 let clientPlayerId = 0;
 
 function post(msg: ServerMsg): void {
   (self as unknown as Worker).postMessage(msg); // DOM lib types; this runs in a worker
 }
 
+/** Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. Range: the B2 practice dummies, nobody shoots back. */
+function start(mode: LocalMode, name: string): void {
+  const w = new World(BLACKSITE, { practice: mode === "range" });
+  const me = w.addPlayer(name, 0);
+  if (mode === "skirmish") {
+    let n = 0;
+    for (let squad = 0; squad < SQUADS; squad++) {
+      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) w.addBot(BOT_NAMES[n++ % BOT_NAMES.length]!, squad);
+    }
+  }
+  world = w;
+  clientPlayerId = me.id;
+  post({ t: "welcome", id: me.id, tick: w.tick, mapName: w.map.name });
+}
+
 self.onmessage = (e: MessageEvent<ClientMsg>) => {
   const msg = e.data;
   if (msg.t === "join") {
-    const p = world.addPlayer(msg.name, 0);
-    clientPlayerId = p.id;
-    post({ t: "welcome", id: p.id, tick: world.tick, mapName: world.map.name });
-  } else if (msg.t === "input" && clientPlayerId) {
+    start(msg.mode ?? "skirmish", msg.name);
+  } else if (!world || !clientPlayerId) {
+    return;
+  } else if (msg.t === "input") {
     world.queueInput(clientPlayerId, msg.input);
+  } else if (msg.t === "dev" && msg.cmd === "die") {
+    const p = world.players.get(clientPlayerId);
+    if (p) {
+      p.protectT = 0;
+      world.damagePlayer(p, 9999, null, null, false);
+    }
   }
 };
 
@@ -27,13 +51,10 @@ setInterval(() => {
   const now = performance.now();
   acc = Math.min(acc + (now - last) / 1000, 0.25);
   last = now;
-  while (acc >= TICK_DT) {
+  while (world && acc >= TICK_DT) {
     acc -= TICK_DT;
     world.step();
-    const players: PlayerSnap[] = [];
-    for (const p of world.players.values()) {
-      players.push({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, lastSeq: p.lastSeq, hp: p.hp, move: { ...p.move }, gun: structuredClone(p.gun) });
-    }
+    const players = [...world.players.values()].map(snapPlayer); // postMessage clones it right away
     const targets = world.dummies.map((d) => ({ id: d.id, x: d.x, y: d.y, z: d.z, crouched: d.crouched, alive: d.alive, hp: d.hp }));
     post({ t: "snapshot", tick: world.tick, players, targets, events: world.drainEvents() });
   }

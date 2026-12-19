@@ -1,9 +1,22 @@
-import { DUMMY_RESPAWN, MAX_HP, MAX_INPUTS_PER_TICK, TICK_DT, TICK_RATE, WEAPONS, type WeaponId } from "../constants.js";
+import {
+  CALM_FOR_TEAM_SPAWN,
+  DUMMY_RESPAWN,
+  FRIENDLY_FIRE,
+  MAX_HP,
+  MAX_INPUTS_PER_TICK,
+  RESPAWN_TIME,
+  SPAWN_PROTECT,
+  TICK_DT,
+  TICK_RATE,
+  WEAPONS,
+  type WeaponId,
+} from "../constants.js";
 import { BoxGrid } from "../math/aabb.js";
 import type { GameMap } from "../map/types.js";
 import { trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
+import { botThink, newBrain, type BotBrain } from "./sparringBot.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 
 export interface SimPlayer {
@@ -14,6 +27,17 @@ export interface SimPlayer {
   move: MoveState;
   gun: GunState;
   hp: number;
+  alive: boolean;
+  /** Seconds until respawn (while dead). */
+  respawnT: number;
+  /** Seconds since this player last dealt or took damage. A teammate can spawn on you once it reaches CALM_FOR_TEAM_SPAWN. */
+  calmT: number;
+  /** Seconds of spawn protection left (0 = none). Firing ends it. */
+  protectT: number;
+  kills: number;
+  deaths: number;
+  /** Who killed this player last (0 = nobody / the world). The death camera looks at them. */
+  killedBy: number;
   /** Last input seq applied: the client reconciles from here. */
   lastSeq: number;
   inputs: PlayerInput[];
@@ -28,7 +52,23 @@ export interface Dummy extends Target {
 
 export type SimEvent =
   | { e: "shot"; shooter: number; weapon: WeaponId; o: [number, number, number]; ends: number[] }
-  | { e: "hit"; shooter: number; target: number; kind: "dummy" | "player"; dmg: number; head: boolean; kill: boolean; x: number; y: number; z: number };
+  | {
+      e: "hit";
+      shooter: number;
+      target: number;
+      kind: "dummy" | "player";
+      dmg: number;
+      head: boolean;
+      kill: boolean;
+      x: number;
+      y: number;
+      z: number;
+      /** Shooter position when firing: the victim's damage direction indicator points here. */
+      sx: number;
+      sz: number;
+    }
+  | { e: "kill"; killer: number; victim: number; weapon: WeaponId | null; head: boolean }
+  | { e: "spawn"; id: number; x: number; y: number; z: number; onTeammate: boolean };
 
 /** Movement + weapon step for one player. The client predicts with exactly this. */
 export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, grid: BoxGrid, playerId: number): Shot[] {
@@ -45,6 +85,8 @@ export class World {
   tick = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly dummies: Dummy[] = [];
+  /** Placeholder sparring-bot brains (B3). B5 replaces them with the real bot AI. */
+  readonly brains = new Map<number, BotBrain>();
   /** Events since the host last drained them (sent with the next snapshot). */
   events: SimEvent[] = [];
   private nextId = 1;
@@ -65,13 +107,38 @@ export class World {
     const id = this.nextId++;
     const squadSpawns = this.map.spawns[squad % this.map.spawns.length]!;
     const sp = squadSpawns[(id - 1) % squadSpawns.length]!;
-    const p: SimPlayer = { id, name, squad, isBot, move: newMoveState(sp.x, sp.y, sp.z, sp.yaw ?? 0), gun: newGun(), hp: MAX_HP, lastSeq: 0, inputs: [] };
+    const p: SimPlayer = {
+      id,
+      name,
+      squad,
+      isBot,
+      move: newMoveState(sp.x, sp.y, sp.z, sp.yaw ?? 0),
+      gun: newGun(),
+      hp: MAX_HP,
+      alive: true,
+      respawnT: 0,
+      calmT: CALM_FOR_TEAM_SPAWN,
+      protectT: SPAWN_PROTECT,
+      kills: 0,
+      deaths: 0,
+      killedBy: 0,
+      lastSeq: 0,
+      inputs: [],
+    };
     this.players.set(id, p);
+    return p;
+  }
+
+  /** A `[BOT]` player driven by the placeholder sparring brain. The name always carries the tag (CLAUDE.md hard rule). */
+  addBot(name: string, squad: number): SimPlayer {
+    const p = this.addPlayer(`[BOT] ${name}`, squad, true);
+    this.brains.set(p.id, newBrain());
     return p;
   }
 
   removePlayer(id: number): void {
     this.players.delete(id);
+    this.brains.delete(id);
   }
 
   queueInput(id: number, input: PlayerInput): void {
@@ -82,7 +149,21 @@ export class World {
 
   step(): void {
     this.stepDummies();
+    for (const [id, brain] of this.brains) {
+      const p = this.players.get(id);
+      if (p?.alive) p.inputs.push(botThink(p, brain, this.players.values(), this.map, this.tick));
+    }
     for (const p of this.players.values()) {
+      if (!p.alive) {
+        // Dead: inputs are used up without effect, so the client's pending list drains.
+        for (const input of p.inputs) p.lastSeq = Math.max(p.lastSeq, input.seq);
+        p.inputs.length = 0;
+        p.respawnT -= TICK_DT;
+        if (p.respawnT <= 1e-9) this.respawn(p);
+        continue;
+      }
+      p.calmT += TICK_DT;
+      p.protectT = Math.max(0, p.protectT - TICK_DT);
       // Each input is exactly one step (same as the client's prediction).
       // A capped number per tick stops input flooding; a backlog carries over.
       let n = 0;
@@ -90,12 +171,63 @@ export class World {
         const input = p.inputs.shift()!;
         if (input.seq <= p.lastSeq) continue;
         const shots = stepPlayer(p.move, p.gun, input, this.grid, p.id);
+        if (shots.length > 0) p.protectT = 0;
         for (const s of shots) this.resolveShot(p, s);
         p.lastSeq = input.seq;
         n++;
       }
     }
     this.tick++;
+  }
+
+  /**
+   * Damage a player (shots, and later the world). Returns the damage actually dealt:
+   * 0 if the victim is dead or spawn-protected.
+   */
+  damagePlayer(victim: SimPlayer, dmg: number, attacker: SimPlayer | null, weapon: WeaponId | null, head: boolean): number {
+    if (!victim.alive || victim.protectT > 0 || dmg <= 0) return 0;
+    const dealt = Math.min(dmg, victim.hp);
+    victim.hp -= dealt;
+    victim.calmT = 0;
+    if (attacker) attacker.calmT = 0;
+    if (victim.hp <= 0) {
+      victim.hp = 0;
+      victim.alive = false;
+      victim.respawnT = RESPAWN_TIME;
+      victim.deaths++;
+      victim.killedBy = attacker?.id ?? 0;
+      victim.inputs.length = 0;
+      if (attacker && attacker !== victim) attacker.kills++;
+      this.events.push({ e: "kill", killer: attacker?.id ?? 0, victim: victim.id, weapon, head });
+    }
+    return dealt;
+  }
+
+  /** GDD §2: at a living teammate who has been out of combat for CALM_FOR_TEAM_SPAWN s, else at the squad spawn. */
+  private respawn(p: SimPlayer): void {
+    let mate: SimPlayer | null = null;
+    for (const o of this.players.values()) {
+      if (o !== p && o.squad === p.squad && o.alive && o.calmT >= CALM_FOR_TEAM_SPAWN && o.move.onGround && !o.move.crouched) mate = o;
+    }
+    let x: number, y: number, z: number, yaw: number;
+    if (mate) {
+      ({ x, y, z, yaw } = mate.move);
+    } else {
+      const spawns = this.map.spawns[p.squad % this.map.spawns.length]!;
+      const sp = spawns[p.id % spawns.length]!;
+      ({ x, y, z } = sp);
+      yaw = sp.yaw ?? 0;
+    }
+    p.move = newMoveState(x, y, z, yaw);
+    p.gun = newGun();
+    p.hp = MAX_HP;
+    p.alive = true;
+    p.respawnT = 0;
+    p.calmT = 0;
+    p.protectT = SPAWN_PROTECT;
+    const brain = this.brains.get(p.id);
+    if (brain) Object.assign(brain, newBrain());
+    this.events.push({ e: "spawn", id: p.id, x, y, z, onTeammate: !!mate });
   }
 
   drainEvents(): SimEvent[] {
@@ -127,7 +259,11 @@ export class World {
   /** Authoritative hit resolution. (Lag compensation arrives with networking in B8.) */
   private resolveShot(p: SimPlayer, s: Shot): void {
     const def = WEAPONS[s.weapon];
-    const targets: Target[] = this.dummies; // players become targets in B3
+    const targets: Target[] = [...this.dummies];
+    for (const o of this.players.values()) {
+      if (o === p || !o.alive || (!FRIENDLY_FIRE && o.squad === p.squad)) continue; // teammates: bullets pass through
+      targets.push({ id: o.id, kind: "player", x: o.move.x, y: o.move.y, z: o.move.z, crouched: o.move.crouched, alive: true });
+    }
     const ends: number[] = [];
     const dmgByTarget = new Map<Target, { dmg: number; head: boolean; x: number; y: number; z: number }>();
     for (let i = 0; i < s.dirs.length; i += 3) {
@@ -142,14 +278,23 @@ export class World {
     }
     this.events.push({ e: "shot", shooter: p.id, weapon: s.weapon, o: [s.ox, s.oy, s.oz], ends });
     for (const [t, h] of dmgByTarget) {
-      const d = t as Dummy;
-      d.hp -= h.dmg;
-      const kill = d.hp <= 0;
-      if (kill) {
-        d.alive = false;
-        d.respawn = DUMMY_RESPAWN;
+      let dmg = h.dmg;
+      let kill = false;
+      if (t.kind === "player") {
+        const victim = this.players.get(t.id)!;
+        dmg = this.damagePlayer(victim, h.dmg, p, s.weapon, h.head);
+        if (dmg <= 0) continue; // spawn-protected: no hit marker
+        kill = !victim.alive;
+      } else {
+        const d = t as Dummy;
+        d.hp -= dmg;
+        kill = d.hp <= 0;
+        if (kill) {
+          d.alive = false;
+          d.respawn = DUMMY_RESPAWN;
+        }
       }
-      this.events.push({ e: "hit", shooter: p.id, target: t.id, kind: t.kind, dmg: h.dmg, head: h.head, kill, x: h.x, y: h.y, z: h.z });
+      this.events.push({ e: "hit", shooter: p.id, target: t.id, kind: t.kind, dmg, head: h.head, kill, x: h.x, y: h.y, z: h.z, sx: s.ox, sz: s.oz });
     }
   }
 }

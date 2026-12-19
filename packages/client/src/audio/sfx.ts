@@ -71,31 +71,35 @@ export class Sfx {
     return f;
   }
 
-  gunshot(w: WeaponId): void {
+  /** gain < 1 for other players' shots (distance only; 3D/HRTF positioning comes in B4). */
+  gunshot(w: WeaponId, gain = 1): void {
     if (!this.ready) return;
     const c = this.ctx!;
+    const out = c.createGain();
+    out.gain.value = gain;
+    out.connect(this.master);
     const v = VOICES[w];
     const t = c.currentTime;
     const jitter = 0.94 + Math.random() * 0.12;
     // body
     const n = this.noiseSrc(jitter);
-    n.connect(this.filtered("lowpass", v.lp * jitter)).connect(this.env(v.vol, 0.002, v.decay, t)).connect(this.master);
+    n.connect(this.filtered("lowpass", v.lp * jitter)).connect(this.env(v.vol, 0.002, v.decay, t)).connect(out);
     n.start(t, Math.random() * 0.5, v.decay + 0.05);
     // crack
     const cr = this.noiseSrc(1.3);
-    cr.connect(this.filtered("highpass", 2500)).connect(this.env(v.crack * v.vol, 0.001, 0.03, t)).connect(this.master);
+    cr.connect(this.filtered("highpass", 2500)).connect(this.env(v.crack * v.vol, 0.001, 0.03, t)).connect(out);
     cr.start(t, Math.random() * 0.5, 0.05);
     // thump
     const o = c.createOscillator();
     o.type = "sine";
     o.frequency.setValueAtTime(v.thump * jitter, t);
     o.frequency.exponentialRampToValueAtTime(v.thump * 0.35, t + 0.12);
-    o.connect(this.env(v.vol * 0.9, 0.002, 0.13, t)).connect(this.master);
+    o.connect(this.env(v.vol * 0.9, 0.002, 0.13, t)).connect(out);
     o.start(t);
     o.stop(t + 0.16);
     // room tail
     const tail = this.noiseSrc(0.6);
-    tail.connect(this.filtered("lowpass", 700)).connect(this.env(v.vol * 0.25, 0.01, v.tail, t + 0.01)).connect(this.master);
+    tail.connect(this.filtered("lowpass", 700)).connect(this.env(v.vol * 0.25, 0.01, v.tail, t + 0.01)).connect(out);
     tail.start(t, Math.random() * 0.5, v.tail + 0.05);
   }
 
@@ -134,6 +138,28 @@ export class Sfx {
     this.tone(220, 0.18, 0.35, "sine", 0, 80);
     this.tone(1200, 0.25, 0.18, "triangle", 0.03);
     this.tone(1800, 0.25, 0.12, "triangle", 0.09);
+  }
+
+  /** Taking damage: a dull body thud. */
+  hurt(): void {
+    if (!this.ready) return;
+    this.tone(140, 0.14, 0.4, "sine", 0, 60);
+    const t = this.ctx!.currentTime;
+    const n = this.noiseSrc(0.5);
+    n.connect(this.filtered("lowpass", 500)).connect(this.env(0.35, 0.002, 0.08, t)).connect(this.master);
+    n.start(t, Math.random() * 0.5, 0.1);
+  }
+
+  death(): void {
+    if (!this.ready) return;
+    this.tone(300, 0.7, 0.3, "sawtooth", 0, 50);
+    this.tone(90, 0.8, 0.35, "sine", 0.05, 40);
+  }
+
+  spawn(): void {
+    if (!this.ready) return;
+    this.tone(500, 0.12, 0.12, "triangle", 0, 900);
+    this.tone(900, 0.18, 0.1, "triangle", 0.08, 1400);
   }
 
   dry(): void {

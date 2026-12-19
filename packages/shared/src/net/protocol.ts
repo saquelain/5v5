@@ -1,9 +1,16 @@
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
-import type { SimEvent } from "../sim/world.js";
+import type { SimEvent, SimPlayer } from "../sim/world.js";
+
+/** Offline modes the worker host can run. */
+export type LocalMode = "skirmish" | "range";
 
 /** Messages from a client to the authoritative sim (worker or server). */
-export type ClientMsg = { t: "join"; name: string } | { t: "input"; input: PlayerInput };
+export type ClientMsg =
+  | { t: "join"; name: string; mode?: LocalMode }
+  | { t: "input"; input: PlayerInput }
+  /** Offline worker only (debug hook for tests): kill the local player. The online server ignores it. */
+  | { t: "dev"; cmd: "die" };
 
 export interface PlayerSnap {
   id: number;
@@ -12,8 +19,34 @@ export interface PlayerSnap {
   isBot: boolean;
   lastSeq: number;
   hp: number;
+  alive: boolean;
+  respawnT: number;
+  protected: boolean;
+  kills: number;
+  deaths: number;
+  killedBy: number;
   move: MoveState;
   gun: GunState;
+}
+
+/** Snapshot of a player. It references live sim state: serialize it at once (postMessage / encode). */
+export function snapPlayer(p: SimPlayer): PlayerSnap {
+  return {
+    id: p.id,
+    name: p.name,
+    squad: p.squad,
+    isBot: p.isBot,
+    lastSeq: p.lastSeq,
+    hp: p.hp,
+    alive: p.alive,
+    respawnT: p.respawnT,
+    protected: p.protectT > 0,
+    kills: p.kills,
+    deaths: p.deaths,
+    killedBy: p.killedBy,
+    move: p.move,
+    gun: p.gun,
+  };
 }
 
 export interface TargetSnap {

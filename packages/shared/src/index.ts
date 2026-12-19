@@ -9,3 +9,4 @@ export * from "./sim/combat.js";
 export * from "./sim/dummies.js";
 export * from "./sim/world.js";
 export * from "./net/protocol.js";
+export * from "./sim/sparringBot.js";
