@@ -1,0 +1,91 @@
+# ECHO PROTOCOL: Technical Architecture
+
+## Stack (LOCKED)
+| Part | Choice | Why |
+|---|---|---|
+| Language | **TypeScript** everywhere, `strict` | one language for client, server and shared sim |
+| Rendering | **Three.js** | small, mature, no engine lock-in, fast to load (a game engine would be heavy for CrazyGames) |
+| Bundler | **Vite** | fast dev server, small production bundle |
+| Server | **Node 20+ with `ws`** | simple, authoritative, the same sim code as the client |
+| Wire format | **msgpackr** behind one `protocol.ts` codec | compact and fast; can be swapped later in one place |
+| Physics | **custom AABB + capsule** collision against static map boxes | an FPS needs only this; a physics engine is overkill |
+| Audio | **WebAudio**, HRTF `PannerNode`, synthesized sounds | positional audio is a core mechanic |
+| Tests | **Vitest** for sim and protocol | the sim must stay deterministic and correct |
+| Hosting | client: static (CrazyGames upload; GitHub Pages for dev previews). Server: Fly.io or Render (WebSocket) | cheap, simple |
+
+## Monorepo layout
+```
+/package.json            npm workspaces
+/packages/shared/        PURE game logic, no DOM, no Node APIs
+  src/constants.ts       tuning numbers (weapons, speeds, timers): balance lives here
+  src/math/              vec3, aabb, ray, rng (seeded)
+  src/map/               map data (boxes, zones, spawns, sites, nav graph) + loader
+  src/sim/               World, entities, movement, weapons, damage, echoes, objectives, events
+  src/bots/              bot brain (perception, decisions) -> produces PlayerInput like a human
+  src/net/protocol.ts    message types + encode/decode
+/packages/client/        Vite + Three.js
+  src/render/            scene, map mesh builder, player models, viewmodel, fx
+  src/audio/             synth sounds, echo variants, spatial mixer
+  src/input/             pointer lock, keybinds
+  src/net/               transport: LocalTransport (Worker) | SocketTransport (WS)
+  src/ui/                HUD, menus (plain DOM + CSS, no framework)
+  src/sim.worker.ts      runs shared World for offline/practice mode
+/packages/server/        Node authoritative server
+  src/room.ts            one World per room, tick loop, bot backfill
+  src/matchmaker.ts      quick play, private rooms
+```
+
+## The one important idea
+**There is exactly one authoritative simulation (`shared/src/sim/World`).**
+- **Practice / offline:** World runs in a **Web Worker** in the browser. The client talks to it through `LocalTransport`.
+- **Online:** World runs in a **Node room**. The client talks to it through `SocketTransport`.
+- The client code above the transport layer is identical in both modes. Phase 1 is therefore the real foundation for Phase 2, not a throwaway prototype.
+
+## Simulation
+- Fixed tick **30 Hz** (server and worker). The client renders at display rate and interpolates other entities **100 ms in the past**.
+- **Client-side prediction** of the local player's movement uses the same `movement.ts` step function, with server reconciliation by input sequence number.
+- **Shooting:** the client plays shot effects instantly. The server validates and resolves the hit with **lag compensation**: it rewinds hitboxes (head sphere + body capsule) to the client's view time, capped at 200 ms. Damage is always decided by the server.
+- **Inputs, not positions:** the client sends `{seq, dt, moveX, moveZ, yaw, pitch, buttons}`. The server never trusts positions from the client.
+- RNG: one seeded RNG per World, so matches can be replayed for debugging.
+
+## Echo system implementation
+- `SoundEvent {id, kind, pos, t, ownerId, loudness, isEcho}` is emitted by the sim.
+- Each noisy event is added to `World.residuals` with `replayAt = t + rand(5..8)s` (the condition can modify this). When the time is reached, the sim emits the same event with `isEcho=true`.
+- **Phantom:** each player keeps a ring buffer of the last 6 s of `{pos, yaw, pitch, crouch, firedThisTick}` (180 samples at 30 Hz). Activating spawns a `Phantom` entity that plays the buffer back. Bullets ray-test it separately and return `phantomHit` (ripple FX), never damage.
+- **Bots perceive only SoundEvents and line of sight,** never the true positions of unseen players. Echo deception therefore works on bots too.
+- **Audio tells:** the client builds echo variants of each synth sound (comb filter about 9 ms + 1.5 % detune + reversed swell). They're generated once at load and cached as AudioBuffers.
+
+## Netcode budget
+- Snapshot of 8 players + projectiles + phantoms: aim for **under 600 bytes**, about 18 KB/s per client at 30 Hz. Send only what's needed: quantize positions to cm and angles to 16 bits.
+- SoundEvents are reliable messages attached to the snapshot.
+- Interest management: none needed at 8 players on a 70 m map.
+
+## Rendering budget (must run on a 5-year-old laptop iGPU)
+- Target **60 fps at 1080p on integrated graphics**, and under **150 draw calls**: merge static map geometry per material.
+- No real-time shadows by default (baked vertex AO plus a few dynamic point lights, max 4 active). "High" quality turns on 1 shadowed light.
+- Initial download target: **under 5 MB** for the MVP (no textures needed; procedural or canvas textures only).
+- Memory target: under 300 MB.
+
+## Sound loudness tiers (hearing radius in metres)
+| Event | Real | Echo |
+|---|---|---|
+| Gunshot (unsuppressed) | 60 | 45 |
+| Explosion / gadget | 45 | 35 |
+| Door / glass | 25 | 18 |
+| Running step (metal floor ×1.5) | 18 | 13 |
+| Landing | 15 | 11 |
+| Reload | 8 | 6 |
+| Core hum | 22 | 22 (it *is* an echo) |
+Walking and crouching make no residual and a 4 m real sound.
+
+## Coding conventions
+- `shared` must never import DOM or Node modules. It is pure and testable.
+- All tuning numbers go in `constants.ts`. No magic numbers in logic.
+- Each new sim feature needs a Vitest test of its core rule.
+- Don't add new dependencies without a reason written in this file.
+- Commands (once scaffolded): `npm run dev` (client + worker), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`.
+
+## CrazyGames (verify current docs at Phase 5, because requirements change)
+- Integrate SDK v3 behind `client/src/platform/crazygames.ts`, with a no-op fallback for other hosts.
+- Use: `loadingStart/Stop`, `gameplayStart/Stop` (match start/end and pause), midgame ads **only between matches**, the data module for progression, invite links for private rooms, and the user module for display names (optional).
+- Respect: no external links, mute on ad, handle `visibilitychange`, fullscreen through the SDK/platform, and pointer lock re-acquire after ads.

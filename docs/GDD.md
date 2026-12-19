@@ -1,0 +1,134 @@
+# ECHO PROTOCOL: Game Design Document
+
+> "Every action leaves a trace. Every trace can kill you."
+
+This file **replaces the original ChatGPT brief** as the source of truth. The brief's goals still apply: original, fun first, easy to start, hard to master, browser-first, fair, no pay-to-win. Wherever this file decides something the brief left open, this file wins.
+
+Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), **LATER** (Phase 3+).
+
+---
+
+## 1. Pillars (LOCKED)
+1. **Information is a weapon.** Sound tells you where people *were*. Echoes can make it lie.
+2. **Short, dense, decisive.** Matches last 7 minutes, respawn takes 4–6 s, and there's always something to fight over.
+3. **Aim matters, but brains can beat aim.** Low TTK keeps both true: a well-placed ambush beats a better aimer.
+4. **Readable.** Enemies are always clearly visible. Every echo has a learnable tell.
+
+## 2. Match format (LOCKED for MVP)
+- **8 players in 4 squads of 2 (Duos).** Up to 8 humans; empty slots are filled with bots tagged `[BOT]`.
+- Why: with several squads, third-party fights and short-lived truces happen on their own (the brief's "temporary cooperation"), and there's no 5v5 round structure.
+- **7-minute match**, or until a squad reaches **5 points**.
+- Respawn: 5 s at your squad's spawn zone, or at your living teammate if they're out of combat for 3 s. While dead, you spectate your teammate.
+
+## 3. Primary mode: BLACKSITE (MVP)
+- **Data Cores** spawn at 2 of 6 core sites (picked randomly each match). New cores appear 20 s after one is extracted.
+- Pick up a core by holding **E for 1.5 s**. The carrier:
+  - moves at 85 % speed and can't sprint,
+  - **emits a residual echo every 2 s** (a "core hum"), so they leave a trail,
+  - drops the core on death. Anyone can pick it up.
+- **Extraction terminals:** 1 of 3 terminals is active at a time and rotates every 90 s. A HUD warning appears 15 s before it moves.
+- Extracting = standing at the active terminal for **4 s** while carrying a core. The upload can be contested: it pauses while an enemy is within 4 m.
+- **Scoring:** extraction = 1 point. Kills score 0 points but give XP. This stops it turning into a deathmatch.
+- **Match-end awards** (shown as fun cards): MVP, Sharpshooter (accuracy), **Ghost Story** (most enemies who shot or investigated your phantoms), Courier (cores carried), Closer (extractions), Spoilsport (carriers stopped).
+
+## 4. The Echo System (the signature mechanic)
+
+### 4.1 Residual Echoes (MVP, passive, everyone)
+- Every **noisy action** records a residual at its world position: footsteps (running only; walking or crouching is silent), gunshots, reloads, doors, landings, and the core hum.
+- Each residual **replays once, 5–8 s later** (random per event), at the original spot, at about 70 % volume.
+- **The tell:** echo audio has a faint metallic "phase shimmer" (a short comb filter plus a slight detune) and a reversed-reverb pre-swell. A careful listener can tell an echo apart; a panicked one can't.
+- **What it does:** sound is now unreliable. Chasing a gunshot may lead you to where someone *was* 6 s ago, which can be a trap. Shooting twice gives away your position twice.
+- **Accessibility:** the HUD shows a **sound ring** marking loud sounds (gunshots, explosions, core hum) in your direction. It shows echoes too, with the *same* icon but a hollow centre, so the tell can be read visually as well. Hearing the tell is just faster.
+
+### 4.2 Phantom (MVP, active, everyone: key `Q`, 2 charges, 25 s recharge)
+- Replays **your last 6 s of movement and gunshots** as a full-visibility phantom body, starting from where you were 6 s ago.
+- It looks like a real player at a glance.
+- **Tell:** shoot it and bullets pass through with a ripple and no hit marker. You've spent ammo and made noise.
+- Phantoms deal no damage and can't carry cores.
+- **The skill expression:** plan your last 6 s *before* you press Q. Example: run toward the server room, stop, go the other way, then press Q. The enemy sees "you" run to the server room.
+
+### 4.3 Counter-play
+- **Scan Pulse** (MVP gadget, 1 charge, 40 s): for 2 s, shows every echo and phantom within 20 m with a red X tag, and nearby real footsteps with a white outline.
+- Experienced players learn the audio tells, the 5–8 s delay, and phantom pathing (phantoms never react).
+
+### 4.4 Later echo mechanics (LATER, add one at a time, playtest each)
+- Distortion field (scrambles echo tells in an area)
+- Echo trap (a remote-triggered residual of a recorded sound)
+- Overlapping echoes
+- Echo-reveal weapon (Tracer rifle)
+- Per-character variants (§6)
+
+## 5. Weapons
+TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (snipers ×2.5). The client fires instantly with no wait for the server; hits are confirmed by the server with lag compensation.
+
+| Weapon | Slot | Role | MVP? |
+|---|---|---|---|
+| **K-7 Carbine** (assault rifle) | primary | all-rounder, learnable vertical-then-right recoil | MVP |
+| **Wasp** (SMG) | primary | close range, fast fire, sprint-to-fire faster | MVP |
+| **Breacher** (shotgun) | primary | 8 pellets, fixed spread pattern (not random) | MVP |
+| **Sidewinder** (pistol) | secondary | accurate first shot | MVP |
+| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud with long echo | LATER |
+| **Tracer** (experimental) | primary | marks enemy residuals it hits for 4 s | LATER |
+
+- Recoil uses **fixed patterns** plus a small random spread (no heavy random deviation).
+- ADS: right mouse. Reload: R. Switch: 1/2/mouse wheel. Melee: V (LATER).
+- Feedback: hit marker, a distinct headshot sound, kill confirm, and a damage direction indicator.
+
+## 6. Characters
+MVP has one default operative and no ability, so the core loop can be proven. Then add 3, then 3 more. Each character gets one ability with a cooldown; none can guarantee kills.
+
+| Name | Role | Ability | Phase |
+|---|---|---|---|
+| **GHOST** | deceiver | Phantom lasts 9 s and can branch off once | 3 |
+| **SPECTRE** | tracker | Scan Pulse radius 30 m, and it also marks enemy residuals on the minimap | 3 |
+| **WRAITH** | infiltrator | 5 s of silent running (leaves no residuals) | 3 |
+| **VEX** | brawler | Jams echoes and phantoms within 8 m (destroys them) | LATER |
+| **BRICK** | anchor | Deployable waist-high barricade, 300 HP | LATER |
+| **ZERO** | tinkerer | Delays or speeds up nearby residual timings ±3 s | LATER |
+
+Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a sensor visor with an antenna, WRAITH a slim build with a scarf, VEX is broad with shoulder plates, BRICK is bulky with a backpack shield, and ZERO has a mechanical arm and a halo ring. Lore and voice lines come in Phase 4.
+
+## 7. Map: THE BLACKSITE (MVP)
+- Compact, about 70 × 70 m, on 2 levels. The longest sightline is 45 m.
+- **Zones** (each is a landmark): Security Checkpoint, Laboratory, Server Room, Reactor Chamber (2-level atrium, the map's centre), Medical Bay, Observation Deck (upper level), Maintenance Tunnels (low, loud metal floor, so running there leaves residuals).
+- 4 squad spawns at the corners. 6 core sites. 3 extraction terminals.
+- Every important room has **3 or more entrances**, one of which is vertical or a tunnel.
+- Materials affect sound: metal grates are loud, carpet in Observation is quiet.
+- **Map events** (MVP, one per match at 3:00, drawn at random):
+  - Power Failure: 20 s of emergency red lighting, flashlights auto-on.
+  - Lockdown: 2 doors seal for 30 s.
+  - Alarm Sweep: for 10 s, anyone *running* is pinged to everyone.
+- LATER maps: DEAD CITY, THE FREQUENCY.
+
+## 8. Mission conditions (LATER, Phase 3)
+One random condition per match: Long Echoes (replay 8–12 s), Silent Running (only gunshot residuals), Comms Down (no minimap), Double Core (one core worth 2), Hot Terminal (extraction 2 s, terminals rotate every 45 s), Low Power (dim lighting all match).
+
+## 9. Gadgets
+Each player carries 1 gadget in MVP and 2 later. A gadget has charges and a cooldown.
+- MVP: **Scan Pulse**, **Smoke**.
+- LATER: Flash, Door Sensor, Barricade, Remote Echo Trigger, EMP (kills phantoms and gadgets in a radius).
+
+## 10. Bots (MVP)
+They run on the same sim as players and use the same inputs (no cheating aim). Each bot has a personality: Aggressive, Defensive, Patient, Opportunist, Chaotic. Behaviour:
+- Wants cores, escorts its carrier teammate, ambushes terminals.
+- **Hearing uses the same residual system.** Bots investigate sounds, are fooled by echoes with probability that depends on difficulty, and sometimes run Scan Pulse.
+- Use cover points, retreat when below 35 HP, and reaction time of 200–450 ms with aim error by difficulty.
+- They use Phantom sometimes (a scripted "fake retreat").
+
+## 11. Progression (LATER, no pay-to-win: LOCKED)
+- XP comes from objectives, awards and kills, with objectives weighted highest.
+- Account levels unlock **cosmetics and characters** (all characters by about level 10).
+- Weapon mastery gives skins. Challenges are daily and weekly.
+- Storage: local first (`localStorage` plus the CrazyGames SDK data module). No account needed.
+- Monetization is cosmetic only and comes last.
+
+## 12. Social (LATER)
+Private rooms with an invite link (CrazyGames invite API), party queue, leaderboards (weekly extractions), and match history.
+
+## 13. Audio & visual identity
+- **Look:** grounded industrial sci-fi, dark concrete and steel, with sodium and cold-white lights and **teal echo accents**. Enemies get a subtle rim light so they're readable in the dark. Low-poly, built in code; no external art needed for MVP.
+- **Audio:** WebAudio with HRTF panning. All MVP sounds are synthesized in code (small download, consistent, easy to make echo variants). Real samples can replace them in Phase 4.
+- Loudness tiers (shown in TECH.md): gunshot > explosion > door > running step > reload > core hum.
+
+## 14. Controls (defaults, all rebindable later)
+WASD move, Shift sprint, Ctrl/C crouch, Space jump, LMB fire, RMB ADS, R reload, 1/2 weapons, E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.
