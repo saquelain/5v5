@@ -1,0 +1,7 @@
+{
+  "name": "@echo/server",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "tsx src/index.ts" },
+  "dependencies": { "@echo/shared": "*" }
+}

@@ -83,7 +83,8 @@ Walking and crouching make no residual and a 4 m real sound.
 - All tuning numbers go in `constants.ts`. No magic numbers in logic.
 - Each new sim feature needs a Vitest test of its core rule.
 - Don't add new dependencies without a reason written in this file.
-- Commands (once scaffolded): `npm run dev` (client + worker), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`.
+- Commands: `npm run dev` (client + worker, http://localhost:5173), `npm run dev:server`, `npm test`, `npm run build`, `npm run typecheck`, `npm run smoke` (needs `npx vite preview --port 4173` running in packages/client).
+- Map geometry is axis-aligned boxes only, so there are no ramps: vertical movement uses stairs (0.3 m steps, auto step-up 0.45 m).
 
 ## CrazyGames (verify current docs at Phase 5, because requirements change)
 - Limits found 2026-12-19: initial download **≤ 50 MB**, total **≤ 250 MB**, **≤ 1,500 files**, and 20 MB on mobile without the SDK. Our target is under 5 MB, so we're far inside them.

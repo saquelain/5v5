@@ -59,7 +59,11 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 5. **Measure performance from B1:** the F3 overlay shows FPS, draw calls and ping.
 6. **No text chat until there's a profanity filter and moderation** (a CrazyGames rule). Quick-comm pings are fine.
 
+7. **A tuning number's comment is a claim, so prove it with a test.** The formula said a 6.6 m/s jump reaches 1.09 m, but the 30 Hz integration only reached 0.98 m, so the player couldn't get onto 1.0 m cover. The B1 jump test caught it.
+8. **Headless screenshots need `--use-gl=angle --use-angle=swiftshader`, and their FPS means nothing.** They render in software (about 16 fps). Measure real FPS on the user's machine with F3.
+9. **Map changes need a route test.** The movement tests walk scripted routes through every door and stair (`packages/shared/test/movement.test.ts`). Add a route whenever geometry changes; it caught a blocked stair entrance in B1.
+
 ## C. Git rule agreed for this repo
-- **Pending the user's answer (asked 2026-12-19).** Proposed: at the end of each batch, Claude commits and pushes to its own `claude/…` work branch after listing the commands in chat. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
+- **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.
 - **Slip owned:** the B0 commit and push (2026-12-19) ran without asking first. Harmless, because it only touched the work branch, but it was against rule A1.
 - **The MJ docs repo (`MJ-Digital-Services/mj-digital-docs`) is read-only reference.** Never edit, commit, branch or push there (the user, 2026-12-19: "i don't want you to do anything in the mjdigital docs"). Only read it.

@@ -131,4 +131,4 @@ Private rooms with an invite link (CrazyGames invite API), party queue, leaderbo
 - Loudness tiers (shown in TECH.md): gunshot > explosion > door > running step > reload > core hum.
 
 ## 14. Controls (defaults, all rebindable later)
-WASD move, Shift sprint, Ctrl/C crouch, Space jump, LMB fire, RMB ADS, R reload, 1/2 weapons, E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.
+WASD move, Shift sprint, C crouch (not Ctrl: Ctrl+W closes the browser tab), Z walk (silent), Space jump, LMB fire, RMB ADS, R reload, 1/2 weapons, E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.

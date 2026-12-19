@@ -1,0 +1,26 @@
+{
+  "name": "echo-protocol",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/client",
+    "packages/server"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @echo/client",
+    "build": "npm run build -w @echo/client",
+    "preview": "npm run preview -w @echo/client",
+    "dev:server": "npm run dev -w @echo/server",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/client && tsc -p packages/server",
+    "smoke": "node scripts/smoke.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
