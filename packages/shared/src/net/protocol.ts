@@ -1,4 +1,4 @@
-import { Packr } from "msgpackr";
+import { Packr, Unpackr } from "msgpackr";
 import type { BotLevel, BotStyle, MapEventKind } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
@@ -20,20 +20,29 @@ export type ClientMsg =
   | { t: "dev"; cmd: "shield" }
   | { t: "dev"; cmd: "event"; kind: MapEventKind };
 
-/** What every client may know about a player (B7a). */
-export interface PlayerSnap {
+/** Who a player is (B7b slow lane): sent in `roster` only when someone joins, leaves or is replaced. */
+export interface RosterEntry {
   id: number;
   name: string;
-  squad: number;
   isBot: boolean;
   /** Bot personality (B5b), shown on the death screen. Undefined for humans. */
   style?: BotStyle;
+}
+
+/** What every client may know about a player each tick (B7a). Names are in the roster (B7b). */
+export interface PlayerSnap {
+  id: number;
+  squad: number;
   alive: boolean;
   protected: boolean;
   kills: number;
   deaths: number;
   killedBy: number;
-  move: MoveState;
+  /**
+   * Only for the viewer and their teammates (B7b). An enemy's position comes in `bodies` instead, under a key
+   * that can't be told from their phantoms'.
+   */
+  move?: MoveState;
   /** Only in the snapshot sent to this player (B7a): nobody else gets your health, gun, charges or input ack. */
   own?: OwnSnap;
 }
@@ -56,9 +65,8 @@ export interface OwnSnap {
 }
 
 /**
- * A phantom body. `owner`/`squad` are for teammates (who know it's a phantom) and rendering.
- * B7 NOTE: enemy clients must get phantoms and players in ONE anonymous body list, or a hacked
- * client could tell them apart. Offline (one local client) this list is fine.
+ * A phantom of the viewer's own squad (they know it's a phantom). Enemy phantoms are never sent like this:
+ * they are in `bodies`, mixed with the real enemies (B7b).
  */
 export interface PhantomSnap {
   id: number;
@@ -79,23 +87,50 @@ export function snapPhantom(ph: Phantom): PhantomSnap {
 }
 
 /**
- * Snapshot of a player; `own` = the viewer is this player (adds the private part).
- * It references live sim state: serialize it at once (postMessage / encode).
+ * An enemy body as the viewer sees it (B7b): a real enemy or an enemy's phantom, and nothing on the wire says
+ * which. `k` is a per-viewer key (>= BODY_KEY_BASE, so it never collides with a player or phantom id) that
+ * is re-rolled for the owner whenever one of their phantoms appears. Same fields for both, always.
+ * Quantized (TECH.md netcode budget): x/y/z in cm (÷ BODY_POS), yaw/pitch in 1/10000 rad (÷ BODY_ANG),
+ * yaw in [0, 2π). Use `bodyPose` to read one.
  */
-export function snapPlayer(p: SimPlayer, match: Match | null = null, own = false): PlayerSnap {
+export interface BodySnap {
+  k: number;
+  squad: number;
+  alive: boolean;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  crouched: boolean;
+  carrying: boolean;
+}
+
+/** Body keys start here: player ids count from 1, phantom ids from 5000. */
+export const BODY_KEY_BASE = 1 << 20;
+export const BODY_POS = 100;
+export const BODY_ANG = 10000;
+
+/** A body's pose in metres and radians. */
+export function bodyPose(b: BodySnap): { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean } {
+  return { x: b.x / BODY_POS, y: b.y / BODY_POS, z: b.z / BODY_POS, yaw: b.yaw / BODY_ANG, pitch: b.pitch / BODY_ANG, crouched: b.crouched, carrying: b.carrying };
+}
+
+/**
+ * Snapshot of a player; `own` = the viewer is this player (adds the private part), `pos` = send the position
+ * (the viewer or a teammate). It references live sim state: serialize it at once (postMessage / encode).
+ */
+export function snapPlayer(p: SimPlayer, match: Match | null = null, own = false, pos = true): PlayerSnap {
   const s: PlayerSnap = {
     id: p.id,
-    name: p.name,
     squad: p.squad,
-    isBot: p.isBot,
     alive: p.alive,
     protected: p.protectT > 0,
     kills: p.kills,
     deaths: p.deaths,
     killedBy: p.killedBy,
-    move: p.move,
   };
-  if (p.style) s.style = p.style;
+  if (pos || own) s.move = p.move;
   if (own) {
     s.own = {
       lastSeq: p.lastSeq,
@@ -126,11 +161,25 @@ export interface TargetSnap {
 /** Messages from the authoritative sim to a client. */
 export type ServerMsg =
   | { t: "welcome"; id: number; tick: number; mapName: string }
-  | { t: "snapshot"; tick: number; players: PlayerSnap[]; phantoms: PhantomSnap[]; targets: TargetSnap[]; match: MatchSnap | null; events: SimEvent[] };
+  | {
+      t: "snapshot";
+      tick: number;
+      /** Everyone's name and kind, only when it changed since this viewer's last snapshot (B7b). */
+      roster?: RosterEntry[];
+      players: PlayerSnap[];
+      /** Enemies and enemy phantoms, anonymous and sorted by key (B7b). */
+      bodies: BodySnap[];
+      /** The viewer's own squad's phantoms only. */
+      phantoms: PhantomSnap[];
+      targets: TargetSnap[];
+      match: MatchSnap | null;
+      events: SimEvent[];
+    };
 
 /**
  * BLACKSITE match state (B6a). Core positions on the floor are public (HUD markers); a carried core's
- * position is the carrier's. B7 NOTE: send an enemy-carried core's position only when the carrier is visible.
+ * position is the carrier's, so a core an ENEMY carries comes with x/y/z = 0 (B7b): it would point at the
+ * real body. The hum trail is how you track them (GDD §3).
  */
 export interface MatchSnap {
   timeLeft: number;
@@ -142,7 +191,8 @@ export interface MatchSnap {
   terminalT: number;
   over: boolean;
   winner: number;
-  stats: ({ id: number } & MatchStats)[];
+  /** Only when they changed since this viewer's last snapshot (B7b slow lane): keep the last ones. */
+  stats?: ({ id: number } & MatchStats)[];
   /** The map event (B6b). Doors only for a Lockdown. */
   event: MapEvent;
 }
@@ -193,9 +243,12 @@ export function sanitizeInput(raw: unknown): PlayerInput | null {
 }
 
 /**
- * Wire codec (B7a, TECH.md: msgpackr behind this one function pair). Record structures are on, and every
- * message carries its own structure definitions, so nothing is shared between messages or across a reconnect.
- * The worker skips it (postMessage clones); the WebSocket path always uses it.
+ * Wire codec (B7a, TECH.md: msgpackr behind these functions). Client → server: stateless `encode`, every message
+ * carries its own record structures. Server → client (B7b): a `ServerEncoder` / `ServerDecoder` pair per
+ * connection with msgpackr's `sequential` mode: a record structure goes over once, later snapshots only point
+ * at it (about half the bytes). The decoder must see every message of its encoder, in order: fine over one
+ * WebSocket (TCP); a skipped message must be skipped BEFORE encoding (Room does). New connection = new pair.
+ * The worker skips the codec (postMessage clones).
  */
 const packr = new Packr({ useRecords: true });
 
@@ -203,8 +256,18 @@ export function encode(msg: ClientMsg | ServerMsg): Uint8Array {
   return packr.pack(msg);
 }
 
-export function decodeServer(buf: Uint8Array): ServerMsg {
-  return packr.unpack(buf) as ServerMsg;
+export class ServerEncoder {
+  private readonly p = new Packr({ useRecords: true, sequential: true });
+  encode(msg: ServerMsg): Uint8Array {
+    return this.p.pack(msg);
+  }
+}
+
+export class ServerDecoder {
+  private readonly u = new Unpackr({ useRecords: true, sequential: true });
+  decode(buf: Uint8Array): ServerMsg {
+    return this.u.unpack(buf) as ServerMsg;
+  }
 }
 
 /** Decode a client message. Untrusted input: returns null unless it is an object with a known `t`. */

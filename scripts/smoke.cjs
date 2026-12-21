@@ -106,9 +106,14 @@ const { chromium } = require("playwright");
   const overlayHard = await page.evaluate(() => document.querySelector(".overlay").textContent.includes("bots on HARD"));
   await page.click(".overlay");
   await page.waitForTimeout(500);
-  const roster = (await page.evaluate(() => window.__echo.combat())).players;
+  const c0 = await page.evaluate(() => window.__echo.combat());
+  const roster = c0.players;
   const bots = roster.filter((p) => p.isBot);
-  const botStart = new Map(bots.map((b) => [b.id, [b.x, b.z]]));
+  // B7b: enemies have no position in the roster, only anonymous bodies; my teammate keeps an id and a position
+  const mateStart = new Map(bots.filter((b) => b.x !== null).map((b) => [b.id, [b.x, b.z]]));
+  const bodyStart = c0.bodies.map((b) => [b.x, b.z]);
+  const enemyAnon = bots.filter((b) => b.squad !== c0.me.squad).every((b) => b.x === null) && c0.bodies.length === 6 &&
+    new Set(c0.bodies.map((b) => b.keys)).size === 1;
   // Die (debug hook), check the death screen and spectating, then the respawn.
   // Early in the match the [BOT] teammate is still alive, so there is someone to spectate.
   await page.waitForFunction(() => {
@@ -139,8 +144,11 @@ const { chromium } = require("playwright");
     sk = await page.evaluate(() => window.__echo.combat());
     if (sk.killsSeen >= back.killsSeen + 1) break;
   }
-  // B5a: bots walk the nav graph; nearly all of them should be somewhere else by now (dead ones respawn elsewhere too)
-  const botsMoved = sk.players.filter((p) => p.isBot && Math.hypot(p.x - botStart.get(p.id)[0], p.z - botStart.get(p.id)[1]) > 3).length;
+  // B5a: bots walk the nav graph; nearly all of them should be somewhere else by now (dead ones respawn elsewhere too).
+  // B7b: enemies are anonymous bodies, so one only counts if it is 3 m from EVERY starting body (stricter): 4 of 7.
+  const botsMoved =
+    sk.players.filter((p) => mateStart.has(p.id) && Math.hypot(p.x - mateStart.get(p.id)[0], p.z - mateStart.get(p.id)[1]) > 3).length +
+    sk.bodies.filter((b) => b.alive && bodyStart.every(([x, z]) => Math.hypot(b.x - x, b.z - z) > 3)).length;
   const killfeedOk = sk.killsSeen >= back.killsSeen + 1 && sk.killfeedRows >= 1; // a kill between bots, after my own death
   // B4a: the bots' gunfire is heard in 3D and marked on the sound ring.
   const audio = await page.evaluate(() => window.__echo.audio());
@@ -155,13 +163,14 @@ const { chromium } = require("playwright");
     overlayHard,
     botStyles: [...new Set(bots.map((b) => b.style))].sort(),
     botsMoved,
+    enemyAnon,
     killsSeen: sk.killsSeen,
     killfeedRows: sk.killfeedRows,
     damageTaken: back.damageTaken,
     dead: { respawnT: +dead.me.respawnT.toFixed(2), spectating: dead.spectating, camToMate: +specCam.toFixed(2), squad: dead.players.filter((p) => p.squad === dead.me.squad).map((p) => `${p.name}:${p.alive ? "alive" : "dead"}`) },
     respawned: { hp: back.me.hp, protected: back.me.protected, at: [backState.x, backState.z].map((v) => +v.toFixed(1)) },
   };
-  const skirmishOk = overlayHard && skirmish.botStyles.length === 5 && !skirmish.botStyles.includes(null) && botsMoved >= 5 && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
+  const skirmishOk = overlayHard && skirmish.botStyles.length === 5 && !skirmish.botStyles.includes(null) && botsMoved >= 4 && enemyAnon && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
   // ---- Part 3 (B6a): the BLACKSITE loop. Teleport (debug hook) onto a free core, hold E, carry it to the active
   // terminal, upload, score; then end the match, check the results panel, and Play again in one click.
   const m0 = await page.evaluate(() => window.__echo.match());

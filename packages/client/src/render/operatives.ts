@@ -189,6 +189,32 @@ export class OperativeView {
     return out;
   }
 
+  /**
+   * Flash the hit body: by id when the event names one (teammates), else the drawn body nearest the hit
+   * point (an enemy is anonymous on the wire, B7b). Nothing within 2.5 m: no flash.
+   */
+  flashAt(id: number, x: number, z: number, head: boolean, now: number): void {
+    if (id > 0 && this.ops.has(id)) return this.flash(id, head);
+    const k = this.nearest(x, z, -1, now, 2.5);
+    if (k) this.flash(k, head);
+  }
+
+  /** Key of the living drawn body nearest to (x, z), not of `notSquad`; 0 if none within `max` m. */
+  nearest(x: number, z: number, notSquad: number, now: number, max = Infinity): number {
+    let best = 0;
+    let bestD = max;
+    for (const [id, op] of this.ops) {
+      if (!op.alive || op.snap.squad === notSquad) continue;
+      const p = this.pose(op, now);
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (d < bestD) {
+        bestD = d;
+        best = id;
+      }
+    }
+    return best;
+  }
+
   flash(id: number, head: boolean): void {
     const op = this.ops.get(id);
     if (!op) return;

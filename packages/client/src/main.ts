@@ -21,11 +21,15 @@ import {
   type MapEvent,
   type MapEventKind,
   type MatchSnap,
+  type MoveState,
   PHANTOM,
   SCAN,
   type PhantomSnap,
   type OwnSnap,
   type PlayerSnap,
+  type BodySnap as WireBody,
+  type RosterEntry,
+  bodyPose,
   type ScoreRow,
   type ServerMsg,
   type SimEvent,
@@ -169,13 +173,23 @@ let lastServerTick = 0;
 let targets: TargetSnap[] = [];
 let hitsShown = 0;
 /** My own snapshot: always has the private part (B7a). */
-type MySnap = PlayerSnap & { own: OwnSnap };
+/** A player as the client keeps it: this tick's state plus the roster entry (names come in a slow lane, B7b). */
+type Player = PlayerSnap & RosterEntry;
+type MySnap = Player & { own: OwnSnap; move: MoveState };
+/** Match state with the last stats received (they only come when they change, B7b). */
+type MatchState = MatchSnap & { stats: NonNullable<MatchSnap["stats"]> };
+const roster = new Map<number, RosterEntry>();
 let mySnap: MySnap | null = null;
 const names = new Map<number, string>();
 /** Bot personalities by id (B5b), for the death screen. */
 const styles = new Map<number, string>();
-let players: PlayerSnap[] = [];
+let players: Player[] = [];
 let phantoms: PhantomSnap[] = [];
+/** Enemies and enemy phantoms, anonymous (B7b): nothing here says which is which. */
+let enemyBodies: WireBody[] = [];
+/** Where the last shot that hit me came from (B7b death cam: the killer is an anonymous body). */
+let lastHitFrom: { x: number; z: number } | null = null;
+let killerKey = 0;
 let ripplesSeen = 0;
 let scanMarks = 0;
 let phantomsUsed = 0;
@@ -185,7 +199,7 @@ let damageTaken = 0;
 let killsSeen = 0;
 let deathPos = { x: 0, y: 0, z: 0 };
 /** BLACKSITE match state from the last snapshot (null in the practice range). */
-let match: MatchSnap | null = null;
+let match: MatchState | null = null;
 let matchesPlayed = 0;
 const coreEvents: Record<string, number> = { spawn: 0, pickup: 0, drop: 0, extract: 0, warn: 0, move: 0 };
 const coreLog: string[] = [];
@@ -204,6 +218,9 @@ transport.onMessage((msg: ServerMsg) => {
       pingMarks.length = 0;
       operatives.sync([], -1, 0, performance.now());
       phantoms = [];
+      enemyBodies = [];
+      lastHitFrom = null;
+      killerKey = 0;
     }
     myId = msg.id;
     matchesPlayed++;
@@ -211,24 +228,31 @@ transport.onMessage((msg: ServerMsg) => {
     const now = performance.now();
     lastServerTick = msg.tick;
     targets = msg.targets;
-    players = msg.players;
+    if (msg.roster) {
+      roster.clear();
+      for (const r of msg.roster) roster.set(r.id, r);
+    }
+    players = msg.players.map((p) => ({ ...(roster.get(p.id) ?? { id: p.id, name: "?", isBot: false }), ...p }));
     phantoms = msg.phantoms;
-    match = msg.match;
+    enemyBodies = msg.bodies;
+    match = msg.match ? { ...msg.match, stats: msg.match.stats ?? match?.stats ?? [] } : null;
     objectiveView.sync(match);
     applyEvent(match?.event ?? null);
     dummyView.sync(targets);
-    for (const p of msg.players) {
+    for (const p of players) {
       names.set(p.id, p.name);
       if (p.style) styles.set(p.id, p.style);
     }
     // B7a check: only my own entry may carry a private part (counted for the online smoke test)
     if (msg.players.some((p) => p.own && p.id !== myId)) othersPrivate++;
-    const found = msg.players.find((p) => p.id === myId);
-    if (!found?.own) return;
+    const found = players.find((p) => p.id === myId);
+    if (!found?.own || !found.move) return;
     const snap = found as MySnap;
-    // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag.
+    // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag; enemies are
+    // anonymous bodies under their per-viewer key (B7b), real or not.
     const bodies: BodySnap[] = [
-      ...msg.players,
+      ...players.flatMap((p) => (p.move ? [{ id: p.id, name: p.name, squad: p.squad, alive: p.alive, move: p.move }] : [])),
+      ...msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })),
       ...msg.phantoms.map((ph) => ({
         id: ph.id,
         name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
@@ -253,12 +277,15 @@ transport.onMessage((msg: ServerMsg) => {
       me.reset(snap);
       input.yaw = snap.move.yaw;
       input.pitch = 0;
+      lastHitFrom = null;
       respawns++;
       sfx.spawn();
     } else if (snap.alive) {
       me.reconcile(snap);
     } else if (wasAlive) {
       deathPos = { x: me.move.x, y: me.move.y + eyeHeight(me.move), z: me.move.z };
+      // the death cam looks at whoever stands nearest to where the killing shot came from
+      killerKey = lastHitFrom ? operatives.nearest(lastHitFrom.x, lastHitFrom.z, snap.squad, now) : 0;
     }
     for (const ev of msg.events) {
       if (ev.e === "hit") {
@@ -266,14 +293,15 @@ transport.onMessage((msg: ServerMsg) => {
         if (ev.shooter === myId) {
           hitsShown++;
           if (ev.kind === "dummy") dummyView.flash(ev.target, ev.head);
-          else operatives.flash(ev.target, ev.head);
+          else operatives.flashAt(ev.target, ev.x, ev.z, ev.head, now);
           hud.showHit(ev.kill ? "kill" : ev.head ? "head" : "hit");
           if (ev.kill) sfx.kill();
           else if (ev.head) sfx.headshot();
           else sfx.hit();
         } else if (ev.target === myId) {
           damageTaken += ev.dmg;
-          operatives.flash(ev.shooter, false);
+          lastHitFrom = { x: ev.sx, z: ev.sz };
+          operatives.flashAt(ev.shooter, ev.sx, ev.sz, false, now);
           // angle from my view to the shooter: 0 = ahead, + = to the right
           const s = me.move;
           const toYaw = Math.atan2(-(ev.sx - s.x), -(ev.sz - s.z));
@@ -283,7 +311,7 @@ transport.onMessage((msg: ServerMsg) => {
           hud.showDamage(a);
           sfx.hurt();
         } else if (ev.kind === "player") {
-          operatives.flash(ev.target, ev.head);
+          operatives.flashAt(ev.target, ev.x, ev.z, ev.head, now);
         }
       } else if (ev.e === "shot" && ev.shooter !== myId) {
         // other players' shots: tracer + muzzle light (the sound comes as a SoundEvent)
@@ -563,7 +591,7 @@ function frame(now: number): void {
       camera.rotation.set(pitch, v.yaw, 0);
     } else {
       camera.position.set(deathPos.x, deathPos.y, deathPos.z);
-      const kv = mySnap.killedBy ? operatives.view(mySnap.killedBy, now) : null;
+      const kv = killerKey ? operatives.view(killerKey, now) : null;
       if (kv) camera.lookAt(kv.x, kv.y, kv.z);
     }
     const style = styles.get(mySnap.killedBy);
@@ -657,7 +685,7 @@ function toScreen(x: number, y: number, z: number): { x: number; y: number } {
 }
 
 /** Everyone's match numbers: kills and deaths from the players, the rest from the match stats (B6c). */
-function scoreRows(m: MatchSnap): (ScoreRow & { name: string; alive: boolean })[] {
+function scoreRows(m: MatchState): (ScoreRow & { name: string; alive: boolean })[] {
   const stats = new Map(m.stats.map((x) => [x.id, x]));
   return players.map((p) => {
     const st = stats.get(p.id);
@@ -678,7 +706,7 @@ function scoreRows(m: MatchSnap): (ScoreRow & { name: string; alive: boolean })[
   });
 }
 
-function updateMatchHud(m: MatchSnap, snap: MySnap, s: { x: number; y: number; z: number }, now: number): void {
+function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; z: number }, now: number): void {
   matchHud.setBar(m, snap.squad);
   const rows = scoreRows(m);
   // hold Tab: the scoreboard (not over the results panel, which has the same table)
@@ -756,7 +784,9 @@ function updateMatchHud(m: MatchSnap, snap: MySnap, s: { x: number; y: number; z
     hitsShown,
     targets: targets.map((t) => ({ id: t.id, hp: t.hp, alive: t.alive })),
     me: mySnap ? { hp: mySnap.own.hp, alive: mySnap.alive, respawnT: mySnap.own.respawnT, squad: mySnap.squad, protected: mySnap.protected, kills: mySnap.kills, deaths: mySnap.deaths } : null,
-    players: players.map((p) => ({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, style: p.style ?? null, alive: p.alive, x: p.move.x, z: p.move.z })),
+    // enemies have no position here (B7b): theirs is in `bodies`, anonymous
+    players: players.map((p) => ({ id: p.id, name: p.name, squad: p.squad, isBot: p.isBot, style: p.style ?? null, alive: p.alive, x: p.move?.x ?? null, z: p.move?.z ?? null })),
+    bodies: enemyBodies.map((b) => ({ k: b.k, squad: b.squad, alive: b.alive, x: bodyPose(b).x, z: bodyPose(b).z, keys: Object.keys(b).sort().join(",") })),
     deaths,
     respawns,
     damageTaken,

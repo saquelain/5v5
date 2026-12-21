@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
   BLACKSITE,
+  BODY_KEY_BASE,
   BTN_ABILITY,
+  BTN_INTERACT,
+  ViewState,
   World,
+  bodyPose,
   decodeClient,
-  decodeServer,
+  ServerDecoder,
+  ServerEncoder,
   encode,
   snapshotFor,
   type ClientMsg,
   type SimEvent,
+  type SimPlayer,
+  type SnapshotMsg,
 } from "../src/index.js";
 
 /** A BLACKSITE match with 2 humans and 6 bots, run for `ticks`; returns the world and every event. */
@@ -37,14 +44,19 @@ function noNegZero<T>(v: T): T {
 }
 
 describe("wire codec (B7a)", () => {
-  it("a real snapshot survives encode → decode exactly", () => {
+  it("a stream of real snapshots survives encode → decode exactly, through a whole match (B7b stream codec)", () => {
     const { w, a } = match(300);
-    for (let i = 0; i < 60; i++) {
+    const keysA = new ViewState();
+    const enc = new ServerEncoder();
+    const dec = new ServerDecoder();
+    w.match!.timeLeft = 40; // to the end and past it: every kind of message, structures reused all along
+    for (let i = 0; i < 1500; i++) {
       w.step();
-      const snap = snapshotFor(w, a, w.drainEvents());
+      const snap = snapshotFor(w, a, w.drainEvents(), keysA);
       const copy = (globalThis as unknown as { structuredClone<T>(v: T): T }).structuredClone(snap); // the snapshot points at live state: compare with a copy taken now
-      expect(decodeServer(encode(snap))).toEqual(noNegZero(copy));
+      expect(dec.decode(enc.encode(snap))).toEqual(noNegZero(copy));
     }
+    expect(w.match!.over).toBe(true);
   });
 
   it("client messages round-trip; garbage and unknown types are rejected, not thrown", () => {
@@ -58,21 +70,29 @@ describe("wire codec (B7a)", () => {
     expect(decodeClient(encode(42 as unknown as ClientMsg))).toBeNull();
   });
 
-  it("an 8-player match snapshot stays small enough for 30 Hz (budget tightened in B7b)", () => {
-    const { w, a } = match(600);
-    let max = 0;
-    for (let i = 0; i < 90; i++) {
+  it("an 8-player match fits the TECH.md budget: under 600 bytes a snapshot on average (B7b)", () => {
+    const { w, a } = match(1800); // a minute in: fights, phantoms, cores moving
+    const view = new ViewState();
+    const enc = new ServerEncoder();
+    const sizes: number[] = [];
+    for (let i = 0; i < 900; i++) {
       w.step();
-      max = Math.max(max, encode(snapshotFor(w, a, w.drainEvents())).byteLength);
+      sizes.push(enc.encode(snapshotFor(w, a, w.drainEvents(), view)).byteLength);
     }
-    expect(max).toBeLessThan(8000); // ≤ 240 KB/s at 30 Hz: fine on broadband, B7b trims it
+    const first = sizes.shift()!; // structures, roster and stats all go out once
+    const avg = sizes.reduce((x, y) => x + y, 0) / sizes.length;
+    const max = Math.max(...sizes);
+    (globalThis as unknown as { process: { stdout: { write(s: string): void } } }).process.stdout.write(`snapshot bytes: first ${first}, avg ${avg.toFixed(0)}, max ${max}\n`);
+    expect(avg).toBeLessThan(600); // ≈ 18 KB/s at 30 Hz
+    expect(max).toBeLessThan(1500);
+    expect(first).toBeLessThan(4000);
   });
 });
 
 describe("per-viewer snapshots (B7a)", () => {
   it("only the viewer's own entry carries health, gun, charges and the input ack", () => {
     const { w, a, b } = match(30);
-    const snap = snapshotFor(w, a, []);
+    const snap = snapshotFor(w, a, [], new ViewState());
     expect(snap.players).toHaveLength(8);
     for (const p of snap.players) {
       if (p.id === a) expect(p.own).toMatchObject({ hp: 100, lastSeq: 0 });
@@ -80,7 +100,7 @@ describe("per-viewer snapshots (B7a)", () => {
       expect(p).not.toHaveProperty("hp");
       expect(p).not.toHaveProperty("gun");
     }
-    expect(snapshotFor(w, b, []).players.find((p) => p.id === b)!.own).toBeDefined();
+    expect(snapshotFor(w, b, [], new ViewState()).players.find((p) => p.id === b)!.own).toBeDefined();
   });
 
   it("Scan Pulse and its marks go to their owner only; everything else to everyone", () => {
@@ -91,11 +111,166 @@ describe("per-viewer snapshots (B7a)", () => {
     w.step();
     const events = w.drainEvents();
     expect(events.some((e) => e.e === "scan")).toBe(true);
-    const toA = snapshotFor(w, a.id, events).events;
-    const toB = snapshotFor(w, b.id, events).events;
+    const toA = snapshotFor(w, a.id, events, new ViewState()).events;
+    const toB = snapshotFor(w, b.id, events, new ViewState()).events;
     expect(toA.some((e) => e.e === "scan")).toBe(true);
     expect(toB.some((e) => e.e === "scan" || e.e === "scanMark")).toBe(false);
     expect(toB.length).toBe(events.filter((e) => e.e !== "scan" && e.e !== "scanMark").length);
+  });
+});
+
+/** One tick where `p` holds `buttons` and walks forward on `moveZ`. */
+function drive(w: World, p: SimPlayer, buttons = 0, moveZ = 0): void {
+  w.queueInput(p.id, { seq: p.lastSeq + 1, moveX: 0, moveZ, yaw: p.move.yaw, pitch: 0, buttons, slot: 0 });
+  w.step();
+}
+
+const BODY_FIELDS = "alive,carrying,crouched,k,pitch,squad,x,y,yaw,z";
+
+describe("anonymous enemy bodies (B7b)", () => {
+  it("enemies have no position in the roster; they come as keyed bodies, sorted, stable, all alike", () => {
+    const { w, a } = match(60);
+    const keys = new ViewState();
+    const s1 = snapshotFor(w, a, [], keys);
+    const mySquad = w.players.get(a)!.squad;
+    for (const p of s1.players) expect(p.move !== undefined).toBe(p.squad === mySquad);
+    expect(s1.bodies).toHaveLength(6); // 3 enemy duos, no phantoms yet
+    expect(s1.bodies.every((b) => Object.keys(b).sort().join(",") === BODY_FIELDS)).toBe(true);
+    expect(s1.bodies.every((b) => b.k >= BODY_KEY_BASE && b.squad !== mySquad)).toBe(true);
+    expect(new Set(s1.bodies.map((b) => b.k)).size).toBe(6);
+    expect(s1.bodies.map((b) => b.k)).toEqual([...s1.bodies.map((b) => b.k)].sort((x, y) => x - y));
+    // positions are the real ones, under keys that stay put from tick to tick
+    const cm = (v: number): number => Math.round(v * 100) / 100; // quantized to the cm on the wire
+    const real = [...w.players.values()].filter((p) => p.squad !== mySquad).map((p) => `${cm(p.move.x)},${cm(p.move.z)}`).sort();
+    expect(s1.bodies.map((b) => { const q = bodyPose(b); return `${q.x},${q.z}`; }).sort()).toEqual(real);
+    w.step();
+    expect(snapshotFor(w, a, [], keys).bodies.map((b) => b.k).sort()).toEqual(s1.bodies.map((b) => b.k).sort());
+  });
+
+  it("an enemy's phantom is one more body, its owner gets a new key, and nothing tells them apart", () => {
+    const w = new World(BLACKSITE, { match: true, seed: 4 });
+    const a = w.addPlayer("alice", 0);
+    const mate = w.addPlayer("mate", 0);
+    const b = w.addPlayer("bob", 1);
+    const keysA = new ViewState();
+    const keysMate = new ViewState();
+    let before: SnapshotMsg | null = null;
+    for (let i = 0; i < 90; i++) {
+      drive(w, b, 0, 1);
+      before = snapshotFor(w, a.id, w.drainEvents(), keysA);
+      snapshotFor(w, mate.id, [], keysMate);
+    }
+    expect(before!.bodies).toHaveLength(1);
+    const oldKey = before!.bodies[0]!.k;
+    drive(w, b, BTN_ABILITY.PHANTOM, 1);
+    expect(w.phantoms).toHaveLength(1);
+    const after = snapshotFor(w, a.id, w.drainEvents(), keysA);
+    expect(after.bodies).toHaveLength(2);
+    expect(after.bodies.some((x) => x.k === oldKey)).toBe(false); // both keys are new
+    expect(after.bodies.every((x) => Object.keys(x).sort().join(",") === BODY_FIELDS && x.squad === 1 && x.alive)).toBe(true);
+    expect(after.phantoms).toHaveLength(0); // an enemy's phantom never comes as a phantom
+    // bob's own squad (him) knows; alice's teammate doesn't either
+    expect(snapshotFor(w, b.id, [], new ViewState()).phantoms).toMatchObject([{ owner: b.id }]);
+    expect(snapshotFor(w, mate.id, [], keysMate).phantoms).toHaveLength(0);
+    // alice scans it: her mark points at the phantom's body key (so it can follow the body), not at its id
+    const ph = w.phantoms[0]!;
+    Object.assign(a.move, { x: ph.move.x + 3, y: ph.move.y, z: ph.move.z, vx: 0, vy: 0, vz: 0 });
+    a.abil.scanCharges = 1;
+    w.queueInput(a.id, { seq: a.lastSeq + 1, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: BTN_ABILITY.SCAN, slot: 0 });
+    w.queueInput(b.id, { seq: b.lastSeq + 1, moveX: 0, moveZ: 0, yaw: b.move.yaw, pitch: 0, buttons: 0, slot: 0 });
+    w.step();
+    const scanned = snapshotFor(w, a.id, w.drainEvents(), keysA);
+    const mark = scanned.events.find((e) => e.e === "scanMark" && e.kind === "phantom");
+    expect(mark).toBeDefined();
+    const body = scanned.bodies.find((x) => mark && mark.e === "scanMark" && x.k === mark.id);
+    expect(body && bodyPose(body).x).toBeCloseTo(ph.move.x, 1);
+    // while it replays, its sounds and fake tracers carry no owner, on any enemy's screen
+    for (let i = 0; i < 120; i++) {
+      drive(w, b, 0, 0);
+      const ev = snapshotFor(w, a.id, w.drainEvents(), keysA).events;
+      for (const e of ev) {
+        if (e.e === "sound") expect(e.owner).toBe(-1);
+        if (e.e === "shot") expect(e.shooter).toBe(-1);
+      }
+    }
+  });
+
+  it("events never tie an enemy id to a body; a scan mark on an enemy phantom points at its body key", () => {
+    const { w, a, events } = match(1800);
+    const keys = new ViewState();
+    const mySquad = w.players.get(a)!.squad;
+    const enemy = (id: number): boolean => id > 0 && (w.players.get(id)?.squad ?? mySquad) !== mySquad;
+    let checked = 0;
+    for (let i = 0; i < 900; i++) {
+      w.step();
+      const snap = snapshotFor(w, a, w.drainEvents(), keys);
+      for (const e of snap.events) {
+        checked++;
+        if (e.e === "sound") expect(enemy(e.owner)).toBe(false);
+        if (e.e === "shot") expect(enemy(e.shooter)).toBe(false);
+        if (e.e === "hit") expect(enemy(e.shooter) || (e.kind === "player" && enemy(e.target))).toBe(false);
+        if (e.e === "ripple") expect(enemy(e.shooter) || e.phantom > 0).toBe(false);
+        if (e.e === "alarmPing") expect(enemy(e.id)).toBe(false);
+        if (e.e === "scanMark" && e.kind === "phantom" && w.phantoms.find((ph) => ph.id === e.id)?.squad !== mySquad) {
+          expect(snap.bodies.some((b) => b.k === e.id)).toBe(true);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(events.length).toBeGreaterThan(0);
+  });
+
+  it("names and stats come in a slow lane: once, then only when they change (B7b)", () => {
+    const { w, a } = match(30);
+    const view = new ViewState();
+    const s1 = snapshotFor(w, a, [], view);
+    expect(s1.roster).toHaveLength(8);
+    expect(s1.match!.stats).toBeDefined(); // (empty until someone does something)
+    expect(s1.players.every((p) => !("name" in p))).toBe(true);
+    w.step();
+    const s2 = snapshotFor(w, a, [], view);
+    expect(s2.roster).toBeUndefined();
+    expect(s2.match!.stats).toBeUndefined();
+    w.addPlayer("carol", 3);
+    w.match!.statsOf(a).shots++;
+    const s3 = snapshotFor(w, a, [], view);
+    expect(s3.roster!.map((r) => r.name)).toContain("carol");
+    expect(s3.match!.stats!.find((x) => x.id === a)!.shots).toBe(1);
+    expect(snapshotFor(w, a, [], new ViewState()).roster).toHaveLength(9); // a new viewer gets it all
+  });
+
+  it("eventFor: enemy ids become -1, mine and my squad's stay, kills keep theirs (table)", async () => {
+    const { eventFor } = await import("../src/index.js");
+    const view = new ViewState();
+    const squadOf = (id: number): number => (id === 1 || id === 2 ? 0 : 1); // 1 = me, 2 = mate, 3 = enemy
+    const f = (e: SimEvent): SimEvent | null => eventFor(e, 1, squadOf, view);
+    const at = { x: 1, y: 2, z: 3 };
+    expect(f({ e: "alarmPing", id: 3, squad: 1, ...at })).toMatchObject({ id: -1, squad: 1 });
+    expect(f({ e: "alarmPing", id: 1, squad: 0, ...at })).toMatchObject({ id: 1 });
+    expect(f({ e: "sound", kind: "step", owner: 3, ...at, echo: false, quiet: false, weapon: null })).toMatchObject({ owner: -1 });
+    expect(f({ e: "sound", kind: "step", owner: 1, ...at, echo: false, quiet: false, weapon: null })).toMatchObject({ owner: 1 });
+    expect(f({ e: "hit", shooter: 3, target: 2, kind: "player", dmg: 10, head: false, kill: false, ...at, sx: 0, sz: 0 })).toMatchObject({ shooter: -1, target: 2 });
+    expect(f({ e: "hit", shooter: 1, target: 3, kind: "player", dmg: 10, head: false, kill: false, ...at, sx: 0, sz: 0 })).toMatchObject({ shooter: 1, target: -1 });
+    expect(f({ e: "ripple", shooter: 3, phantom: 5000, ...at })).toMatchObject({ shooter: -1, phantom: -1 });
+    expect(f({ e: "kill", killer: 3, victim: 2, weapon: null, head: false })).toMatchObject({ killer: 3, victim: 2 });
+    expect(f({ e: "scan", owner: 3, ...at })).toBeNull();
+    expect(f({ e: "scanMark", owner: 1, kind: "step", id: 3, ...at })).toMatchObject({ id: -1 });
+  });
+
+  it("a core an enemy carries has no position for you; your squad's carrier's core does", () => {
+    const w = new World(BLACKSITE, { match: true, seed: 7 });
+    const a = w.addPlayer("alice", 0);
+    const b = w.addPlayer("bob", 1);
+    const c = w.match!.cores.find((k) => k.state !== "carried")!;
+    Object.assign(b.move, { x: c.x + 0.5, y: c.y, z: c.z, vx: 0, vy: 0, vz: 0, onGround: true });
+    Object.assign(b.lastGround, { x: c.x + 0.5, y: c.y, z: c.z });
+    for (let i = 0; i < 90 && !b.move.carrying; i++) drive(w, b, BTN_INTERACT);
+    expect(b.move.carrying).toBe(true);
+    const toA = snapshotFor(w, a.id, [], new ViewState()).match!.cores.find((k) => k.id === c.id)!;
+    const toB = snapshotFor(w, b.id, [], new ViewState()).match!.cores.find((k) => k.id === c.id)!;
+    expect(toA).toMatchObject({ state: "carried", carrier: b.id, x: 0, y: 0, z: 0 });
+    expect(toB.x).toBeCloseTo(b.move.x, 5);
+    expect(toB.z).toBeCloseTo(b.move.z, 5);
   });
 });
 

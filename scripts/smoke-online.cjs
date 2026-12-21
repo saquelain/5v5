@@ -56,9 +56,15 @@ const path = require("node:path");
     await A.page.keyboard.up("KeyW");
     await A.page.waitForTimeout(500);
     const a1 = await A.page.evaluate(() => window.__echo.state());
-    const aliceOnB = (await B.page.evaluate(() => window.__echo.combat().players)).find((p) => p.name === "Alice");
+    const cB = await B.page.evaluate(() => window.__echo.combat());
+    const aliceOnB = cB.players.find((p) => p.name === "Alice");
     const walked = Math.hypot(a1.x - a0.x, a1.z - a0.z);
-    const seenGap = Math.hypot(aliceOnB.x - a1.x, aliceOnB.z - a1.z);
+    // B7b: if Alice is Bob's enemy she has no position in his roster, only an anonymous body near where she is
+    const sameSquad = aliceOnB.squad === cB.me.squad;
+    const aliceAnon = sameSquad || aliceOnB.x === null;
+    const seenAt = sameSquad ? aliceOnB : cB.bodies.reduce((best, b) => (Math.hypot(b.x - a1.x, b.z - a1.z) < Math.hypot(best.x - a1.x, best.z - a1.z) ? b : best));
+    const seenGap = Math.hypot(seenAt.x - a1.x, seenAt.z - a1.z);
+    const bodyFieldsSame = new Set(cB.bodies.map((b) => b.keys)).size === 1;
 
     // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
     await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
@@ -97,7 +103,7 @@ const path = require("node:path");
       roster: { a: rosterA.length, b: rosterB.length, humansSeenByA, humansSeenByB, botsTagged, overlayOnline },
       move: { walked: +walked.toFixed(2), maxCorrection: +maxCorr.toFixed(4), aliceOnBGap: +seenGap.toFixed(2) },
       shoot: { hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
-      privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB },
+      privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       leave: { players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
       health,
       errors,
@@ -108,7 +114,8 @@ const path = require("node:path");
       humansSeenByA.join() === "Alice,Bob" && humansSeenByB.join() === "Alice,Bob" && botsTagged && overlayOnline &&
       walked > 3 && maxCorr < 0.05 && seenGap < 1.0 &&
       !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0 &&
-      leaksA === 0 && leaksB === 0 &&
+      leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6 &&
+      netEnd.bytesIn / netEnd.messagesIn < 750 &&
       afterLeave.length === 8 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) &&
       health.humans === 1 && errors.length === 0;
   } finally {

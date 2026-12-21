@@ -101,7 +101,7 @@ describe("award stats in the World (B6c)", () => {
     expect(w.match!.statsOf(a.id)).toMatchObject({ shots: 3, hits: 1 });
     expect(w.match!.statsOf(b.id)).toMatchObject({ shots: 0, hits: 0 });
     // the snapshot carries them
-    expect(snapMatch(w.match!).stats.find((x) => x.id === a.id)).toMatchObject({ shots: 3, hits: 1, ghosts: 0 });
+    expect(snapMatch(w.match!).stats!.find((x) => x.id === a.id)).toMatchObject({ shots: 3, hits: 1, ghosts: 0 });
     // after the match ends nothing more is counted
     w.match!.timeLeft = 0.01;
     tick(w, null);

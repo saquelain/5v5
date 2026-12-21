@@ -1,4 +1,4 @@
-import { decodeServer, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
+import { ServerDecoder, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
 
 /** Everything above this interface is identical offline and online (TECH.md). */
 export interface Transport {
@@ -43,6 +43,8 @@ export class SocketTransport implements Transport {
   private readonly ws: WebSocket;
   private readonly queue: Uint8Array<ArrayBuffer>[] = [];
   private closeCb: (reason: string) => void = () => {};
+  /** This connection's half of the stream codec (B7b): it must see every server message, in order. */
+  private readonly decoder = new ServerDecoder();
 
   constructor(url: string) {
     this.ws = new WebSocket(url);
@@ -69,7 +71,7 @@ export class SocketTransport implements Transport {
     this.ws.onmessage = (e: MessageEvent<ArrayBuffer>) => {
       this.bytesIn += e.data.byteLength;
       this.messagesIn++;
-      cb(decodeServer(new Uint8Array(e.data)));
+      cb(this.decoder.decode(new Uint8Array(e.data)));
     };
   }
 

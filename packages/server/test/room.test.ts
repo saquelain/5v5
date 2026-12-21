@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { MAP_EVENT, TICK_DT, decodeServer, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
+import { MAP_EVENT, ServerDecoder, TICK_DT, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
 import { MAX_HUMANS, Room, type Conn } from "../src/room.js";
 import { startServer } from "../src/server.js";
 
@@ -9,8 +9,9 @@ class FakeConn implements Conn {
   got: ServerMsg[] = [];
   closed: { code: number; reason: string } | null = null;
   buffered = 0;
+  private readonly dec = new ServerDecoder(); // one stream decoder per connection, like the client's
   send(data: Uint8Array): void {
-    this.got.push(decodeServer(data));
+    this.got.push(this.dec.decode(data));
   }
   close(code: number, reason: string): void {
     this.closed = { code, reason };
@@ -154,9 +155,18 @@ describe("online room (B7a)", () => {
     slow.buffered = 10 * 1024 * 1024;
     const before = slow.got.length;
     const other = conns[2]!.got.length;
+    // B7b: a skipped snapshot must never reach the stream encoder, or the client's decoder falls out of step
+    const enc = (r as unknown as { members: Map<Conn, { enc: { encode(m: unknown): Uint8Array } }> }).members.get(slow)!.enc;
+    let encoded = 0;
+    const real = enc.encode.bind(enc);
+    enc.encode = (m) => (encoded++, real(m));
     step(3);
     expect(slow.got.length).toBe(before);
+    expect(encoded).toBe(0);
     expect(conns[2]!.got.length).toBe(other + 3);
+    slow.buffered = 0;
+    step(2);
+    expect(slow.got.length).toBe(before + 2); // and it decodes on as if nothing happened
   });
 });
 
@@ -166,7 +176,8 @@ describe("over a real WebSocket (B7a)", () => {
     try {
       const ws = new WebSocket(`ws://127.0.0.1:${srv.port}`);
       const got: ServerMsg[] = [];
-      ws.on("message", (d) => got.push(decodeServer(new Uint8Array(d as Buffer))));
+      const dec = new ServerDecoder();
+      ws.on("message", (d) => got.push(dec.decode(new Uint8Array(d as Buffer))));
       await new Promise((r) => ws.on("open", r));
       ws.send(encode({ t: "join", name: "net" }));
       const until = async (f: () => boolean): Promise<void> => {
@@ -177,13 +188,13 @@ describe("over a real WebSocket (B7a)", () => {
       const id = (got.find((m) => m.t === "welcome") as Extract<ServerMsg, { t: "welcome" }>).id;
       const me = (): NonNullable<Extract<ServerMsg, { t: "snapshot" }>["players"][number]> =>
         (got.filter((m) => m.t === "snapshot").at(-1) as Extract<ServerMsg, { t: "snapshot" }>).players.find((p) => p.id === id)!;
-      const start = { ...me().move };
+      const start = { ...me().move! };
       for (let seq = 1; seq <= 20; seq++) ws.send(encode({ t: "input", input: { seq, moveX: 0, moveZ: 1, yaw: start.yaw, pitch: 0, buttons: 0, slot: 0 } }));
       await until(() => me().own!.lastSeq === 20);
-      expect(Math.hypot(me().move.x - start.x, me().move.z - start.z)).toBeGreaterThan(2);
+      expect(Math.hypot(me().move!.x - start.x, me().move!.z - start.z)).toBeGreaterThan(2);
       const health = (await (await fetch(`http://127.0.0.1:${srv.port}/health`)).json()) as { ok: boolean; humans: number; snapshotBytes: number };
       expect(health).toMatchObject({ ok: true, humans: 1 });
-      expect(health.snapshotBytes).toBeGreaterThan(500);
+      expect(health.snapshotBytes).toBeGreaterThan(100);
       ws.close();
     } finally {
       await srv.close();

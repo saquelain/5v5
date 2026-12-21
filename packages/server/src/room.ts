@@ -6,9 +6,10 @@ import {
   World,
   addRosterBot,
   cleanName,
-  encode,
   fillWithBots,
   sanitizeInput,
+  ServerEncoder,
+  ViewState,
   snapshotFor,
   type BotLevel,
   type ClientMsg,
@@ -29,6 +30,10 @@ interface Member {
   squad: number;
   /** Player id in the current World (0 until joined). */
   id: number;
+  /** What this member's client already has (B7b): body keys, roster, stats. New with every match. */
+  view: ViewState;
+  /** This connection's server → client codec (B7b): one per connection, for its whole life. */
+  enc: ServerEncoder;
 }
 
 export interface RoomOptions {
@@ -73,7 +78,7 @@ export class Room {
       conn.close(4001, "room full");
       return;
     }
-    this.members.set(conn, { conn, name: "", squad: -1, id: 0 });
+    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder() });
   }
 
   disconnect(conn: Conn): void {
@@ -138,6 +143,7 @@ export class Room {
     if (bot) w.removePlayer(bot.id);
     const p = w.addPlayer(m.name, sq);
     m.id = p.id;
+    m.view = new ViewState();
     m.squad = sq;
     this.sendTo(m, { t: "welcome", id: p.id, tick: w.tick, mapName: w.map.name });
   }
@@ -156,8 +162,8 @@ export class Room {
   }
 
   private sendTo(m: Member, msg: ServerMsg): number {
-    if (m.conn.buffered > MAX_BUFFERED) return 0;
-    const data = encode(msg);
+    if (m.conn.buffered > MAX_BUFFERED) return 0; // skipped before encoding: the stream codec never misses one
+    const data = m.enc.encode(msg);
     m.conn.send(data);
     return data.byteLength;
   }
@@ -173,7 +179,7 @@ export class Room {
       this.acc -= TICK_DT;
       w.step();
       const events = w.drainEvents();
-      for (const m of this.members.values()) if (m.id) this.lastSnapshotBytes = this.sendTo(m, snapshotFor(w, m.id, events)) || this.lastSnapshotBytes;
+      for (const m of this.members.values()) if (m.id) this.lastSnapshotBytes = this.sendTo(m, snapshotFor(w, m.id, events, m.view)) || this.lastSnapshotBytes;
     }
   }
 }

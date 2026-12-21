@@ -1,9 +1,10 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, TICK_DT, World, fillWithBots, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, ViewState, TICK_DT, World, fillWithBots, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
 
 let world: World | null = null;
 let clientPlayerId = 0;
+let view = new ViewState();
 
 function post(msg: ServerMsg): void {
   (self as unknown as Worker).postMessage(msg); // DOM lib types; this runs in a worker
@@ -17,6 +18,7 @@ function start(mode: LocalMode, name: string, level: BotLevel, event?: MapEventK
   if (mode === "skirmish") fillWithBots(w, level); // the same roster code as the server (B7a)
   world = w;
   clientPlayerId = me.id;
+  view = new ViewState();
   post({ t: "welcome", id: me.id, tick: w.tick, mapName: w.map.name });
 }
 
@@ -58,6 +60,6 @@ setInterval(() => {
     acc -= TICK_DT;
     world.step();
     // the same per-viewer snapshot the server sends (B7a); postMessage clones it right away
-    post(snapshotFor(world, clientPlayerId, world.drainEvents()));
+    post(snapshotFor(world, clientPlayerId, world.drainEvents(), view));
   }
 }, 4);
