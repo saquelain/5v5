@@ -1,4 +1,10 @@
-import { LAND_SPEED, footstep, newStepTracker, stepPlayer, type StepTracker, type BoxGrid, type GunState, type MoveState, type PlayerInput, type PlayerSnap, type Shot } from "@echo/shared";
+import { LAND_SPEED, footstep, newStepTracker, stepPlayer, type StepTracker, type BoxGrid, type GunState, type MoveState, type OwnSnap, type PlayerInput, type Shot } from "@echo/shared";
+
+/** The local player's own snapshot: public move + the private part only its owner gets (B7a). */
+export interface SelfSnap {
+  move: MoveState;
+  own: OwnSnap;
+}
 
 /** Things the local player did this tick that the client turns into sound/animation (never on replay). */
 export interface TickFx {
@@ -30,14 +36,14 @@ export class LocalPlayer {
   lastCorrection = 0;
 
   constructor(
-    snap: PlayerSnap,
+    snap: SelfSnap,
     private readonly grid: BoxGrid,
     private readonly id: number,
   ) {
     this.move = { ...snap.move };
-    this.gun = structuredClone(snap.gun);
+    this.gun = structuredClone(snap.own.gun);
     this.prev = { ...snap.move };
-    this.prevGun = structuredClone(snap.gun);
+    this.prevGun = structuredClone(snap.own.gun);
   }
 
   /** Make the next input, predict it, and return it to send plus what happened. */
@@ -66,10 +72,10 @@ export class LocalPlayer {
     return { input, fx };
   }
 
-  reconcile(snap: PlayerSnap): void {
-    while (this.pending.length > 0 && this.pending[0]!.seq <= snap.lastSeq) this.pending.shift();
+  reconcile(snap: SelfSnap): void {
+    while (this.pending.length > 0 && this.pending[0]!.seq <= snap.own.lastSeq) this.pending.shift();
     const move: MoveState = { ...snap.move };
-    const gun: GunState = structuredClone(snap.gun);
+    const gun: GunState = structuredClone(snap.own.gun);
     for (const input of this.pending) stepPlayer(move, gun, input, this.grid, this.id);
     this.lastCorrection = Math.hypot(move.x - this.move.x, move.y - this.move.y, move.z - this.move.z);
     // Keep render interpolation continuous: shift prev by the same correction.
@@ -83,13 +89,13 @@ export class LocalPlayer {
   }
 
   /** Respawn (or any teleport): take the authority's state as is, drop pending inputs, no interpolation across the map. */
-  reset(snap: PlayerSnap): void {
+  reset(snap: SelfSnap): void {
     this.pending.length = 0;
     Object.assign(this.steps, newStepTracker());
     this.move = { ...snap.move };
-    this.gun = structuredClone(snap.gun);
+    this.gun = structuredClone(snap.own.gun);
     this.prev = { ...snap.move };
-    this.prevGun = structuredClone(snap.gun);
+    this.prevGun = structuredClone(snap.own.gun);
     this.lastCorrection = 0;
   }
 

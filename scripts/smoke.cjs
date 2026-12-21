@@ -265,7 +265,8 @@ const { chromium } = require("playwright");
   const pw = await ev();
   if (shot) await page.screenshot({ path: shot.replace(".png", "-power.png") });
   await waitPhase("done", 25000);
-  await page.waitForTimeout(1500);
+  // the lights take 1 s of frame time to come back: wait for the state (LESSONS 27), not a fixed sleep
+  await page.waitForFunction(() => window.__echo.match().darkness === 0, null, { timeout: 6000 }).catch(() => {});
   const pwAfter = await ev();
   const power = { warn: powerWarn, banner: pw.banner, darkness: +pw.darkness.toFixed(2), flashlight: pw.flashlight, beams: pw.beams, after: { darkness: pwAfter.darkness, flashlight: pwAfter.flashlight, beams: pwAfter.beams, banner: pwAfter.banner } };
   const powerOk = powerWarn.includes("POWER FAILURE IN") && pw.banner.includes("POWER FAILURE") && pw.darkness > 0.9 && pw.flashlight > 50 && pw.beams >= 1 && pwAfter.darkness === 0 && pwAfter.flashlight === 0 && pwAfter.beams === 0 && pwAfter.banner === "";

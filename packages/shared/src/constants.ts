@@ -35,6 +35,8 @@ export const BTN = {
 } as const;
 
 export const MAX_INPUTS_PER_TICK = 4; // server-side cap: stops speed hacks by input flooding
+/** At most 1 s of inputs waits in a player's queue (B7a): a flooding client can't grow server memory. */
+export const MAX_QUEUED_INPUTS = 30;
 
 // ---------------------------------------------------------------- B2 combat
 export const BTN_COMBAT = {

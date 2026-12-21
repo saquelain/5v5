@@ -1,9 +1,6 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, BOT_STYLES, SQUADS, SQUAD_SIZE, TICK_DT, World, snapMatch, snapPhantom, snapPlayer, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
-
-/** Placeholder bot names (original, not from any game). Every bot name gets the `[BOT]` tag in the sim. */
-const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
+import { BLACKSITE, TICK_DT, World, fillWithBots, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
 
 let world: World | null = null;
 let clientPlayerId = 0;
@@ -17,16 +14,7 @@ function start(mode: LocalMode, name: string, level: BotLevel, event?: MapEventK
   // skirmish = a BLACKSITE match (B6a); a new seed per match picks the core sites and terminal moves
   const w = new World(BLACKSITE, { practice: mode === "range", match: mode === "skirmish", seed: Math.floor(Math.random() * 1e9), ...(event ? { event } : {}) });
   const me = w.addPlayer(name, 0);
-  if (mode === "skirmish") {
-    let n = 0;
-    for (let squad = 0; squad < SQUADS; squad++) {
-      for (let k = squad === 0 ? 1 : 0; k < SQUAD_SIZE; k++) {
-        // every personality plays: one each, then round again (deterministic)
-        w.addBot(BOT_NAMES[n % BOT_NAMES.length]!, squad, level, BOT_STYLES[n % BOT_STYLES.length]);
-        n++;
-      }
-    }
-  }
+  if (mode === "skirmish") fillWithBots(w, level); // the same roster code as the server (B7a)
   world = w;
   clientPlayerId = me.id;
   post({ t: "welcome", id: me.id, tick: w.tick, mapName: w.map.name });
@@ -69,10 +57,7 @@ setInterval(() => {
   while (world && acc >= TICK_DT) {
     acc -= TICK_DT;
     world.step();
-    const m = world.match;
-    const players = [...world.players.values()].map((p) => snapPlayer(p, m)); // postMessage clones it right away
-    const targets = world.dummies.map((d) => ({ id: d.id, x: d.x, y: d.y, z: d.z, crouched: d.crouched, alive: d.alive, hp: d.hp }));
-    const phantoms = world.phantoms.map(snapPhantom);
-    post({ t: "snapshot", tick: world.tick, players, phantoms, targets, match: m ? snapMatch(m) : null, events: world.drainEvents() });
+    // the same per-viewer snapshot the server sends (B7a); postMessage clones it right away
+    post(snapshotFor(world, clientPlayerId, world.drainEvents()));
   }
 }, 4);

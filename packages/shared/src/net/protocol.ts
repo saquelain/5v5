@@ -1,3 +1,4 @@
+import { Packr } from "msgpackr";
 import type { BotLevel, BotStyle, MapEventKind } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
@@ -12,13 +13,14 @@ export type LocalMode = "skirmish" | "range";
 export type ClientMsg =
   | { t: "join"; name: string; mode?: LocalMode; bots?: BotLevel; /** playtesting: force the map event, ~25 s in */ event?: MapEventKind }
   | { t: "input"; input: PlayerInput }
-  /** Offline worker only (debug hook for tests): kill the local player. The online server ignores it. */
+  /** Debug hooks for tests: the offline worker always takes them, the server only when started with ECHO_DEV=1. */
   | { t: "dev"; cmd: "die" }
   | { t: "dev"; cmd: "teleport"; x: number; y: number; z: number }
   | { t: "dev"; cmd: "endMatch" }
   | { t: "dev"; cmd: "shield" }
   | { t: "dev"; cmd: "event"; kind: MapEventKind };
 
+/** What every client may know about a player (B7a). */
 export interface PlayerSnap {
   id: number;
   name: string;
@@ -26,15 +28,23 @@ export interface PlayerSnap {
   isBot: boolean;
   /** Bot personality (B5b), shown on the death screen. Undefined for humans. */
   style?: BotStyle;
-  lastSeq: number;
-  hp: number;
   alive: boolean;
-  respawnT: number;
   protected: boolean;
   kills: number;
   deaths: number;
   killedBy: number;
-  /** B4b ability HUD state (only the owner needs it; B7 can drop it for others). */
+  move: MoveState;
+  /** Only in the snapshot sent to this player (B7a): nobody else gets your health, gun, charges or input ack. */
+  own?: OwnSnap;
+}
+
+/** The private part of a player's snapshot, sent to that player only. */
+export interface OwnSnap {
+  /** The last input applied: the client drops older pending inputs and replays the rest (reconciliation). */
+  lastSeq: number;
+  hp: number;
+  respawnT: number;
+  /** B4b ability HUD state. */
   phantomCharges: number;
   phantomRecharge: number;
   scanCharges: number;
@@ -42,7 +52,6 @@ export interface PlayerSnap {
   scanT: number;
   /** Seconds E has been held on a core (B6a pickup bar), 0 = not picking up. */
   pickupT: number;
-  move: MoveState;
   gun: GunState;
 }
 
@@ -69,31 +78,39 @@ export function snapPhantom(ph: Phantom): PhantomSnap {
   return { id: ph.id, owner: ph.owner, squad: ph.squad, ...ph.move };
 }
 
-/** Snapshot of a player. It references live sim state: serialize it at once (postMessage / encode). */
-export function snapPlayer(p: SimPlayer, match: Match | null = null): PlayerSnap {
-  return {
+/**
+ * Snapshot of a player; `own` = the viewer is this player (adds the private part).
+ * It references live sim state: serialize it at once (postMessage / encode).
+ */
+export function snapPlayer(p: SimPlayer, match: Match | null = null, own = false): PlayerSnap {
+  const s: PlayerSnap = {
     id: p.id,
     name: p.name,
     squad: p.squad,
     isBot: p.isBot,
-    style: p.style,
-    lastSeq: p.lastSeq,
-    hp: p.hp,
     alive: p.alive,
-    respawnT: p.respawnT,
     protected: p.protectT > 0,
     kills: p.kills,
     deaths: p.deaths,
     killedBy: p.killedBy,
-    phantomCharges: p.abil.phantomCharges,
-    phantomRecharge: p.abil.phantomRecharge,
-    scanCharges: p.abil.scanCharges,
-    scanRecharge: p.abil.scanRecharge,
-    scanT: p.abil.scanT,
-    pickupT: match?.pickup.get(p.id)?.t ?? 0,
     move: p.move,
-    gun: p.gun,
   };
+  if (p.style) s.style = p.style;
+  if (own) {
+    s.own = {
+      lastSeq: p.lastSeq,
+      hp: p.hp,
+      respawnT: p.respawnT,
+      phantomCharges: p.abil.phantomCharges,
+      phantomRecharge: p.abil.phantomRecharge,
+      scanCharges: p.abil.scanCharges,
+      scanRecharge: p.abil.scanRecharge,
+      scanT: p.abil.scanT,
+      pickupT: match?.pickup.get(p.id)?.t ?? 0,
+      gun: p.gun,
+    };
+  }
+  return s;
 }
 
 export interface TargetSnap {
@@ -145,4 +162,60 @@ export function snapMatch(m: Match): MatchSnap {
   };
 }
 
-// B7 adds a binary codec (msgpackr) here. The worker uses structured clone, so no encoding is needed yet.
+/**
+ * An input from the network, checked (B7a): the server never trusts a client. Null if it isn't a well-formed input;
+ * otherwise a copy with every number finite and in range (sticks -1..1, pitch ±90°, 16 button bits, slot 0/1).
+ */
+export function sanitizeInput(raw: unknown): PlayerInput | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const num = (k: string): number | null => (typeof r[k] === "number" && Number.isFinite(r[k]) ? (r[k] as number) : null);
+  const seq = num("seq");
+  const moveX = num("moveX");
+  const moveZ = num("moveZ");
+  const yaw = num("yaw");
+  const pitch = num("pitch");
+  const buttons = num("buttons");
+  const slot = num("slot");
+  if (seq === null || moveX === null || moveZ === null || yaw === null || pitch === null || buttons === null || slot === null) return null;
+  if (!Number.isInteger(seq) || seq < 1 || !Number.isInteger(buttons) || buttons < 0 || buttons > 0xffff) return null;
+  const clamp = (v: number, m: number): number => Math.max(-m, Math.min(m, v));
+  const TAU = Math.PI * 2;
+  return {
+    seq,
+    moveX: clamp(moveX, 1),
+    moveZ: clamp(moveZ, 1),
+    yaw: ((yaw % TAU) + TAU) % TAU,
+    pitch: clamp(pitch, Math.PI / 2),
+    buttons,
+    slot: slot === 1 ? 1 : 0,
+  };
+}
+
+/**
+ * Wire codec (B7a, TECH.md: msgpackr behind this one function pair). Record structures are on, and every
+ * message carries its own structure definitions, so nothing is shared between messages or across a reconnect.
+ * The worker skips it (postMessage clones); the WebSocket path always uses it.
+ */
+const packr = new Packr({ useRecords: true });
+
+export function encode(msg: ClientMsg | ServerMsg): Uint8Array {
+  return packr.pack(msg);
+}
+
+export function decodeServer(buf: Uint8Array): ServerMsg {
+  return packr.unpack(buf) as ServerMsg;
+}
+
+/** Decode a client message. Untrusted input: returns null unless it is an object with a known `t`. */
+export function decodeClient(buf: Uint8Array): ClientMsg | null {
+  let m: unknown;
+  try {
+    m = packr.unpack(buf);
+  } catch {
+    return null;
+  }
+  if (!m || typeof m !== "object") return null;
+  const t = (m as { t?: unknown }).t;
+  return t === "join" || t === "input" || t === "dev" ? (m as ClientMsg) : null;
+}

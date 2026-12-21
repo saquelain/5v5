@@ -6,6 +6,7 @@ import {
   FRIENDLY_FIRE,
   MAX_HP,
   MAX_INPUTS_PER_TICK,
+  MAX_QUEUED_INPUTS,
   LAND_SPEED,
   MAP_EVENT,
   PLAYER,
@@ -299,7 +300,7 @@ export class World implements MatchHost {
 
   queueInput(id: number, input: PlayerInput): void {
     const p = this.players.get(id);
-    if (!p || input.seq <= p.lastSeq) return;
+    if (!p || input.seq <= p.lastSeq || p.inputs.length >= MAX_QUEUED_INPUTS) return;
     p.inputs.push(input);
   }
 
