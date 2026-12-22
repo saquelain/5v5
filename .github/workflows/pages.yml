@@ -1,0 +1,46 @@
+# Dev preview (TECH.md Hosting): every push to the work branch builds the client and publishes it to GitHub Pages,
+# https://saquelain.github.io/5v5/ — offline only (you + [BOT]s in a Web Worker; no game server there).
+# The repo owner turns it on once: Settings → Pages → Source: "GitHub Actions".
+name: Pages preview
+
+on:
+  push:
+    branches: [claude/gifted-newton-iz8ym5]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # a broken build never replaces the live preview
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: packages/client/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
