@@ -39,7 +39,7 @@ const path = require("node:path");
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
       page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
-      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy${lagQuery}`);
+      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy&quality=low${lagQuery}`); // B16a: Low (see smoke.cjs)
       await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 20000 });
       return { page, ctx };
     };
@@ -258,7 +258,7 @@ const path = require("node:path");
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
       page.on("console", (m) => m.type() === "error" && !/no such room/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
-      await page.goto(`${base}/?${query}&name=${name}&bots=easy`);
+      await page.goto(`${base}/?${query}&name=${name}&bots=easy&quality=low`);
       // a refused join never gets a world: wait for the page's hook only
       await page.waitForFunction((r) => window.__echo && (!r || window.__echo.ready), waitReady, { timeout: 20000 });
       return { page, ctx };

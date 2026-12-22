@@ -5,11 +5,15 @@
 // Part 4 (B6b): force each map event (dev hook): Power Failure (dark + flashlights), Alarm Sweep (running pings you),
 // Lockdown (2 doors sealed: slabs shown, you can't walk through one, an open door still lets you through, all open after).
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke.cjs [url] [screenshotPath]
+// Runs on ?quality=low unless the url sets quality (see below); the High look is checked by scripts/smoke-look.cjs.
 const { chromium } = require("playwright");
 
 (async () => {
-  const url = process.argv[2] || "http://localhost:4173/";
-  const sep = url.includes("?") ? "&" : "?";
+  // B16a: gameplay runs on the Low look unless the URL picks one. Headless SwiftShader draws the High post chain on
+  // the CPU at ~2 fps at 720p, which breaks timing checks (a 1 s banner, a spectate read). High: scripts/smoke-look.cjs.
+  const given = process.argv[2] || "http://localhost:4173/";
+  const url = /[?&]quality=/.test(given) ? given : given + (given.includes("?") ? "&" : "?") + "quality=low";
+  const sep = "&";
   const shot = process.argv[3];
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
@@ -279,7 +283,7 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo.match().darkness === 0, null, { timeout: 6000 }).catch(() => {});
   const pwAfter = await ev();
   const power = { warn: powerWarn, banner: pw.banner, darkness: +pw.darkness.toFixed(2), flashlight: pw.flashlight, beams: pw.beams, after: { darkness: pwAfter.darkness, flashlight: pwAfter.flashlight, beams: pwAfter.beams, banner: pwAfter.banner } };
-  const powerOk = powerWarn.includes("POWER FAILURE IN") && pw.banner.includes("POWER FAILURE") && pw.darkness > 0.9 && pw.flashlight > 50 && pw.beams >= 1 && pwAfter.darkness === 0 && pwAfter.flashlight === 0 && pwAfter.beams === 0 && pwAfter.banner === "";
+  const powerOk = powerWarn.includes("POWER FAILURE IN") && pw.banner.includes("POWER FAILURE") && pw.darkness > 0.9 && pw.flashlight > 15 && /* 60 on low, 24 on high (B16a scales it for the polished floors) */  pw.beams >= 1 && pwAfter.darkness === 0 && pwAfter.flashlight === 0 && pwAfter.beams === 0 && pwAfter.banner === "";
   // Alarm Sweep: run in the open yard and get pinged
   await page.evaluate(() => window.__echo.devShield());
   await page.evaluate(() => window.__echo.devEvent("alarm"));

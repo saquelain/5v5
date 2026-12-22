@@ -21,20 +21,19 @@ export interface SceneLights {
  * The flashlight exists from the start at intensity 0, so turning it on doesn't recompile every shader mid-match.
  */
 export class EventView {
-  private readonly base: { hemi: number; hemiColor: THREE.Color; ground: THREE.Color; moon: number; points: { i: number; c: THREE.Color }[]; near: number; far: number; fog: THREE.Color; bg: THREE.Color };
+  private base: { hemi: number; hemiColor: THREE.Color; ground: THREE.Color; moon: number; points: { i: number; c: THREE.Color }[]; near: number; far: number; fog: THREE.Color; bg: THREE.Color };
   private readonly doors: { mesh: THREE.Mesh; drop: number; on: boolean }[] = [];
   readonly flashlight: THREE.SpotLight;
   private dark = 0; // 0 = normal lights, 1 = full power failure
+  /** B16a: the flashlight's strength for the surfaces in use (polished "high" floors reflect far more of it). */
+  flashScale = 1;
   private darkWant = 0;
   private t = 0;
 
-  constructor(
-    scene: THREE.Scene,
-    camera: THREE.Camera,
-    map: GameMap,
-    private readonly lights: SceneLights,
-  ) {
-    this.base = {
+  /** The lights' normal values, which the Power Failure dims from and restores to. */
+  private capture() {
+    const lights = this.lights;
+    return {
       hemi: lights.hemi.intensity,
       hemiColor: lights.hemi.color.clone(),
       ground: lights.hemi.groundColor.clone(),
@@ -45,6 +44,20 @@ export class EventView {
       fog: lights.fog.color.clone(),
       bg: lights.background.clone(),
     };
+  }
+
+  /** B16a: the quality switch just set new normal values: dim from those from now on. */
+  rebase(): void {
+    this.base = this.capture();
+  }
+
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.Camera,
+    map: GameMap,
+    private readonly lights: SceneLights,
+  ) {
+    this.base = this.capture();
     this.flashlight = new THREE.SpotLight(0xfff2dc, 0, 30, 0.42, 0.45, 1.1);
     this.flashlight.position.set(0.15, -0.12, 0);
     const aim = new THREE.Object3D();
@@ -93,7 +106,8 @@ export class EventView {
     }
     // lights die fast with a flicker, and come back over a second
     const prev = this.dark;
-    this.dark = this.darkWant > this.dark ? Math.min(1, this.dark + dt / 0.35) : Math.max(0, this.dark - dt / 1.0);
+    // (B16a fix: compare with the target, not the level: at full dark ">" sent it down the fade-back branch each frame)
+    this.dark = this.darkWant ? Math.min(1, this.dark + dt / 0.35) : Math.max(0, this.dark - dt / 1.0);
     if (this.dark === 0 && prev === 0) return;
     const L = this.lights;
     const b = this.base;
@@ -113,7 +127,7 @@ export class EventView {
     L.fog.far = THREE.MathUtils.lerp(b.far, 34, k);
     L.fog.color.copy(b.fog).lerp(new THREE.Color(0x050102), k);
     L.background.copy(b.bg).lerp(new THREE.Color(0x030102), k);
-    this.flashlight.intensity = k * 60;
+    this.flashlight.intensity = k * 60 * this.flashScale;
   }
 
   get darkness(): number {

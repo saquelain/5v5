@@ -1,8 +1,12 @@
 import * as THREE from "three";
 import type { GameMap, MapBox, Material } from "@echo/shared";
-import { makeTextures } from "./textures";
+import { Occluders } from "./bake";
+import { makeTextures, normalFrom, roughnessFrom } from "./textures";
 
 const TILE = 2; // metres per texture repeat
+/** B16a: faces are cut into cells this size (m) so the baked AO has detail; at most MAX_SEG per side. */
+const CELL = 0.8;
+const MAX_SEG = 90;
 
 const MATERIAL_TINT: Record<Material, number> = {
   floor: 0x8a9097,
@@ -16,46 +20,126 @@ const MATERIAL_TINT: Record<Material, number> = {
   glass: 0x7fd8ff,
 };
 
-/** One merged mesh per material: ~10 draw calls for the whole level. */
-export function buildMapMeshes(map: GameMap): THREE.Group {
+/**
+ * B16a "High" surfaces (MeshStandardMaterial): roughness base/spread (from the texture's grime), metalness, normal
+ * strength, and how much the environment reflects. Polished floors and steel catch the lights; concrete stays matte.
+ */
+const PBR: Partial<Record<Material, { rough: number; spread: number; metal: number; normal: number; env: number; tint?: number }>> = {
+  floor: { rough: 0.42, spread: 1.1, metal: 0.0, normal: 3, env: 0.35, tint: 0x5c636b },
+  wall: { rough: 0.66, spread: 0.6, metal: 0.0, normal: 2.5, env: 0.2, tint: 0x7f8790 },
+  concrete: { rough: 0.85, spread: 0.5, metal: 0.0, normal: 4, env: 0.12, tint: 0x74726e },
+  metal: { rough: 0.36, spread: 0.7, metal: 0.8, normal: 2, env: 0.7, tint: 0x8a95a3 },
+  grate: { rough: 0.45, spread: 0.6, metal: 0.8, normal: 5, env: 0.6 },
+  crate: { rough: 0.78, spread: 0.4, metal: 0.0, normal: 3, env: 0.15 },
+  hazard: { rough: 0.55, spread: 0.5, metal: 0.1, normal: 2, env: 0.2 },
+};
+
+/** Light strips glow above white so bloom picks them up (B16a: HDR emissive). */
+const ACCENT_GLOW = 1.9;
+
+export type Quality = "high" | "low";
+
+/** The level's merged meshes (one per material: ~10 draw calls), with both material sets. */
+export interface MapMeshes {
+  group: THREE.Group;
+  setQuality(q: Quality): void;
+  /** The High mesh's vertices and bake time (0 until High is first shown), for the F3 overlay and the batch log. */
+  stats: { vertices: number; bakeMs: number };
+}
+
+export function buildMapMeshes(map: GameMap): MapMeshes {
   const group = new THREE.Group();
-  const tex = makeTextures();
+  const lowTex = makeTextures(128);
   const byMat = new Map<Material, MapBox[]>();
   for (const b of [...map.boxes, ...map.decor]) {
     let list = byMat.get(b.mat);
     if (!list) byMat.set(b.mat, (list = []));
     list.push(b);
   }
-
-  for (const [mat, list] of byMat) {
-    const geo = boxesGeometry(list, mat === "accent");
-    let material: THREE.Material;
-    if (mat === "accent") {
-      material = new THREE.MeshBasicMaterial({ color: MATERIAL_TINT.accent });
-    } else if (mat === "glass") {
-      material = new THREE.MeshLambertMaterial({ color: MATERIAL_TINT.glass, transparent: true, opacity: 0.28, depthWrite: false, emissive: 0x0b3040 });
-    } else {
-      material = new THREE.MeshLambertMaterial({ map: tex[mat], color: MATERIAL_TINT[mat], vertexColors: true });
-    }
-    const mesh = new THREE.Mesh(geo, material);
+  const add = (into: THREE.Group, mat: Material, g: THREE.BufferGeometry, m: THREE.Material): void => {
+    const mesh = new THREE.Mesh(g, m);
     mesh.name = `map:${mat}`;
     mesh.matrixAutoUpdate = false;
-    group.add(mesh);
+    into.add(mesh);
+  };
+
+  // Low: plain boxes (2 triangles a face, as before B16a). Built now: it is cheap.
+  const lowGroup = new THREE.Group();
+  for (const [mat, list] of byMat) {
+    const low =
+      mat === "accent"
+        ? new THREE.MeshBasicMaterial({ color: MATERIAL_TINT.accent })
+        : mat === "glass"
+          ? new THREE.MeshLambertMaterial({ color: MATERIAL_TINT.glass, transparent: true, opacity: 0.28, depthWrite: false, emissive: 0x0b3040 })
+          : new THREE.MeshLambertMaterial({ map: lowTex[mat] as THREE.CanvasTexture, color: MATERIAL_TINT[mat] });
+    add(lowGroup, mat, boxesGeometry(list, null), low);
   }
-  return group;
+
+  // High: the AO-baked grid (~80k triangles) and PBR maps: ~0.5 s of CPU, so built the first time High is shown. A
+  // device that runs on Low (chosen, or dropped to it and remembered) never pays for it.
+  const stats = { vertices: 0, bakeMs: 0 };
+  let highGroup: THREE.Group | null = null;
+  const buildHigh = (): THREE.Group => {
+    const t0 = performance.now();
+    const tex = makeTextures(256);
+    const g = new THREE.Group();
+    const occ = new Occluders(map.boxes.filter((b) => b.mat !== "glass"));
+    for (const [mat, list] of byMat) {
+      const geo = boxesGeometry(list, mat === "accent" || mat === "glass" ? null : occ);
+      stats.vertices += geo.getAttribute("position").count;
+      let high: THREE.Material;
+      if (mat === "accent") {
+        high = new THREE.MeshBasicMaterial({ color: new THREE.Color(MATERIAL_TINT.accent).multiplyScalar(ACCENT_GLOW) });
+      } else if (mat === "glass") {
+        high = new THREE.MeshStandardMaterial({ color: 0x1d3a48, transparent: true, opacity: 0.32, roughness: 0.06, metalness: 0.2, depthWrite: false, emissive: 0x06202c, envMapIntensity: 1.6 });
+      } else {
+        const p = PBR[mat]!;
+        const map = tex[mat] as THREE.CanvasTexture;
+        high = new THREE.MeshStandardMaterial({
+          map,
+          color: p.tint ?? MATERIAL_TINT[mat],
+          vertexColors: true,
+          roughness: 1,
+          roughnessMap: roughnessFrom(map, p.rough, p.spread),
+          metalness: p.metal,
+          normalMap: normalFrom(map, p.normal),
+          envMapIntensity: p.env,
+        });
+      }
+      add(g, mat, geo, high);
+    }
+    stats.bakeMs = Math.round(performance.now() - t0);
+    group.add(g);
+    return g;
+  };
+
+  group.add(lowGroup);
+  return {
+    group,
+    setQuality: (q) => {
+      if (q === "high" && !highGroup) highGroup = buildHigh();
+      if (highGroup) highGroup.visible = q === "high";
+      lowGroup.visible = q === "low";
+    },
+    stats,
+  };
 }
 
-// Face definitions: normal, and the 4 corners as (axis-from-min-or-max) per component.
-const FACES: { n: [number, number, number]; c: [number, number, number][]; u: 0 | 1 | 2; v: 0 | 1 | 2 }[] = [
-  { n: [1, 0, 0], c: [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]], u: 2, v: 1 },
-  { n: [-1, 0, 0], c: [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], u: 2, v: 1 },
-  { n: [0, 1, 0], c: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], u: 0, v: 2 },
-  { n: [0, -1, 0], c: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], u: 0, v: 2 },
-  { n: [0, 0, 1], c: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], u: 0, v: 1 },
-  { n: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]], u: 0, v: 1 },
+// Face definitions: normal, the corner at (u=0, v=0) per component, and the axes u and v run along.
+const FACES: { n: [number, number, number]; u: 0 | 1 | 2; v: 0 | 1 | 2 }[] = [
+  { n: [1, 0, 0], u: 2, v: 1 },
+  { n: [-1, 0, 0], u: 2, v: 1 },
+  { n: [0, 1, 0], u: 0, v: 2 },
+  { n: [0, -1, 0], u: 0, v: 2 },
+  { n: [0, 0, 1], u: 0, v: 1 },
+  { n: [0, 0, -1], u: 0, v: 1 },
 ];
 
-function boxesGeometry(list: MapBox[], flat: boolean): THREE.BufferGeometry {
+/**
+ * All the boxes' faces as one geometry. With `occ` (B16a), each face is a grid of CELL-sized quads whose vertex
+ * colours carry the baked ambient occlusion, and cells buried in another box are left out.
+ */
+export function boxesGeometry(list: MapBox[], occ: Occluders | null): THREE.BufferGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -65,21 +149,57 @@ function boxesGeometry(list: MapBox[], flat: boolean): THREE.BufferGeometry {
     const mn = [b.minX, b.minY, b.minZ];
     const mx = [b.maxX, b.maxY, b.maxZ];
     for (const f of FACES) {
-      const base = pos.length / 3;
-      for (const c of f.c) {
-        const p = [c[0] ? mx[0]! : mn[0]!, c[1] ? mx[1]! : mn[1]!, c[2] ? mx[2]! : mn[2]!];
-        pos.push(p[0]!, p[1]!, p[2]!);
-        nor.push(...f.n);
-        uv.push(p[f.u]! / TILE, p[f.v]! / TILE);
-        // Fake ambient occlusion: vertical faces darken toward their own base; undersides are dim.
-        let ao = 1;
-        if (!flat) {
-          if (f.n[1] === 0) ao = 0.5 + 0.5 * Math.min(1, (p[1]! - b.minY) / 1.6);
-          else if (f.n[1] === -1) ao = 0.55;
+      const w = f.n[0] + f.n[1] + f.n[2] > 0 ? 1 : 0; // which side of the box along the normal axis
+      const a = f.n[0] !== 0 ? 0 : f.n[1] !== 0 ? 1 : 2;
+      const plane = w ? mx[a]! : mn[a]!;
+      const lu = mx[f.u]! - mn[f.u]!;
+      const lv = mx[f.v]! - mn[f.v]!;
+      const su = occ ? Math.min(MAX_SEG, Math.max(1, Math.ceil(lu / CELL))) : 1;
+      const sv = occ ? Math.min(MAX_SEG, Math.max(1, Math.ceil(lv / CELL))) : 1;
+      // Buried cells (just outside the face, inside another box) are never visible: drop them one cell at a time.
+      // (Judging the whole face by its centre dropped a whole wall or floor whose middle touched another box.)
+      const keep: boolean[] = [];
+      let kept = 0;
+      for (let j = 0; j < sv; j++)
+        for (let i = 0; i < su; i++) {
+          let open = true;
+          if (occ) {
+            const c = [0, 0, 0];
+            c[a] = plane + f.n[a]! * 0.01;
+            c[f.u] = mn[f.u]! + (lu * (i + 0.5)) / su;
+            c[f.v] = mn[f.v]! + (lv * (j + 0.5)) / sv;
+            open = !occ.inside(c[0]!, c[1]!, c[2]!);
+          }
+          keep.push(open);
+          if (open) kept++;
         }
-        col.push(ao, ao, ao);
-      }
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      if (kept === 0) continue;
+      const base = pos.length / 3;
+      for (let j = 0; j <= sv; j++)
+        for (let i = 0; i <= su; i++) {
+          const p = [0, 0, 0];
+          p[a] = plane;
+          p[f.u] = mn[f.u]! + (lu * i) / su;
+          p[f.v] = mn[f.v]! + (lv * j) / sv;
+          pos.push(p[0]!, p[1]!, p[2]!);
+          nor.push(...f.n);
+          uv.push(p[f.u]! / TILE, p[f.v]! / TILE);
+          const ao = occ ? occ.at(p[0]!, p[1]!, p[2]!, f.n) : 1;
+          col.push(ao, ao, ao);
+        }
+      // winding: counter-clockwise seen from outside (u × v points along +normal or not)
+      const uxv = (f.u + 1) % 3 === f.v ? 1 : -1; // e_u × e_v = ±e_a
+      const flip = uxv * f.n[a]! < 0;
+      for (let j = 0; j < sv; j++)
+        for (let i = 0; i < su; i++) {
+          if (!keep[j * su + i]) continue;
+          const q = base + j * (su + 1) + i;
+          const q1 = q + 1;
+          const q2 = q + su + 1;
+          const q3 = q2 + 1;
+          if (flip) idx.push(q, q2, q1, q1, q2, q3);
+          else idx.push(q, q1, q2, q1, q3, q2);
+        }
     }
   }
   const g = new THREE.BufferGeometry();

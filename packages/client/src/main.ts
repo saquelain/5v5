@@ -46,7 +46,10 @@ import { LocalPlayer } from "./game/localPlayer";
 import { Input } from "./input/input";
 import { LocalTransport, ReconnectingSocket, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
-import { buildMapMeshes } from "./render/mapMesh";
+import { buildMapMeshes, type Quality } from "./render/mapMesh";
+import { Atmosphere } from "./render/atmosphere";
+import { Post } from "./render/post";
+import { AutoQuality, initialQuality } from "./render/quality";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
@@ -67,12 +70,14 @@ let sealedKey = "";
 
 // ---------------------------------------------------------------- renderer + scene
 const app = document.getElementById("app")!;
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+/** B16a: graphics quality (render/quality.ts): "high" = PBR + post-processing, "low" = the pre-B16a look. */
+const startQuality = initialQuality(new URLSearchParams(location.search));
+let quality: Quality = startQuality.quality;
+// High smooths edges in post (SMAA); the hardware MSAA is only worth it without post
+const renderer = new THREE.WebGLRenderer({ antialias: quality === "low", powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.5;
 renderer.autoClear = false;
 renderer.info.autoReset = false; // two passes per frame (world + weapon): count both
 app.append(renderer.domElement);
@@ -94,7 +99,68 @@ for (const l of map.lights.slice(0, 6)) {
   scene.add(p);
   points.push(p);
 }
-scene.add(buildMapMeshes(map));
+const mapMeshes = buildMapMeshes(map);
+scene.add(mapMeshes.group);
+/**
+ * B16a lighting. "High": a dark night facility (GDD §13): little ambient, pools of lamp light with real falloff,
+ * a cool moon over the yards, a dim reflection environment for floors and steel. "Low": the original values.
+ */
+const LIGHT = {
+  high: { hemi: 0.22, hemiSky: 0x6f86a6, hemiGround: 0x15130f, moon: 0.45, lamp: 6, decay: 2, fog: 0x081016, fogNear: 10, fogFar: 70 },
+  low: { hemi: 2.4, hemiSky: 0xaec3dc, hemiGround: 0x3a3328, moon: 1.4, lamp: 1, decay: 1.4, fog: SKY, fogNear: 25, fogFar: 95 },
+};
+/** A small dark room with a few coloured light panels, prefiltered: what floors and steel reflect (B16a). */
+function makeEnvironment(): THREE.Texture {
+  const pm = new THREE.PMREMGenerator(renderer);
+  const env = new THREE.Scene();
+  env.add(new THREE.Mesh(new THREE.BoxGeometry(20, 8, 20), new THREE.MeshBasicMaterial({ color: 0x0c1117, side: THREE.BackSide })));
+  const panel = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, k: number): void => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k) }));
+    m.position.set(x, y, z);
+    env.add(m);
+  };
+  panel(0, 3.9, 0, 7, 0.15, 2, 0xdfe8ff, 5); // ceiling lamps
+  panel(-5, 3.9, 6, 4, 0.15, 1, 0xffe2c4, 4);
+  panel(-9.9, 1.8, 3, 0.15, 2.2, 6, 0xffb36b, 1.6); // warm wall glow
+  panel(9.9, 1.2, -4, 0.15, 0.4, 8, 0x2fe6d0, 2.2); // teal strip
+  const tex = pm.fromScene(env, 0.03).texture;
+  pm.dispose();
+  return tex;
+}
+let environment: THREE.Texture | null = null; // built the first time High is shown (like the High map mesh)
+/** Sky, shafts, dust, yard lamps: built the first time High is shown (Low never shows them). */
+let atmosphere: Atmosphere | null = null;
+/** The dust's point size follows the viewport and the field of view. */
+function sizeAtmosphere(fov: number): void {
+  atmosphere?.setViewportHeight(window.innerHeight * renderer.getPixelRatio(), fov);
+}
+function applyLook(q: Quality): void {
+  const L = LIGHT[q];
+  hemi.intensity = L.hemi;
+  hemi.color.setHex(L.hemiSky);
+  hemi.groundColor.setHex(L.hemiGround);
+  moon.intensity = L.moon;
+  points.forEach((p, i) => {
+    p.intensity = map.lights[i]!.intensity * L.lamp;
+    p.decay = L.decay;
+  });
+  const fog = scene.fog as THREE.Fog;
+  fog.color.setHex(L.fog);
+  fog.near = L.fogNear;
+  fog.far = L.fogFar;
+  scene.environment = q === "high" ? (environment ??= makeEnvironment()) : null;
+  mapMeshes.setQuality(q);
+  if (q === "high") atmosphere ??= new Atmosphere(map, scene); // its point size is set by the callers (they know the camera)
+  if (atmosphere) atmosphere.group.visible = q === "high";
+  // post-processing tone-maps "high" itself; "low" keeps the renderer's
+  renderer.toneMapping = q === "high" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = q === "high" ? 1 : 1.5;
+}
+applyLook(quality);
+/** What the lamps were at load: the atmosphere follows the Power Failure's changes relative to this. */
+const lampBase = points.map((p) => p.intensity);
+/** Colours of lamps past the 6 real point lights (no allocation per frame). */
+const lampColor = map.lights.map((l) => new THREE.Color(l.color));
 
 const BASE_FOV = 80;
 const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.05, 200);
@@ -109,10 +175,30 @@ const operatives = new OperativeView(scene);
 const echoFx = new EchoFx(scene);
 const objectiveView = new ObjectiveView(scene, map);
 const eventView = new EventView(scene, camera, map, { hemi, moon, points, fog: scene.fog as THREE.Fog, background: scene.background as THREE.Color });
+let post: Post | null = quality === "high" ? new Post(renderer, scene, camera, viewmodel.scene, viewmodel.camera) : null;
+eventView.flashScale = quality === "high" ? 0.4 : 1;
+sizeAtmosphere(camera.fov);
+/** "high" → "low" once, if this machine can't hold the frame rate (not when ?quality= forced it). */
+function setQuality(q: Quality): void {
+  if (q === quality) return;
+  quality = q;
+  applyLook(q);
+  sizeAtmosphere(camera.fov);
+  eventView.rebase();
+  eventView.flashScale = q === "high" ? 0.4 : 1;
+  if (q === "low") {
+    post?.dispose();
+    post = null;
+  } else post ??= new Post(renderer, scene, camera, viewmodel.scene, viewmodel.camera);
+  lampBase.splice(0, lampBase.length, ...points.map((p) => p.intensity));
+}
+const autoQuality = new AutoQuality(() => setQuality("low"), !startQuality.forced && quality === "high");
 const sfx = new Sfx();
 
 window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
+  post?.setSize(window.innerWidth, window.innerHeight);
+  sizeAtmosphere(camera.fov);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   viewmodel.resize(camera.aspect);
@@ -601,6 +687,8 @@ let frameMsAvg = 16;
 const fallback = newMoveState(0, 0, 0);
 let peek: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null; // debug camera for screenshots
 
+/** Test hook (B16a): screenshots from a fixed viewpoint; null = the normal camera. */
+let photoCam: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
 let devFrame: ((now: number) => void) | null = null; // test hook, see __echo.onFrame
 
 function frame(now: number): void {
@@ -698,6 +786,11 @@ function frame(now: number): void {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16);
     camera.updateProjectionMatrix();
   }
+  if (photoCam) {
+    // test hook (B16a screenshots): a fixed viewpoint
+    camera.position.set(photoCam.x, photoCam.y, photoCam.z);
+    camera.rotation.set(photoCam.pitch, photoCam.yaw, 0);
+  }
   camera.updateMatrixWorld();
   sfx.setListener(camera.position.x, camera.position.y, camera.position.z, camera.rotation.y, camera.rotation.x);
 
@@ -721,17 +814,28 @@ function frame(now: number): void {
   if (match && mySnap) updateMatchHud(match, mySnap, s, now);
 
   hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
+  atmosphere?.update(
+    dt,
+    (i) => (points[i] && lampBase[i] ? points[i].intensity / lampBase[i] : 1),
+    (i) => (points[i] ? points[i].color : lampColor[i]!),
+  );
+  autoQuality.frame(dt * 1000, active && !document.hidden);
   renderer.info.reset();
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.clearDepth();
-  if (!peek && !dead) renderer.render(viewmodel.scene, viewmodel.camera);
+  if (post) {
+    post.setViewmodel(!peek && !dead);
+    post.render(dt);
+  } else {
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.clearDepth();
+    if (!peek && !dead) renderer.render(viewmodel.scene, viewmodel.camera);
+  }
 
   if (hud.debugVisible) {
     const info = renderer.info.render;
     hud.setDebug(
       [
-        `FPS ${fpsAvg.toFixed(0)}  (${frameMsAvg.toFixed(1)} ms)`,
+        `FPS ${fpsAvg.toFixed(0)}  (${frameMsAvg.toFixed(1)} ms)  quality ${quality}${startQuality.forced ? " (forced)" : ""}`,
         `draw calls ${info.calls}  tris ${info.triangles}`,
         `pos ${s.x.toFixed(2)} ${s.y.toFixed(2)} ${s.z.toFixed(2)}`,
         `speed ${speed.toFixed(2)} m/s  ${s.onGround ? "ground" : "air"}${s.crouched ? "  crouched" : ""}`,
@@ -864,6 +968,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   get ready() {
     return me !== null;
   },
+  /** B16a: the look in use (quality, baked map size, shafts). */
+  look: () => ({ quality, mapVertices: mapMeshes.stats.vertices, bakeMs: mapMeshes.stats.bakeMs, shafts: atmosphere?.shaftCount ?? 0, sconces: atmosphere?.sconceCount ?? 0, post: post !== null }),
   state: () => (me ? { ...me.move, correction: me.lastCorrection, zone: zoneAt(map, me.move.x, me.move.y + 0.1, me.move.z) } : null),
   gun: () => (me ? structuredClone(me.gun) : null),
   combat: () => ({
@@ -942,6 +1048,10 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   devHoldBots: (on: boolean) => transport.send({ t: "dev", cmd: "holdBots", on }),
   /** Online only (B8b): drop the connection as a network failure would; the client reconnects by itself. */
   devDrop: () => socket?.dropForTest(),
+  devPhoto: (cam: { x: number; y: number; z: number; yaw: number; pitch: number } | null) => {
+    photoCam = cam;
+  },
+  devQuality: (q: Quality) => setQuality(q),
   /**
    * Test hook (B8a): call `cb(now)` at the start of every frame, before this frame's inputs are made, so a test can
    * aim at what this frame draws (`drawnAt(now)`); null removes it.
