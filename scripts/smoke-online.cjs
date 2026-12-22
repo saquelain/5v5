@@ -24,11 +24,20 @@ const path = require("node:path");
   const shot = args[1];
   const lagQuery = LAG ? `&lag=${simLag}&jitter=${simJitter}&loss=${simLoss}` : "";
   const port = 8790 + Math.floor(Math.random() * 100);
-  const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000", CLIENT_DIR: path.join(__dirname, "../packages/client/dist") }, stdio: ["ignore", "pipe", "pipe"] });
+  // one process (`node --import tsx`), so kill() stops the server itself: `npx tsx` left it running after every run,
+  // and a later run that drew the same port quietly played on that old server (its old rooms, its old code)
+  const server = spawn(process.execPath, ["--import", "tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000", CLIENT_DIR: path.join(__dirname, "../packages/client/dist") }, stdio: ["ignore", "pipe", "pipe"] });
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
-  for (let i = 0; i < 100 && !serverLog.includes("listening"); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 100 && !serverLog.includes(`listening on :${port}`); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!serverLog.includes(`listening on :${port}`)) {
+    // never test against a server this run didn't start (a port in use, a crash): say so and stop
+    console.log(serverLog);
+    console.log(`ONLINE SMOKE FAIL: the game server didn't start on :${port}`);
+    server.kill();
+    process.exit(1);
+  }
   const errors = [];
   let ok = false;
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
@@ -96,7 +105,15 @@ const path = require("node:path");
     // skip the start (on Bob's screen she starts 100 ms + latency later); only while she still ran on her own screen
     // (Bob draws her ~0.2 s ≈ 1–2 samples later: judge a drawn interval only if she ran in the two before it)
     const mid = speeds.filter((v, i) => i >= 4 && aSpeeds[i - 2] > 1 && aSpeeds[i - 1] > 1);
-    const jerky = mid.filter((v) => v < avgSpeed * 0.5 || v > avgSpeed * 1.6).length;
+    // judged against her real speed in the two samples before (Bob draws her that late), not the walk's median: a
+    // starved headless page really slows her down for half a second, and drawing that faithfully isn't jerky
+    let jerky = 0;
+    for (let i = 4; i < speeds.length; i++) {
+      if (!(aSpeeds[i - 2] > 1 && aSpeeds[i - 1] > 1)) continue; // the same intervals as `mid`
+      const lo = Math.min(aSpeeds[i - 2], aSpeeds[i - 1]);
+      const hi = Math.max(aSpeeds[i - 2], aSpeeds[i - 1]);
+      if (speeds[i] < lo * 0.5 || speeds[i] > hi * 1.6) jerky++;
+    }
     const netB2 = await B.page.evaluate(() => window.__echo.net());
     const netA2 = await A.page.evaluate(() => window.__echo.net());
     const heldPct = (100 * netB2.framesHeld) / Math.max(1, netB2.framesDrawn);
@@ -169,13 +186,29 @@ const path = require("node:path");
     await B.page.waitForTimeout(500);
     const mv0 = { a: await A.page.evaluate(() => window.__echo.combat()), b: await B.page.evaluate(() => window.__echo.combat()) };
     const leads = [];
+    let firstTap = null; // if Alice never aims at Bob: where he is, and whether her screen draws anything near him
     let taps = 0;
     let mvHits = 0;
     for (; taps < 10 && mvHits < 2; taps++) {
       // how far Bob really is from where Alice sees him, at the moment she fires
-      const drawnAt = await A.page.evaluate(() => window.__aimAt);
-      const real = await B.page.evaluate(() => window.__echo.state());
-      if (drawnAt) leads.push(Math.hypot(real.x - drawnAt.x, real.z - drawnAt.z));
+      // under lag, fire mid-leg: within ~0.1 s of a turn he is drawn about where he really is, and a hit there proves
+      // nothing about lag compensation (2 of ~16 lag runs fired both taps there: median lead 0.14 and 0.46 m)
+      let drawnAt = null;
+      let lead = 0;
+      for (let w = 0; w < 30; w++) {
+        drawnAt = await A.page.evaluate(() => window.__aimAt);
+        const real = await B.page.evaluate(() => window.__echo.state());
+        lead = drawnAt ? Math.hypot(real.x - drawnAt.x, real.z - drawnAt.z) : 0;
+        if (!LAG || lead > 0.6) break;
+        await A.page.waitForTimeout(30);
+      }
+      if (drawnAt) leads.push(lead);
+      if (!firstTap) {
+        const bob = await B.page.evaluate(() => ({ s: window.__echo.state(), alive: window.__echo.combat().me.alive }));
+        const drawn = await A.page.evaluate(() => window.__echo.drawnAt(performance.now()).filter((d) => d.alive));
+        const near = drawn.length && bob.s ? Math.min(...drawn.map((d) => Math.hypot(d.x - bob.s.x, d.z - bob.s.z))) : null;
+        firstTap = { bob: bob.s ? [+bob.s.x.toFixed(1), +bob.s.z.toFixed(1)] : null, bobAlive: bob.alive, aim: drawnAt ? [+drawnAt.x.toFixed(1), +drawnAt.z.toFixed(1)] : null, drawnNearBobM: near === null ? null : +near.toFixed(2) };
+      }
       await A.page.mouse.down();
       await A.page.waitForTimeout(60);
       await A.page.mouse.up();
@@ -185,7 +218,6 @@ const path = require("node:path");
     strafing = false;
     await strafe;
     await A.page.evaluate(() => window.__echo.onFrame(null));
-    await A.page.evaluate(() => window.__echo.devHoldBots(false));
     await A.page.waitForTimeout(400);
     const mv1 = { a: await A.page.evaluate(() => window.__echo.combat()), b: await B.page.evaluate(() => window.__echo.combat()) };
     leads.sort((u, v) => u - v);
@@ -197,6 +229,7 @@ const path = require("node:path");
       bobHp: mv1.b.me.hp,
       leadMedianM: leads.length ? +leads[leads.length >> 1].toFixed(2) : null,
       leadsM: leads.map((v) => +v.toFixed(2)),
+      firstTap,
     };
 
     if (shot) await B.page.screenshot({ path: shot });
@@ -206,7 +239,8 @@ const path = require("node:path");
     // B8b reconnect 1: Bob's connection drops (as a network failure would). His client reconnects by itself, asks
     // for the seat with its token and gets the same operative back; Alice never sees him turn into a bot.
     const bobId = (await B.page.evaluate(() => window.__echo.net())).myId;
-    // the shots above may have killed him: wait until he is back, and keep bots off him while he walks below
+    // the shots above may have killed him: wait until he is back. The bots stay held until he has walked: released
+    // before the shield (as they were), one could kill the 16-44 hp Bob in that gap, and a dead Bob can't walk
     await B.page.waitForFunction(() => window.__echo.combat().me.alive, null, { timeout: 20000, polling: 100 }).catch(() => {});
     await B.page.evaluate(() => window.__echo.devShield());
     const tDrop = Date.now();
@@ -225,6 +259,7 @@ const path = require("node:path");
     await B.page.waitForTimeout(500);
     const bx1 = await B.page.evaluate(() => window.__echo.state());
     const movedAfter = bx0 && bx1 ? Math.hypot(bx1.x - bx0.x, bx1.z - bx0.z) : 0;
+    await A.page.evaluate(() => window.__echo.devHoldBots(false));
     // why he didn't move, if he didn't: dead, unshielded (a lost devShield), inputs stuck, or no pointer lock
     const bobAfterWalk = await B.page.evaluate(() => { const c = window.__echo.combat().me; const n = window.__echo.net(); return { alive: c && c.alive, protected: c && c.protected, hp: c && c.hp, pending: n.pending, status: n.status, locked: document.pointerLockElement !== null }; });
     // B8b reconnect 2: Bob reloads the page: the tab kept the token, so the new page gets the same seat
