@@ -4,6 +4,7 @@ import {
   CALM_FOR_TEAM_SPAWN,
   DUMMY_RESPAWN,
   FRIENDLY_FIRE,
+  LAGCOMP,
   MAX_HP,
   MAX_INPUTS_PER_TICK,
   MAX_QUEUED_INPUTS,
@@ -42,6 +43,7 @@ import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanM
 import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
 import { Match, type MatchEvent, type MatchHost } from "./match.js";
+import { InterpBuffer } from "../net/interp.js";
 
 /** B6b Alarm Sweep: a running player's position, shown to everyone. */
 export type AlarmPing = { e: "alarmPing"; id: number; squad: number; x: number; y: number; z: number };
@@ -162,6 +164,14 @@ export class World implements MatchHost {
   /** Active phantoms (B4b). */
   readonly phantoms: Phantom[] = [];
   private nextPhantomId = 5000;
+  /**
+   * Where every player and phantom was at the end of each recent tick (B8a lag compensation): the same buffers,
+   * and the same interpolation, the clients draw them with, so a shot is judged against what the shooter saw.
+   */
+  private readonly pastPlayers = new Map<number, InterpBuffer>();
+  private readonly pastPhantoms = new Map<number, InterpBuffer>();
+  /** Tests only (dev hook `holdBots`): bots stand still and don't shoot, so a browser test can't be shot dead. */
+  holdBots = false;
   /** Events since the host last drained them (sent with the next snapshot). */
   events: SimEvent[] = [];
   private nextId = 1;
@@ -296,6 +306,7 @@ export class World implements MatchHost {
     if (p && this.match) this.match.drop(this, p, p.lastGround);
     this.players.delete(id);
     this.brains.delete(id);
+    this.pastPlayers.delete(id);
   }
 
   queueInput(id: number, input: PlayerInput): void {
@@ -348,6 +359,7 @@ export class World implements MatchHost {
       for (const [id, brain] of this.brains) {
         const p = this.players.get(id);
         if (!p?.alive) continue;
+        if (this.holdBots) continue; // tests only
         p.inputs.push(botThink(p, brain, view));
         // a bot locked onto an enemy's phantom was taken in by it (Ghost Story, B6c)
         if (this.match && brain.target && brain.lostT === 0) {
@@ -399,7 +411,7 @@ export class World implements MatchHost {
         if (!wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p.id, "land", m.x, m.y, m.z, false, null, rec);
         if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p.id, "reload", m.x, m.y, m.z, false, null, rec);
         for (const s of shots) this.sound(p.id, "shot", s.ox, s.oy, s.oz, false, s.weapon, rec, [s.dirs[0]!, s.dirs[1]!, s.dirs[2]!]);
-        for (const s of shots) this.resolveShot(p, s);
+        for (const s of shots) this.resolveShot(p, s, input.view);
         p.lastSeq = input.seq;
         n++;
       }
@@ -414,6 +426,32 @@ export class World implements MatchHost {
     this.match?.step(this);
     this.stepAlarm();
     this.tick++;
+    this.recordPast();
+  }
+
+  /** B8a: one sample per player and phantom, at the tick a snapshot taken now carries. */
+  private recordPast(): void {
+    const keep = (past: Map<number, InterpBuffer>, id: number, m: MoveState | Phantom["move"], alive: boolean): void => {
+      let b = past.get(id);
+      if (!b) past.set(id, (b = new InterpBuffer()));
+      b.push(this.tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: m.carrying, alive });
+    };
+    for (const p of this.players.values()) keep(this.pastPlayers, p.id, p.move, p.alive);
+    for (const ph of this.phantoms) keep(this.pastPhantoms, ph.id, ph.move, true);
+    for (const id of this.pastPhantoms.keys()) if (!this.phantoms.some((ph) => ph.id === id)) this.pastPhantoms.delete(id);
+  }
+
+  /** The tick a shot is judged at (B8a): what the shooter saw, at most LAGCOMP.maxRewindMs back; null = now. */
+  rewindTick(view: number | undefined): number | null {
+    if (view === undefined || !Number.isFinite(view)) return null;
+    const oldest = this.tick - (LAGCOMP.maxRewindMs * TICK_RATE) / 1000;
+    return Math.min(this.tick, Math.max(oldest, view));
+  }
+
+  /** Where `id` was at tick `rt` (B8a), or null if it wasn't there yet (the shooter couldn't have seen it). */
+  private pastPose(past: Map<number, InterpBuffer>, id: number, rt: number): ReturnType<InterpBuffer["peek"]> {
+    const b = past.get(id);
+    return b && rt >= b.first ? b.peek(rt) : null;
   }
 
   // ---------------------------------------------------------------- B4b Phantom + Scan Pulse
@@ -614,13 +652,21 @@ export class World implements MatchHost {
     }
   }
 
-  /** Authoritative hit resolution. (Lag compensation arrives with networking in B8.) */
-  private resolveShot(p: SimPlayer, s: Shot): void {
+  /**
+   * Authoritative hit resolution, lag-compensated (B8a): with a `view` tick, players and phantoms are where the
+   * shooter's screen drew them then (clamped, see rewindTick). Walls, dummies and who is alive NOW still count:
+   * a target that has died since can't be hit again, and one that was dead on the shooter's screen can't be hit.
+   */
+  private resolveShot(p: SimPlayer, s: Shot, view?: number): void {
     const def = WEAPONS[s.weapon];
+    const rt = this.rewindTick(view);
     const targets: Target[] = [...this.dummies];
     for (const o of this.players.values()) {
       if (o === p || !o.alive || (!FRIENDLY_FIRE && o.squad === p.squad)) continue; // teammates: bullets pass through
-      targets.push({ id: o.id, kind: "player", x: o.move.x, y: o.move.y, z: o.move.z, crouched: o.move.crouched, alive: true });
+      const was = rt === null ? null : this.pastPose(this.pastPlayers, o.id, rt);
+      if (was && !was.alive) continue; // dead (or not yet respawned) on the shooter's screen
+      const at = was ?? o.move; // no history yet (just joined): where they are now
+      targets.push({ id: o.id, kind: "player", x: at.x, y: at.y, z: at.z, crouched: at.crouched, alive: true });
     }
     const ends: number[] = [];
     const rippled = new Set<Phantom>();
@@ -631,7 +677,9 @@ export class World implements MatchHost {
       // phantoms: the bullet passes through with a ripple (GDD §4.2 tell), never damage, never a hit marker
       for (const ph of this.phantoms) {
         if (rippled.has(ph)) continue; // any phantom, your own too: bullets always pass through with a ripple
-        const hb = hitboxes(ph.move);
+        const at = rt === null ? ph.move : this.pastPose(this.pastPhantoms, ph.id, rt);
+        if (!at) continue; // not on the shooter's screen yet
+        const hb = hitboxes(at);
         const dx = s.dirs[i]!;
         const dy = s.dirs[i + 1]!;
         const dz = s.dirs[i + 2]!;

@@ -556,8 +556,11 @@ let frameMsAvg = 16;
 const fallback = newMoveState(0, 0, 0);
 let peek: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null; // debug camera for screenshots
 
+let devFrame: ((now: number) => void) | null = null; // test hook, see __echo.onFrame
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  devFrame?.(now);
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   fpsAvg += (1 / Math.max(dt, 1e-4) - fpsAvg) * 0.05;
@@ -576,7 +579,10 @@ function frame(now: number): void {
     acc -= TICK_DT;
     if (!me || (mySnap && !mySnap.alive) || match?.over) continue; // dead or match over: no inputs
     const { moveX, moveZ } = active ? input.axes() : { moveX: 0, moveZ: 0 };
-    const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() : 0, input.slot);
+    // B8a: what the others look like on this screen now (never past the newest snapshot: that is drawn when the
+    // buffer runs dry), so the server judges the shot against it
+    const view = Math.min(renderTick(now), lastServerTick);
+    const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() : 0, input.slot, view);
     transport.send({ t: "input", input: cmd });
     for (const s of tfx.shots) playShot(s);
     if (tfx.dry) sfx.dry();
@@ -885,6 +891,16 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   devTeleport: (x: number, y: number, z: number) => transport.send({ t: "dev", cmd: "teleport", x, y, z }),
   /** Offline worker only: long spawn protection, so a smoke test standing on a core isn't shot by hard bots. */
   devShield: () => transport.send({ t: "dev", cmd: "shield" }),
+  /** Dev server only: bots stand still and hold fire (a browser test of hit registration can't be shot dead). */
+  devHoldBots: (on: boolean) => transport.send({ t: "dev", cmd: "holdBots", on }),
+  /**
+   * Test hook (B8a): call `cb(now)` at the start of every frame, before this frame's inputs are made, so a test can
+   * aim at what this frame draws (`drawnAt(now)`); null removes it.
+   */
+  onFrame: (cb: ((now: number) => void) | null) => {
+    devFrame = cb;
+  },
+  drawnAt: (now: number) => operatives.drawn(now),
   /** Offline worker only: end the match now (tests the results panel and Play again). */
   devEndMatch: () => transport.send({ t: "dev", cmd: "endMatch" }),
   /** Offline worker only: start a map event in 1 s (the 1 s warning first). */

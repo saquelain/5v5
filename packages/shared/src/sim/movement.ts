@@ -28,6 +28,11 @@ export interface PlayerInput {
   buttons: number;
   /** Weapon slot wanted: 0 primary, 1 secondary. */
   slot: number;
+  /**
+   * The (fractional) server tick the player saw the others at when this input was made (B8a): the authority
+   * resolves this input's shots against that moment, clamped to LAGCOMP.maxRewindMs. Absent for bots and tests.
+   */
+  view?: number;
 }
 
 export function newMoveState(x: number, y: number, z: number, yaw = 0): MoveState {

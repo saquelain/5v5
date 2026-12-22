@@ -46,9 +46,12 @@ export class LocalPlayer {
     this.prevGun = structuredClone(snap.own.gun);
   }
 
-  /** Make the next input, predict it, and return it to send plus what happened. */
-  tick(moveX: number, moveZ: number, yaw: number, pitch: number, buttons: number, slot: number): { input: PlayerInput; fx: TickFx } {
-    const input: PlayerInput = { seq: ++this.seq, moveX, moveZ, yaw, pitch, buttons, slot };
+  /**
+   * Make the next input, predict it, and return it to send plus what happened. `view` is the server tick the
+   * others are drawn at right now (B8a): the authority judges this input's shots against that moment.
+   */
+  tick(moveX: number, moveZ: number, yaw: number, pitch: number, buttons: number, slot: number, view?: number): { input: PlayerInput; fx: TickFx } {
+    const input: PlayerInput = { seq: ++this.seq, moveX, moveZ, yaw, pitch, buttons, slot, ...(view !== undefined ? { view } : {}) };
     this.prev = { ...this.move };
     this.prevGun = structuredClone(this.gun);
     const before = this.prevGun;

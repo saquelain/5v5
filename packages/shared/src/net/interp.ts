@@ -97,20 +97,36 @@ export class InterpBuffer {
     return this.s.length;
   }
 
+  /** For drawing (the client): like `peek`, but counts a hold and drops samples it will never need again. */
   at(tick: number): InterpPose | null {
     const s = this.s;
-    if (!s.length) return null;
-    if (tick >= s.at(-1)!.tick) {
-      if (tick > s.at(-1)!.tick) this.holds++;
-      return s.at(-1)!.p;
-    }
-    if (tick <= s[0]!.tick) return s[0]!.p;
+    if (s.length && tick > s.at(-1)!.tick) this.holds++;
+    const i = this.bracket(tick);
+    if (i > 0) s.splice(0, i); // older than the bracket: never drawn again (the render time only goes forward)
+    return this.peek(tick);
+  }
+
+  /** The index of the sample at or before `tick` (0 before the first, the last one past the end). */
+  private bracket(tick: number): number {
+    const s = this.s;
+    if (s.length < 2 || tick <= s[0]!.tick) return 0;
+    if (tick >= s.at(-1)!.tick) return s.length - 1;
     let i = s.length - 2;
     while (i > 0 && s[i]!.tick > tick) i--;
+    return i;
+  }
+
+  /**
+   * The pose at `tick`, leaving the buffer as it is. The server's lag compensation (B8a) asks this of its own
+   * history for the tick a shooter was looking at, so it gets exactly what that client's `at` drew.
+   */
+  peek(tick: number): InterpPose | null {
+    const s = this.s;
+    if (!s.length) return null;
+    const i = this.bracket(tick);
+    if (i === s.length - 1 || tick <= s[0]!.tick) return s[i]!.p;
     const a = s[i]!;
     const b = s[i + 1]!;
-    // drop what is older than the bracket: it will never be drawn again (time only goes forward)
-    if (i > 0) s.splice(0, i);
     const A = a.p;
     const B = b.p;
     if (Math.hypot(B.x - A.x, B.z - A.z) > INTERP.teleport) return A; // respawn: jump at B's tick, don't slide

@@ -29,6 +29,7 @@ export type ClientMsg =
   | { t: "dev"; cmd: "teleport"; x: number; y: number; z: number }
   | { t: "dev"; cmd: "endMatch" }
   | { t: "dev"; cmd: "shield" }
+  | { t: "dev"; cmd: "holdBots"; on: boolean }
   | { t: "dev"; cmd: "event"; kind: MapEventKind };
 
 /** Who a player is (B7b slow lane): sent in `roster` only when someone joins, leaves or is replaced. */
@@ -239,6 +240,7 @@ export function sanitizeInput(raw: unknown): PlayerInput | null {
   const pitch = num("pitch");
   const buttons = num("buttons");
   const slot = num("slot");
+  const view = num("view");
   if (seq === null || moveX === null || moveZ === null || yaw === null || pitch === null || buttons === null || slot === null) return null;
   if (!Number.isInteger(seq) || seq < 1 || !Number.isInteger(buttons) || buttons < 0 || buttons > 0xffff) return null;
   const clamp = (v: number, m: number): number => Math.max(-m, Math.min(m, v));
@@ -251,6 +253,7 @@ export function sanitizeInput(raw: unknown): PlayerInput | null {
     pitch: clamp(pitch, Math.PI / 2),
     buttons,
     slot: slot === 1 ? 1 : 0,
+    ...(view !== null && view >= 0 ? { view } : {}), // a claim: the World clamps it to its rewind window
   };
 }
 

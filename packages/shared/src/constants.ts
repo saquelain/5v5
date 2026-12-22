@@ -50,6 +50,14 @@ export const INTERP = { onlineMs: 100, offlineMs: 50, teleport: 3, maxSamples: 3
 /** Lag simulator (B7c): a "lost" message over TCP arrives after a retransmit, holding up the ones behind it. */
 export const NETSIM = { retransmitMs: 200 };
 /** Ping (B7c): one ping a second; the shown value is smoothed. */
+/**
+ * Lag compensation (B8a): a human's shot is resolved against where the targets were on that player's screen (the
+ * render tick sent with each input), at most `maxRewindMs` back. Valve's engine keeps 1 s, CS caps it at 200 ms and
+ * Valorant at 140 ms, but those clients interpolate a few ms; ours spends INTERP.onlineMs of the window on
+ * interpolation, so 250 ms covers about 150 ms of round trip before a player has to lead (TECH.md "Lag compensation").
+ */
+export const LAGCOMP = { maxRewindMs: 250 };
+
 export const PING = { intervalMs: 1000, smooth: 0.3 };
 
 // ---------------------------------------------------------------- B2 combat

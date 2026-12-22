@@ -181,6 +181,7 @@ export class Room {
       w.damagePlayer(p, 9999, null, null, false);
     } else if (msg.cmd === "teleport") Object.assign(p.move, { x: msg.x, y: msg.y, z: msg.z, vx: 0, vy: 0, vz: 0 });
     else if (msg.cmd === "shield") p.protectT = 600;
+    else if (msg.cmd === "holdBots") w.holdBots = msg.on === true;
     else if (msg.cmd === "event") w.match?.forceEvent(msg.kind, 1);
     else if (msg.cmd === "endMatch" && w.match) w.match.timeLeft = 0;
   }

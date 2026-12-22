@@ -1,6 +1,7 @@
 // Online smoke test (B7a): the real Node server (dev hooks on) and two real browser pages, Alice and Bob.
 // Both join one room over WebSocket, see each other (named, not [BOT]), walk with near-zero correction, Alice shoots
 // Bob and the server confirms the hit; nobody gets anyone else's private data; Bob leaves and a [BOT] takes his place.
+// B8a: Alice hits a strafing Bob by aiming where her screen draws him (lag compensation), with or without --lag.
 // B7c: Bob's screen draws Alice from a snapshot buffer at a steady speed; ping is shown. With --lag the (dev) server's
 // lag simulator delays both pages (150 ms round trip, ±30 ms jitter, 1 % loss; or --lag=<ms>,<jitter>,<loss %>) and the
 // limits are the lagged ones. `npm run smoke:lag` = --lag.
@@ -95,6 +96,7 @@ const path = require("node:path");
     const netA2 = await A.page.evaluate(() => window.__echo.net());
     const heldPct = (100 * netB2.framesHeld) / Math.max(1, netB2.framesDrawn);
 
+    await A.page.evaluate(() => window.__echo.devHoldBots(true)); // no bot shoots Bob (or Alice) during the shots
     // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
     await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
     await A.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -13));
@@ -122,6 +124,74 @@ const path = require("node:path");
     await A.page.mouse.up();
     await B.page.waitForTimeout(400);
     const bAfter = await B.page.evaluate(() => window.__echo.combat());
+    // B8a lag compensation: Bob strafes left and right 5 m in front of Alice; Alice's page aims every frame at where
+    // Bob is DRAWN on her screen (100 ms + latency behind where he is) and taps the trigger. The server must judge
+    // each shot against that moment: without lag compensation these shots trail him by a body width or more.
+    const aliceSquad = rosterA.find((p) => p.name === "Alice").squad;
+    // the static shots may have killed Bob: wait for him to be back, with his spawn protection over
+    await B.page.waitForFunction(() => window.__echo.combat().me.alive && !window.__echo.combat().me.protected, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
+    await A.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -13));
+    await B.page.evaluate(() => window.__echo.setLook(0, 0)); // facing -z: D runs +x, A runs -x
+    await A.page.waitForTimeout(800);
+    await A.page.evaluate((mySquad) => {
+      // aim inside the game's own frame, before its inputs are made, at what that frame draws
+      window.__echo.onFrame((now) => {
+        const e = window.__echo;
+        const me = e.state();
+        if (!me) return;
+        const foes = e.drawnAt(now).filter((d) => d.alive && d.squad !== mySquad && Math.hypot(d.x - me.x, d.z - me.z) < 9);
+        foes.sort((u, v) => Math.hypot(u.x - me.x, u.z - me.z) - Math.hypot(v.x - me.x, v.z - me.z));
+        const f = foes[0];
+        if (f) {
+          const dist = Math.hypot(f.x - me.x, f.z - me.z);
+          e.setLook(Math.atan2(-(f.x - me.x), -(f.z - me.z)), Math.atan2(1.0 - 1.62, dist));
+        }
+        window.__aimAt = f ? { x: f.x, z: f.z } : null;
+      });
+    }, aliceSquad);
+    let strafing = true;
+    const strafe = (async () => {
+      for (let leg = 0; strafing; leg++) {
+        const key = leg % 2 ? "KeyA" : "KeyD";
+        await B.page.keyboard.down(key);
+        await B.page.waitForTimeout(leg === 0 ? 350 : 700); // start in the middle: legs of about 3 m each way
+        await B.page.keyboard.up(key);
+      }
+    })();
+    await B.page.waitForTimeout(500);
+    const mv0 = { a: await A.page.evaluate(() => window.__echo.combat()), b: await B.page.evaluate(() => window.__echo.combat()) };
+    const leads = [];
+    let taps = 0;
+    let mvHits = 0;
+    for (; taps < 10 && mvHits < 2; taps++) {
+      // how far Bob really is from where Alice sees him, at the moment she fires
+      const drawnAt = await A.page.evaluate(() => window.__aimAt);
+      const real = await B.page.evaluate(() => window.__echo.state());
+      if (drawnAt) leads.push(Math.hypot(real.x - drawnAt.x, real.z - drawnAt.z));
+      await A.page.mouse.down();
+      await A.page.waitForTimeout(60);
+      await A.page.mouse.up();
+      await A.page.waitForTimeout(500); // recoil settles; the hit comes back
+      mvHits = (await A.page.evaluate(() => window.__echo.combat())).hitsShown - mv0.a.hitsShown;
+    }
+    strafing = false;
+    await strafe;
+    await A.page.evaluate(() => window.__echo.onFrame(null));
+    await A.page.evaluate(() => window.__echo.devHoldBots(false));
+    await A.page.waitForTimeout(400);
+    const mv1 = { a: await A.page.evaluate(() => window.__echo.combat()), b: await B.page.evaluate(() => window.__echo.combat()) };
+    leads.sort((u, v) => u - v);
+    const strafeShot = {
+      taps,
+      shotsFired: mv1.a.shotsFired - mv0.a.shotsFired,
+      hitsShown: mv1.a.hitsShown - mv0.a.hitsShown,
+      bobDamage: mv1.b.damageTaken - mv0.b.damageTaken,
+      bobHp: mv1.b.me.hp,
+      leadMedianM: leads.length ? +leads[leads.length >> 1].toFixed(2) : null,
+      leadsM: leads.map((v) => +v.toFixed(2)),
+    };
+
     if (shot) await B.page.screenshot({ path: shot });
     const leaksA = (await A.page.evaluate(() => window.__echo.net())).othersPrivate;
     const leaksB = (await B.page.evaluate(() => window.__echo.net())).othersPrivate;
@@ -139,6 +209,7 @@ const path = require("node:path");
       roster: { a: rosterA.length, b: rosterB.length, humansSeenByA, humansSeenByB, botsTagged, overlayOnline },
       move: { walked: +walked.toFixed(2), maxCorrection: +maxCorr.toFixed(4), aliceOnBGap: +seenGap.toFixed(2) },
       feel: { lag: LAG, pingA: netA2.ping && +netA2.ping.toFixed(1), pingShownA: netA2.pingShown, interpMs: netB2.interpMs, drawnSpeeds: speeds.map((v) => +v.toFixed(2)), aliceSpeeds: aSpeeds.map((v) => +v.toFixed(2)), judged: mid.length, avgSpeed: +avgSpeed.toFixed(2), jerky, behindM: seen.map((x) => +x.behind.toFixed(2)), heldPct: +heldPct.toFixed(1) },
+      strafeShot,
       shoot: { bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       leave: { players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
@@ -153,6 +224,7 @@ const path = require("node:path");
       netA2.pongs >= 2 && netA2.pingShown !== "" && (LAG ? netA2.ping > simLag && netA2.ping < simLag + 450 : netA2.ping < 400) &&
       netB2.interpMs === 100 && seen.length >= 12 && mid.length >= 5 && jerky <= (LAG ? 2 : 1) && heldPct < (LAG ? 15 : 5) &&
       !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0 &&
+      strafeShot.hitsShown >= 2 && strafeShot.bobDamage > 0 && strafeShot.taps <= 6 && (!LAG || strafeShot.leadMedianM > 0.5) &&
       leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6 &&
       netEnd.bytesIn / netEnd.messagesIn < 750 &&
       afterLeave.length === 8 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) &&
