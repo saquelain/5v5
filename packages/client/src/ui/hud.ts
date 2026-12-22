@@ -58,9 +58,12 @@ export class Hud {
           <b>Q</b> Phantom (replays your last 6 s) · <b>F</b> Scan Pulse (reveals echoes &amp; phantoms within 20 m)<br/>
           <b>Mouse</b> look · <b>Esc</b> pause · <b>F3</b> debug
         </div>
+        <div class="room" hidden></div>
         <div class="build"></div>
       </div>`;
     this.overlay.addEventListener("click", onPlay);
+    // B8c: selecting the invite link must not start the game
+    this.overlay.querySelector(".room")!.addEventListener("click", (e) => e.stopPropagation());
     this.root.prepend(this.hurt);
     this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.netwarn, this.debug, this.overlay);
     parent.append(this.root);
@@ -204,6 +207,13 @@ export class Hud {
     const t = `PING ${Math.round(ms)} ms`;
     if (this.ping.textContent !== t) this.ping.textContent = t;
     this.ping.dataset.level = ms >= 180 ? "bad" : ms >= 100 ? "warn" : "ok";
+  }
+
+  /** B8c: the online room on the menu (its code; for a private room, the link to send friends). null = hide. */
+  setRoom(text: string | null): void {
+    const r = this.overlay.querySelector<HTMLElement>(".room")!;
+    r.hidden = text === null;
+    r.textContent = text ?? "";
   }
 
   /** B8b: a connection problem the client is handling (reconnecting). null = hide. */

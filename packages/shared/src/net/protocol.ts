@@ -20,6 +20,8 @@ export type ClientMsg =
       event?: MapEventKind;
       /** B8b: the token from the last welcome: within 30 s of a drop, the server gives the same seat back. */
       token?: string;
+      /** B8c (online): "new" = a private room; a code = that room; absent = quick play. */
+      room?: string;
       /** B7c lag simulator (?lag=&jitter=&loss=): the worker always takes it, the server only with ECHO_DEV=1. */
       lag?: { lag: number; jitter: number; loss: number };
     }
@@ -183,6 +185,9 @@ export type ServerMsg =
       token?: string;
       /** B8b: the same operative, same match, after a reconnect (not a new match). */
       resumed?: boolean;
+      /** B8c (online): the room's code, and whether it is private (quick play never fills it). */
+      room?: string;
+      private?: boolean;
     }
   | { t: "pong"; t0: number }
   | {

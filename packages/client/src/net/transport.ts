@@ -45,7 +45,7 @@ export class SocketTransport implements Transport {
   private closeCb: (reason: string) => void = () => {};
   /** Set once the socket has opened (B8b: only a connection that worked is worth retrying). */
   opened = false;
-  /** The server's close code (4001 = room full: retrying won't help). */
+  /** The server's close code (4001 room full, 4002 no join, 4003 server full, 4004 no such room: retrying won't help). */
   closeCode = 0;
   /** This connection's half of the stream codec (B7b): it must see every server message, in order. */
   private readonly decoder = new ServerDecoder();
@@ -145,7 +145,7 @@ export class ReconnectingSocket implements Transport {
   private lost(s: SocketTransport, reason: string): void {
     if (s !== this.sock || this.status === "closed") return;
     const fatal = !s.opened && this.reconnects === 0 && this.status === "connecting"; // never got in at all
-    if (fatal || s.closeCode === 4001) return this.giveUp(reason);
+    if (fatal || (s.closeCode >= 4001 && s.closeCode <= 4004)) return this.giveUp(reason); // a refusal, not a network drop
     if (this.status !== "reconnecting") this.lostAt = this.now();
     this.status = "reconnecting";
     const wait = RECONNECT.retryMs[Math.min(this.tries, RECONNECT.retryMs.length - 1)]!;

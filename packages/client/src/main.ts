@@ -136,8 +136,17 @@ const matchHud = new MatchHud(hud.root, () => {
 const scoreboard = new Scoreboard(hud.root);
 const params = new URLSearchParams(location.search);
 const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
-/** Online (B7a): ?server=ws://host:port plays on that server; without it the match runs in a worker on this machine. */
-const serverUrl = mode === "skirmish" ? params.get("server") : null;
+/**
+ * Online (B7a): ?server=ws://host:port plays on that server; B8c: ?online plays on the server this page came from
+ * (a deployed server serves the client too). Without either the match runs in a worker on this machine.
+ */
+const sameHost = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
+const serverUrl = mode !== "skirmish" ? null : params.get("server") ?? (params.has("online") || params.has("room") ? sameHost : null);
+/**
+ * B8c rooms (online): ?room=new opens a private room (its code goes into the address bar: that link is the invite),
+ * ?room=ABCD joins that room; without it, quick play puts you in the fullest public match with a free seat.
+ */
+let roomParam: string | undefined = params.get("room")?.trim() || undefined;
 const playerName = params.get("name") ?? "Operative";
 /** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
 const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
@@ -155,7 +164,16 @@ const seatKey = `echo.seat:${serverUrl ?? ""}`;
 const seatToken = (): string | null => (serverUrl ? sessionStorage.getItem(seatKey) : null);
 function join(): void {
   const token = seatToken();
-  transport.send({ t: "join", name: playerName, mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}), ...(lagged ? { lag: lagSim } : {}), ...(token ? { token } : {}) });
+  transport.send({
+    t: "join",
+    name: playerName,
+    mode,
+    bots: botLevel,
+    ...(forcedEvent ? { event: forcedEvent } : {}),
+    ...(lagged ? { lag: lagSim } : {}),
+    ...(token ? { token } : {}),
+    ...(serverUrl && roomParam ? { room: roomParam } : {}),
+  });
 }
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
@@ -187,6 +205,8 @@ let pongs = 0;
 let disconnected = "";
 let resumes = 0;
 let othersPrivate = 0;
+let roomCode = "";
+let roomPrivate = false;
 transport.onClose((reason) => {
   disconnected = reason;
   active = false;
@@ -236,6 +256,23 @@ const remoteTo = new THREE.Vector3();
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
     if (msg.token) sessionStorage.setItem(seatKey, msg.token);
+    if (msg.room) {
+      roomCode = msg.room;
+      roomPrivate = msg.private === true;
+      if (roomPrivate) {
+        // ?room=new must not open another room on a reconnect: from now on this tab means this room
+        roomParam = msg.room;
+        const u = new URL(location.href);
+        u.searchParams.delete("online");
+        u.searchParams.set("room", msg.room);
+        history.replaceState(null, "", u);
+      }
+      // the invite carries only where to play: not this player's name or test settings
+      const invite = new URL(location.origin + location.pathname);
+      if (params.get("server")) invite.searchParams.set("server", params.get("server")!);
+      invite.searchParams.set("room", msg.room);
+      hud.setRoom(roomPrivate ? `PRIVATE ROOM ${msg.room} · invite: ${invite.href}` : `QUICK PLAY · room ${msg.room}`);
+    }
     if (msg.resumed) resumes++;
     if (myId) {
       // a new match (Play again): forget the old one, the next snapshot sets everything up again
@@ -936,6 +973,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     disconnected,
     reconnects: socket ? socket.reconnects : 0,
     resumes,
+    room: roomCode,
+    roomPrivate,
     bytesIn: socket ? socket.bytesIn : 0,
     messagesIn: socket ? socket.messagesIn : 0,
     myId,

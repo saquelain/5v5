@@ -1,9 +1,13 @@
-// The online host (B7a): the same World as the offline worker, in a Node room, over WebSocket (TECH.md).
-import { createServer } from "node:http";
+// The online host (B7a): the same World as the offline worker, in Node rooms (B8c: a Lobby of them), over WebSocket
+// (TECH.md). B8c: it can also serve the built client from the same address, so a playtest needs one link.
+import { readFile, stat } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
+import { extname, join, normalize, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import { decodeClient, type BotLevel } from "@echo/shared";
-import { Room, type Conn } from "./room.js";
+import { Lobby } from "./lobby.js";
+import type { Conn } from "./room.js";
 
 export interface ServerOptions {
   /** 0 = any free port (tests). */
@@ -12,15 +16,80 @@ export interface ServerOptions {
   bots: BotLevel;
   seed?: () => number;
   holdMs?: number;
+  /** B8c: the most rooms at once (default ROOMS.max). */
+  maxRooms?: number;
+  /** B8c: serve this folder (the client build) over HTTP too; `/` redirects to `/?online`. */
+  staticDir?: string;
 }
 
-/** Start the HTTP + WebSocket server with one room. Resolves once listening. */
-export function startServer(opts: ServerOptions): Promise<{ port: number; room: Room; close(): Promise<void> }> {
-  const room = new Room({ bots: opts.bots, dev: opts.dev, ...(opts.seed ? { seed: opts.seed } : {}), ...(opts.holdMs ? { holdMs: opts.holdMs } : {}) });
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".glb": "model/gltf-binary",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+/** A file from the client build, or false. Never outside `root` (no `..`, no absolute paths). */
+async function serveFile(root: string, urlPath: string, res: ServerResponse): Promise<boolean> {
+  let rel: string;
+  try {
+    rel = decodeURIComponent(urlPath);
+  } catch {
+    return false;
+  }
+  if (rel.includes("\0")) return false;
+  const file = normalize(join(root, rel.endsWith("/") ? rel + "index.html" : rel));
+  if (file !== root && !file.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
+  try {
+    if (!(await stat(file)).isFile()) return false;
+    const body = await readFile(file);
+    // hashed build files never change; the page itself must be fetched fresh after a deploy
+    const cache = /[\\/]assets[\\/]/.test(file) ? "public, max-age=31536000, immutable" : "no-cache";
+    res.writeHead(200, { "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": cache });
+    res.end(body);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Start the HTTP + WebSocket server and its lobby of rooms. Resolves once listening. */
+export function startServer(opts: ServerOptions): Promise<{ port: number; lobby: Lobby; close(): Promise<void> }> {
+  const lobby = new Lobby({
+    bots: opts.bots,
+    dev: opts.dev,
+    ...(opts.seed ? { seed: opts.seed } : {}),
+    ...(opts.holdMs ? { holdMs: opts.holdMs } : {}),
+    ...(opts.maxRooms ? { maxRooms: opts.maxRooms } : {}),
+  });
+  const root = opts.staticDir ? normalize(opts.staticDir) : null;
   const http = createServer((req, res) => {
-    if (req.url === "/health") {
-      res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
-      res.end(JSON.stringify({ ok: true, humans: room.humans, away: room.away, tick: room.world?.tick ?? 0, snapshotBytes: room.lastSnapshotBytes }));
+    const url = new URL(req.url ?? "/", "http://x");
+    if (url.pathname === "/health") {
+      res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "no-store" });
+      res.end(JSON.stringify({ ok: true, rooms: lobby.rooms.size, humans: lobby.humans, away: lobby.away, snapshotBytes: lobby.snapshotBytes }));
+      return;
+    }
+    if (root && req.method === "GET") {
+      // the page served from here plays online, on this server: `/` → `/?online` (other queries pass through)
+      if (url.pathname === "/" && !url.search) {
+        res.writeHead(302, { location: "/?online" }).end();
+        return;
+      }
+      void serveFile(root, url.pathname, res).then((done) => {
+        if (!done) res.writeHead(404).end();
+      });
       return;
     }
     res.writeHead(404).end();
@@ -40,14 +109,14 @@ export function startServer(opts: ServerOptions): Promise<{ port: number; room: 
     };
     alive.set(ws, true);
     ws.on("pong", () => alive.set(ws, true));
-    room.connect(conn);
+    lobby.connect(conn);
     ws.on("message", (data, isBinary) => {
       if (!isBinary) return;
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       const msg = decodeClient(buf);
-      if (msg) room.message(conn, msg);
+      if (msg) lobby.message(conn, msg);
     });
-    ws.on("close", () => room.disconnect(conn));
+    ws.on("close", () => lobby.disconnect(conn));
     ws.on("error", () => ws.terminate());
   });
 
@@ -63,15 +132,15 @@ export function startServer(opts: ServerOptions): Promise<{ port: number; room: 
     }
   }, 10_000);
 
-  // The 30 Hz room clock: an accumulator, so timer jitter doesn't change the sim rate.
-  const clock = setInterval(() => room.pump(), 4);
+  // The 30 Hz room clocks: an accumulator each, so timer jitter doesn't change the sim rate.
+  const clock = setInterval(() => lobby.pump(), 4);
 
   return new Promise((resolve) => {
     http.listen(opts.port, () => {
       const port = (http.address() as AddressInfo).port;
       resolve({
         port,
-        room,
+        lobby,
         close: () =>
           new Promise<void>((done) => {
             clearInterval(beat);

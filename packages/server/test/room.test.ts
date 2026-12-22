@@ -3,23 +3,7 @@ import { WebSocket } from "ws";
 import { MAP_EVENT, ServerDecoder, TICK_DT, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
 import { MAX_HUMANS, Room, type Conn } from "../src/room.js";
 import { startServer } from "../src/server.js";
-
-/** A fake connection that decodes what the room sends. */
-class FakeConn implements Conn {
-  got: ServerMsg[] = [];
-  closed: { code: number; reason: string } | null = null;
-  buffered = 0;
-  private readonly dec = new ServerDecoder(); // one stream decoder per connection, like the client's
-  send(data: Uint8Array): void {
-    this.got.push(this.dec.decode(data));
-  }
-  close(code: number, reason: string): void {
-    this.closed = { code, reason };
-  }
-  last<T extends ServerMsg["t"]>(t: T): Extract<ServerMsg, { t: T }> | undefined {
-    return this.got.filter((m) => m.t === t).at(-1) as Extract<ServerMsg, { t: T }> | undefined;
-  }
-}
+import { FakeConn } from "./fake.js";
 
 function room(dev = false): { r: Room; join: (name: string, extra?: Partial<Extract<ClientMsg, { t: "join" }>>) => FakeConn; step: (n?: number) => void } {
   const r = new Room({ bots: "normal", dev, seed: () => 7 });

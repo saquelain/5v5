@@ -1,0 +1,20 @@
+# Render Blueprint (B8c): one web service = the game server + the built client on one address.
+# Not deployed from here: connecting this repo in Render is the owner's step (docs/TECH.md "Deploy B8c").
+# Free plan: sleeps after 15 min with no traffic and takes about a minute to wake on the next page load.
+services:
+  - type: web
+    name: echo-protocol
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CLIENT_DIR
+        value: packages/client/dist
+      - key: BOTS
+        value: normal
+      - key: MAX_ROOMS # 0.1 CPU: ~2 ms of the 33 ms tick per room (constants.ts ROOMS); 6 rooms = 48 players
+        value: "6"

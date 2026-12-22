@@ -64,6 +64,14 @@ export const LAGCOMP = { maxRewindMs: 250 };
  */
 export const RECONNECT = { holdMs: 30_000, retryMs: [500, 1000, 2000, 4000, 4000, 4000, 4000, 4000, 4000, 4000] };
 
+/**
+ * B8c rooms: at most `max` per server (the MAX_ROOMS env overrides it), 4-letter codes, a private room's code kept
+ * this long once empty, and a socket that hasn't sent `join` by `joinWithinMs` is closed. Measured 2026-12-22 on the
+ * dev container (1 CPU): ~0.2 ms of the 33 ms tick per room (sim + 7 bots + snapshots; a room of 8 humans costs the
+ * same). So 20 rooms ≈ 4 ms on one full CPU; Render's free plan has 0.1 CPU (~2 ms a room): render.yaml sets 6.
+ */
+export const ROOMS = { max: 20, codeLength: 4, privateIdleMs: 10 * 60_000, joinWithinMs: 10_000 };
+
 export const PING = { intervalMs: 1000, smooth: 0.3 };
 
 // ---------------------------------------------------------------- B2 combat

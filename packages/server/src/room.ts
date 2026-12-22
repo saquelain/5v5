@@ -62,6 +62,9 @@ export interface RoomOptions {
   seed?: () => number;
   /** How long a dropped seat is held (B8b; tests shorten it). Default RECONNECT.holdMs. */
   holdMs?: number;
+  /** B8c: the room's code (players type it to join) and whether quick play may put strangers in it. */
+  code?: string;
+  private?: boolean;
 }
 
 /** Stop sending snapshots to a client this far behind (bytes queued): it skips ticks instead of lagging further. */
@@ -89,9 +92,38 @@ export class Room {
   private now = 0;
   /** Encoded bytes of the last snapshot sent per member, for the health check. */
   lastSnapshotBytes = 0;
+  /** B8c: when the room last became empty (no connection, no held seat); -1 while someone is in it. */
+  emptySince = -1;
 
   constructor(private readonly opts: RoomOptions) {
     this.level = opts.bots;
+  }
+
+  get code(): string {
+    return this.opts.code ?? "";
+  }
+
+  get isPrivate(): boolean {
+    return this.opts.private === true;
+  }
+
+  /** B8c: seats a new player could take (held seats are taken). */
+  get seatsFree(): number {
+    return this.world ? MAX_HUMANS - this.humans - this.held.size : MAX_HUMANS;
+  }
+
+  /** B8c: whether a match is on that a quick-play joiner can drop into (not the results screen). */
+  get playing(): boolean {
+    return !!this.world && !this.world.match?.over;
+  }
+
+  /** B8c: the seat this token holds is in this room. */
+  holds(token: unknown): boolean {
+    return typeof token === "string" && this.held.has(token);
+  }
+
+  get connections(): number {
+    return this.members.size;
   }
 
   get humans(): number {
@@ -207,7 +239,16 @@ export class Room {
   private welcome(m: Member, resumed: boolean): void {
     const w = this.world!;
     m.token = randomBytes(16).toString("hex");
-    this.sendTo(m, { t: "welcome", id: m.id, tick: w.tick, mapName: w.map.name, token: m.token, ...(resumed ? { resumed } : {}) });
+    this.sendTo(m, {
+      t: "welcome",
+      id: m.id,
+      tick: w.tick,
+      mapName: w.map.name,
+      token: m.token,
+      ...(this.code ? { room: this.code } : {}),
+      ...(this.isPrivate ? { private: true } : {}),
+      ...(resumed ? { resumed } : {}),
+    });
   }
 
   /** A new match: humans keep their squads, bots fill the rest. */
@@ -271,6 +312,9 @@ export class Room {
     this.expire(now);
     this.step(now);
     for (const m of this.members.values()) if (m.lagOut) for (const data of m.lagOut.take(now)) m.conn.send(data);
+    const empty = this.members.size === 0 && this.held.size === 0;
+    if (!empty) this.emptySince = -1;
+    else if (this.emptySince < 0) this.emptySince = now;
   }
 
   private step(now: number): void {

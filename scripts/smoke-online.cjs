@@ -3,6 +3,9 @@
 // Bob and the server confirms the hit; nobody gets anyone else's private data; Bob leaves and a [BOT] takes his place.
 // B8b: Bob's connection drops and his client gets the same seat back; a page reload does too; when he leaves for
 // good his seat is held (3 s here), then a [BOT] drives his operative.
+// B8c: the same server also serves the built client: a page from it opens a private room (?room=new, the code goes
+// into the address bar), a second joins it by code (lower case), a third quick-plays into Alice's public match, and
+// a wrong code is refused for good.
 // B8a: Alice hits a strafing Bob by aiming where her screen draws him (lag compensation), with or without --lag.
 // B7c: Bob's screen draws Alice from a snapshot buffer at a steady speed; ping is shown. With --lag the (dev) server's
 // lag simulator delays both pages (150 ms round trip, ±30 ms jitter, 1 % loss; or --lag=<ms>,<jitter>,<loss %>) and the
@@ -21,7 +24,7 @@ const path = require("node:path");
   const shot = args[1];
   const lagQuery = LAG ? `&lag=${simLag}&jitter=${simJitter}&loss=${simLoss}` : "";
   const port = 8790 + Math.floor(Math.random() * 100);
-  const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000" }, stdio: ["ignore", "pipe", "pipe"] });
+  const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000", CLIENT_DIR: path.join(__dirname, "../packages/client/dist") }, stdio: ["ignore", "pipe", "pipe"] });
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
@@ -247,6 +250,53 @@ const path = require("node:path");
     const health = await (await fetch(`http://localhost:${port}/health`)).json();
     const netEnd = await A.page.evaluate(() => window.__echo.net());
 
+    // B8c rooms, on pages the game server serves itself (same address, no ?server)
+    const base = `http://localhost:${port}`;
+    const redirect = await fetch(base + "/", { redirect: "manual" });
+    const openHere = async (name, query, waitReady = true) => {
+      const ctx = await browser.newContext({ viewport: { width: 480, height: 270 }, deviceScaleFactor: 1 });
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
+      page.on("console", (m) => m.type() === "error" && !/no such room/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+      await page.goto(`${base}/?${query}&name=${name}&bots=easy`);
+      // a refused join never gets a world: wait for the page's hook only
+      await page.waitForFunction((r) => window.__echo && (!r || window.__echo.ready), waitReady, { timeout: 20000 });
+      return { page, ctx };
+    };
+    const roomOn = (pg) => pg.waitForFunction(() => window.__echo.net().room !== "" && window.__echo.net().myId > 0, null, { timeout: 15000 }).then(() => pg.evaluate(() => window.__echo.net())).catch(() => null);
+    const C = await openHere("Cara", "room=new");
+    const netC = await roomOn(C.page);
+    const code = netC ? netC.room : "";
+    const urlC = C.page.url();
+    const roomText = await C.page.evaluate(() => document.querySelector(".room").textContent);
+    const D = await openHere("Dan", `room=${code.toLowerCase()}`);
+    const netD = await roomOn(D.page);
+    await C.page.waitForTimeout(600);
+    const caraSees = (await C.page.evaluate(() => window.__echo.combat().players)).filter((p) => !p.isBot).map((p) => p.name).sort();
+    const E = await openHere("Eve", "online");
+    const netE = await roomOn(E.page);
+    const aliceRoom = (await A.page.evaluate(() => window.__echo.net())).room;
+    const X = await openHere("Xan", "room=ZZZQ", false);
+    await X.page.waitForFunction(() => /DISCONNECTED/.test(document.querySelector(".build").textContent), null, { timeout: 10000 }).catch(() => {});
+    const xNote = await X.page.evaluate(() => document.querySelector(".build").textContent);
+    const xNet = await X.page.evaluate(() => window.__echo.net());
+    const healthRooms = await (await fetch(base + "/health")).json();
+    const rooms = {
+      redirect: `${redirect.status} ${redirect.headers.get("location")}`,
+      privateCode: code,
+      privateFlag: netC ? netC.roomPrivate : null,
+      urlHasCode: urlC.includes(`room=${code}`) && !urlC.includes("room=new"),
+      roomText,
+      danRoom: netD ? netD.room : null,
+      caraSees,
+      eveRoom: netE ? netE.room : null,
+      aliceRoom,
+      eveNotPrivate: netE ? !netE.roomPrivate : null,
+      wrongCode: { note: xNote.slice(0, 60), status: xNet.status, reconnects: xNet.reconnects },
+      health: healthRooms,
+    };
+    for (const x of [C, D, E, X]) await x.ctx.close().catch(() => {});
+
     const result = {
       net: { a: netA.status, b: netB.status, kind: netA.kind, kbIn: Math.round(netEnd.bytesIn / 1024), msgs: netEnd.messagesIn, kbPerMsg: +(netEnd.bytesIn / 1024 / netEnd.messagesIn).toFixed(2) },
       roster: { a: rosterA.length, b: rosterB.length, humansSeenByA, humansSeenByB, botsTagged, overlayOnline },
@@ -256,6 +306,7 @@ const path = require("node:path");
       shoot: { bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       reconnect,
+      rooms,
       leave: { heldName: heldOnA ? heldOnA.name : null, awayWhileHeld: healthHeld.away, sameIdNowBot: (afterLeave.find((p) => p.id === bobId) || {}).name || null, players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
       health,
       errors,
@@ -278,6 +329,10 @@ const path = require("node:path");
       seenAsBob: !!reconnect.bobOnA && reconnect.bobOnA.name === "Bob" && !reconnect.bobOnA.isBot,
       movesAfter: reconnect.movedAfter > 1 && reconnect.movedAfter < 8, // walked, not teleported (a respawn would also "move")
       reloadResume: reconnect.afterReload.id === bobId && reconnect.afterReload.resumes === 1,
+      rooms: rooms.redirect === "302 /?online" && /^[A-HJKMNP-Z]{4}$/.test(code) && rooms.privateFlag === true && rooms.urlHasCode &&
+        roomText === `PRIVATE ROOM ${code} · invite: ${base}/?room=${code}` && rooms.danRoom === code && caraSees.join() === "Cara,Dan" &&
+        rooms.eveRoom === aliceRoom && rooms.eveNotPrivate === true && /no such room/.test(xNote) && xNet.status === "closed" && xNet.reconnects === 0 &&
+        healthRooms.rooms === 2,
       heldThenBot: !!heldOnA && heldOnA.name === "Bob" && healthHeld.away === 1 && String((afterLeave.find((p) => p.id === bobId) || {}).name).startsWith("[BOT] "),
     };
     const failed = Object.keys(checks).filter((k) => !checks[k]);

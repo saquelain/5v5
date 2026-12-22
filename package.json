@@ -8,6 +8,7 @@
     "packages/server"
   ],
   "scripts": {
+    "start": "tsx packages/server/src/index.ts",
     "dev": "npm run dev -w @echo/client",
     "build": "npm run build -w @echo/client",
     "preview": "npm run preview -w @echo/client",
@@ -24,5 +25,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
