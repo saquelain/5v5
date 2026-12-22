@@ -18,6 +18,8 @@ export type ClientMsg =
       bots?: BotLevel;
       /** playtesting: force the map event, ~25 s in */
       event?: MapEventKind;
+      /** B8b: the token from the last welcome: within 30 s of a drop, the server gives the same seat back. */
+      token?: string;
       /** B7c lag simulator (?lag=&jitter=&loss=): the worker always takes it, the server only with ECHO_DEV=1. */
       lag?: { lag: number; jitter: number; loss: number };
     }
@@ -172,7 +174,16 @@ export interface TargetSnap {
 
 /** Messages from the authoritative sim to a client. */
 export type ServerMsg =
-  | { t: "welcome"; id: number; tick: number; mapName: string }
+  | {
+      t: "welcome";
+      id: number;
+      tick: number;
+      mapName: string;
+      /** B8b (online): this seat's reconnect token, new with every welcome. Keep it to get the seat back. */
+      token?: string;
+      /** B8b: the same operative, same match, after a reconnect (not a new match). */
+      resumed?: boolean;
+    }
   | { t: "pong"; t0: number }
   | {
       t: "snapshot";

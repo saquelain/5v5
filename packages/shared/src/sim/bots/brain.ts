@@ -9,9 +9,7 @@ import {
   MAP_EVENT,
   MATCH,
   PHANTOM,
-  QUIET_STEP_RADIUS,
   SCAN,
-  SOUND,
   TICK_DT,
   WEAPONS,
   type BotLevel,
@@ -23,6 +21,7 @@ import { hash01 } from "../../math/ray.js";
 import type { GameMap } from "../../map/types.js";
 import { trace } from "../combat.js";
 import { eyeHeight, type PlayerInput } from "../movement.js";
+import { soundRadius } from "../sound.js";
 import type { AlarmPing, AbilityEvent, SimPlayer, SoundEvent } from "../world.js";
 import type { Match } from "../match.js";
 import { coverDir, findPath, flatWalkable, nearestNode, type NavGraph } from "./nav.js";
@@ -442,7 +441,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   for (let i = 0; i < v.sounds.length; i++) {
     const s = v.sounds[i]!;
     if (s.owner === p.id || v.squadOf(s.owner) === p.squad) continue;
-    const radius = s.quiet ? QUIET_STEP_RADIUS : s.echo ? SOUND[s.kind].echo : SOUND[s.kind].real;
+    const radius = soundRadius(s);
     const d = Math.hypot(s.x - m.x, s.y - m.y, s.z - m.z);
     if (d > radius) continue;
     b.stats.heard++;

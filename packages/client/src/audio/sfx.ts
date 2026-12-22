@@ -1,4 +1,4 @@
-import { ECHO_VOLUME, QUIET_STEP_RADIUS, SOUND, type SoundEvent, type WeaponId } from "@echo/shared";
+import { ECHO_VOLUME, soundRadius, type SoundEvent, type WeaponId } from "@echo/shared";
 
 /**
  * Synthesized sounds (TECH.md: no audio downloads in the MVP).
@@ -123,8 +123,7 @@ export class Sfx {
 
   /** Hearing radius of a sound event (TECH.md loudness tiers). */
   static radius(ev: Pick<SoundEvent, "kind" | "echo" | "quiet">): number {
-    if (ev.quiet) return QUIET_STEP_RADIUS;
-    return ev.echo ? SOUND[ev.kind].echo : SOUND[ev.kind].real;
+    return soundRadius(ev);
   }
 
   /**

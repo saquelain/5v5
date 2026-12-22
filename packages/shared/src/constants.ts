@@ -58,6 +58,12 @@ export const NETSIM = { retransmitMs: 200 };
  */
 export const LAGCOMP = { maxRewindMs: 250 };
 
+/**
+ * B8b: a dropped player's seat is held this long (Colyseus' docs use the same 30 s): the operative stands idle
+ * where it was, then a [BOT] takes it over. The client retries on its own meanwhile.
+ */
+export const RECONNECT = { holdMs: 30_000, retryMs: [500, 1000, 2000, 4000, 4000, 4000, 4000, 4000, 4000, 4000] };
+
 export const PING = { intervalMs: 1000, smooth: 0.3 };
 
 // ---------------------------------------------------------------- B2 combat
@@ -254,6 +260,11 @@ export const SOUND: Record<SoundKind, { real: number; echo: number }> = {
 };
 /** Walking (Z) and crouching: a 4 m step, no residual. */
 export const QUIET_STEP_RADIUS = 4;
+/**
+ * B8b anti-cheat: a client is only sent another player's sound (or any echo) within its hearing radius plus this
+ * margin of where it listens. The margin covers the client's predicted ears being ahead of the server's.
+ */
+export const HEAR_MARGIN = 4;
 /** A residual replays once, this many seconds later. */
 export const ECHO_DELAY: [number, number] = [5, 8];
 /**

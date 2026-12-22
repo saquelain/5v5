@@ -1,4 +1,6 @@
-import type { SimEvent, World } from "../sim/world.js";
+import { HEAR_MARGIN, PLAYER } from "../constants.js";
+import { soundRadius } from "../sim/sound.js";
+import type { SimEvent, SoundEvent, World } from "../sim/world.js";
 import { BODY_ANG, BODY_KEY_BASE, BODY_POS, snapMatch, snapPhantom, snapPlayer, type BodySnap, type RosterEntry, type ServerMsg } from "./protocol.js";
 
 export type SnapshotMsg = Extract<ServerMsg, { t: "snapshot" }>;
@@ -58,7 +60,7 @@ export class ViewState {
  * to tell a phantom from its owner: a phantom's replayed sounds and fake tracers carry its owner's id in the
  * sim. Kill and core events keep their ids (the killfeed shows them anyway). A scan mark on an enemy phantom
  * points at its body key, so the scanner's mark can follow it.
- * (B8: sounds beyond hearing range too.)
+ * Sounds beyond hearing range are dropped in snapshotFor (B8b), where positions are known.
  */
 export function eventFor(e: SimEvent, viewer: number, squadOf: (id: number) => number, keys: ViewState): SimEvent | null {
   const mySquad = squadOf(viewer);
@@ -95,6 +97,25 @@ export function eventFor(e: SimEvent, viewer: number, squadOf: (id: number) => n
  * can't drift. `events` = this tick's drained events (drain once, then build one snapshot per viewer).
  * It references live sim state: encode / postMessage it before the next step.
  */
+/**
+ * Where a viewer listens from (B8b): their own head, and while they are dead also every living squadmate's
+ * (the death screen spectates one of them).
+ */
+function earsOf(world: World, viewer: number): { x: number; y: number; z: number }[] {
+  const me = world.players.get(viewer);
+  if (!me) return [];
+  const at = (p: { move: { x: number; y: number; z: number } }) => ({ x: p.move.x, y: p.move.y + PLAYER.eyeStand, z: p.move.z });
+  const ears = [at(me)];
+  if (!me.alive) for (const p of world.players.values()) if (p !== me && p.alive && p.squad === me.squad) ears.push(at(p));
+  return ears;
+}
+
+/** Whether a viewer is sent this sound (B8b): within its radius + margin of where they listen, theirs too. */
+function hears(ears: { x: number; y: number; z: number }[], e: SoundEvent): boolean {
+  const r = soundRadius(e) + HEAR_MARGIN;
+  return ears.some((l) => Math.hypot(e.x - l.x, e.y + 1.0 - l.y, e.z - l.z) <= r); // the client's own test, with slack
+}
+
 /** A pose, quantized for the wire (B7b): cm and 1/10000 rad integers, yaw in [0, 2π). */
 function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean }): BodySnap {
   const TAU = Math.PI * 2;
@@ -149,8 +170,10 @@ export function snapshotFor(world: World, viewer: number, events: readonly SimEv
   const roster = rs === keys.roster ? undefined : rosterNow;
   keys.roster = rs;
   const squadOf = (id: number): number => world.players.get(id)?.squad ?? -2;
+  const ears = earsOf(world, viewer);
   const out: SimEvent[] = [];
   for (const e of events) {
+    if (e.e === "sound" && !hears(ears, e)) continue; // B8b: a hacked client can't hear the whole map
     const v = eventFor(e, viewer, squadOf, keys);
     if (v) out.push(v);
   }

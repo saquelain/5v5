@@ -22,6 +22,7 @@ export class Hud {
   private lastDeathKey = "";
   debugVisible = false;
   private readonly ping: HTMLDivElement;
+  private readonly netwarn: HTMLDivElement;
 
   constructor(parent: HTMLElement, onPlay: () => void) {
     this.root = el("div", "hud");
@@ -43,6 +44,8 @@ export class Hud {
     this.debug.hidden = true;
     this.ping = el("div", "ping");
     this.ping.hidden = true;
+    this.netwarn = el("div", "netwarn");
+    this.netwarn.hidden = true;
     this.overlay = el("div", "overlay");
     this.overlay.innerHTML = `
       <div class="panel">
@@ -59,7 +62,7 @@ export class Hud {
       </div>`;
     this.overlay.addEventListener("click", onPlay);
     this.root.prepend(this.hurt);
-    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.debug, this.overlay);
+    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.netwarn, this.debug, this.overlay);
     parent.append(this.root);
   }
 
@@ -201,6 +204,12 @@ export class Hud {
     const t = `PING ${Math.round(ms)} ms`;
     if (this.ping.textContent !== t) this.ping.textContent = t;
     this.ping.dataset.level = ms >= 180 ? "bad" : ms >= 100 ? "warn" : "ok";
+  }
+
+  /** B8b: a connection problem the client is handling (reconnecting). null = hide. */
+  setNetwork(text: string | null): void {
+    this.netwarn.hidden = text === null;
+    if (text !== null && this.netwarn.textContent !== text) this.netwarn.textContent = text;
   }
 
   setDebug(text: string): void {

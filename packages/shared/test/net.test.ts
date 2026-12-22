@@ -316,3 +316,38 @@ describe("roster (B7a: shared by the worker and the server)", () => {
     expect(cleanName(42)).toBe("Operative");
   });
 });
+
+describe("hearing range on the wire (B8b)", () => {
+  it("a client gets others' sounds and any echo only within hearing radius + margin of where it listens", async () => {
+    const { HEAR_MARGIN, SOUND, QUIET_STEP_RADIUS } = await import("../src/index.js");
+    const w = new World(BLACKSITE);
+    const a = w.addPlayer("alice", 0);
+    const mate = w.addPlayer("mate", 0);
+    const b = w.addPlayer("bob", 1);
+    const put = (p: SimPlayer, x: number, z: number): void => void Object.assign(p.move, { x, y: 0, z });
+    put(a, 0, 0);
+    put(mate, 40, 0);
+    put(b, 30, 0);
+    const snd = (owner: number, kind: "shot" | "step", x: number, echo = false, quiet = false): SimEvent => ({ e: "sound", kind, owner, x, y: 0, z: 0, echo, quiet, weapon: null });
+    const just = (r: number): number => Math.sqrt(r * r - 0.62 * 0.62) - 0.05; // in range from alice's ears (y 1.62 vs 1.0)
+    const events = [
+      snd(b.id, "step", just(SOUND.step.real + HEAR_MARGIN)), // 0: a step just in range: sent
+      snd(b.id, "step", SOUND.step.real + HEAR_MARGIN + 1), // 1: a step just out of range: not sent
+      snd(b.id, "shot", 30), // 2: a shot 30 m away: in range (60 m)
+      snd(b.id, "step", 10, false, true), // 3: a quiet step 10 m away: beyond 4 + margin
+      snd(a.id, "step", 0), // 4: alice's own step (she plays it locally, but it is hers to have)
+      snd(b.id, "shot", SOUND.shot.echo + HEAR_MARGIN + 2, true), // 5: an echo beyond the echo radius
+      snd(a.id, "shot", SOUND.shot.echo + HEAR_MARGIN + 3, true), // 6: alice's own echo far away: not sent either
+    ];
+    expect(QUIET_STEP_RADIUS + HEAR_MARGIN).toBeLessThan(10);
+    const got = (viewer: number): number[] =>
+      snapshotFor(w, viewer, events, new ViewState()).events.filter((e) => e.e === "sound").map((e) => events.findIndex((x) => x.e === "sound" && e.e === "sound" && x.x === e.x && x.kind === e.kind && x.echo === e.echo && x.quiet === e.quiet));
+    expect(got(a.id)).toEqual([0, 2, 4]);
+    // dead: alice also hears around her living squadmate (her death screen spectates them)
+    a.protectT = 0;
+    w.damagePlayer(a, 1000, null, null, false);
+    expect(a.alive).toBe(false);
+    // the far step is 17 m from the mate, both far echoes 11–12 m; the quiet step is 30 m from the mate: no
+    expect(got(a.id)).toEqual([0, 1, 2, 4, 5, 6]);
+  });
+});

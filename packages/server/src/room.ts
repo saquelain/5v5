@@ -1,12 +1,14 @@
+import { randomBytes } from "node:crypto";
 import {
   BLACKSITE,
   MAP_EVENT_KINDS,
+  RECONNECT,
   SQUADS,
   TICK_DT,
   World,
-  addRosterBot,
   cleanName,
   fillWithBots,
+  handToRosterBot,
   sanitizeInput,
   LagQueue,
   ServerEncoder,
@@ -39,6 +41,16 @@ interface Member {
   /** B7c lag simulator (dev servers only): client → server messages and encoded server → client bytes wait here. */
   lagIn?: LagQueue<ClientMsg>;
   lagOut?: LagQueue<Uint8Array>;
+  /** B8b: the token this seat can be taken back with (a new one with every welcome). */
+  token: string;
+}
+
+/** B8b: a seat whose connection dropped, held for RECONNECT.holdMs. Its operative stands idle in the World. */
+interface HeldSeat {
+  id: number;
+  name: string;
+  squad: number;
+  since: number;
 }
 
 export interface RoomOptions {
@@ -48,6 +60,8 @@ export interface RoomOptions {
   dev: boolean;
   /** Seed for the next match (tests); random otherwise. */
   seed?: () => number;
+  /** How long a dropped seat is held (B8b; tests shorten it). Default RECONNECT.holdMs. */
+  holdMs?: number;
 }
 
 /** Stop sending snapshots to a client this far behind (bytes queued): it skips ticks instead of lagging further. */
@@ -56,13 +70,17 @@ export const MAX_HUMANS = 8;
 
 /**
  * One BLACKSITE room (B7a): the same World as the offline worker, 8 players, every empty slot a [BOT].
- * A human who joins takes a bot's place (in the squad with the fewest humans); one who leaves is replaced by a bot.
- * After the match, "Play again" from anyone starts the next match for everyone, in the same squads.
- * B8 adds reconnect, mid-match hand-off rules, several rooms and the matchmaker.
+ * A human who joins takes a bot's place (in the squad with the fewest humans: a dead bot first, never one carrying a
+ * core if another will do). One whose connection drops keeps the seat for RECONNECT.holdMs (B8b): the operative
+ * stands idle, and a `join` with the seat's token gets it back; after that a [BOT] takes the operative over where
+ * it is. After the match, "Play again" from anyone starts the next match for everyone, in the same squads.
+ * Several rooms and the matchmaker come in B8c.
  */
 export class Room {
   world: World | null = null;
   private readonly members = new Map<Conn, Member>();
+  /** B8b: dropped seats by token. */
+  private readonly held = new Map<string, HeldSeat>();
   private level: BotLevel;
   private event: MapEventKind | undefined;
   private acc = 0;
@@ -80,24 +98,40 @@ export class Room {
     return [...this.members.values()].filter((m) => m.id).length;
   }
 
+  /** Seats held for a dropped player (B8b). */
+  get away(): number {
+    return this.held.size;
+  }
+
   connect(conn: Conn): void {
-    if (this.members.size >= MAX_HUMANS) {
+    // a connection that hasn't joined yet takes no seat (a returning player must always get theirs back), but
+    // this many waiting sockets is no player
+    if (this.members.size >= MAX_HUMANS * 2) {
       conn.close(4001, "room full");
       return;
     }
-    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder() });
+    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "" });
   }
 
   disconnect(conn: Conn): void {
     const m = this.members.get(conn);
     this.members.delete(conn);
     if (!m?.id || !this.world) return;
-    this.world.removePlayer(m.id); // drops a carried core where they stood
-    if (this.humans === 0) {
-      this.world = null; // nobody left: the room sleeps, the next join starts a fresh match
-      return;
+    // hold the seat (B8b): the operative stays, idle; a core it carries falls now, so an idle carrier can't stall
+    this.world.dropCore(m.id);
+    this.held.set(m.token, { id: m.id, name: m.name, squad: m.squad, since: this.now });
+  }
+
+  /** B8b: seats held too long go to bots; nobody connected and nothing held = the room sleeps. */
+  private expire(now: number): void {
+    const w = this.world;
+    if (!w) return;
+    for (const [token, h] of this.held) {
+      if (now - h.since < (this.opts.holdMs ?? RECONNECT.holdMs)) continue;
+      this.held.delete(token);
+      handToRosterBot(w, h.id, this.level);
     }
-    addRosterBot(this.world, m.squad, this.level);
+    if (this.humans === 0 && this.held.size === 0) this.world = null; // the next join starts a fresh match
   }
 
   message(conn: Conn, msg: ClientMsg): void {
@@ -117,6 +151,15 @@ export class Room {
     }
     if (msg.t === "join") {
       if (!m.id) {
+        const seat = typeof msg.token === "string" && this.world ? this.held.get(msg.token) : undefined;
+        if (seat && msg.token) {
+          this.held.delete(msg.token);
+          if (this.resume(m, seat)) return; // else: a new seat, below
+        }
+        if (this.world && this.humans + this.held.size >= MAX_HUMANS) {
+          m.conn.close(4001, "room full");
+          return;
+        }
         m.name = cleanName(msg.name);
         const lag = this.opts.dev ? cleanLag(msg.lag) : null; // a test tool: never on a public server
         if (lag) {
@@ -145,8 +188,31 @@ export class Room {
     if (msg.t === "dev" && this.opts.dev) this.dev(m.id, msg);
   }
 
+  /** B8b: a returning player takes their seat back: same operative, a fresh view and codec state, a new token. */
+  private resume(m: Member, seat: HeldSeat): boolean {
+    const w = this.world!;
+    const p = w.players.get(seat.id);
+    if (!p || p.isBot) return false;
+    m.id = seat.id;
+    m.name = seat.name;
+    m.squad = seat.squad;
+    m.view = new ViewState();
+    // the new client numbers its inputs from 1 again
+    p.lastSeq = 0;
+    p.inputs.length = 0;
+    this.welcome(m, true);
+    return true;
+  }
+
+  private welcome(m: Member, resumed: boolean): void {
+    const w = this.world!;
+    m.token = randomBytes(16).toString("hex");
+    this.sendTo(m, { t: "welcome", id: m.id, tick: w.tick, mapName: w.map.name, token: m.token, ...(resumed ? { resumed } : {}) });
+  }
+
   /** A new match: humans keep their squads, bots fill the rest. */
   private start(): void {
+    this.held.clear(); // a dropped player comes back to the new match as a new seat
     const seed = this.opts.seed ? this.opts.seed() : Math.floor(Math.random() * 1e9);
     this.world = new World(BLACKSITE, { match: true, seed, ...(this.event ? { event: this.event } : {}) });
     const joined = [...this.members.values()].filter((x) => x.name);
@@ -160,16 +226,20 @@ export class Room {
   /** Put a human in: their old squad, or the one with the fewest humans; a bot there makes room. */
   private place(m: Member, squad?: number): void {
     const w = this.world!;
-    const humansIn = (s: number): number => [...this.members.values()].filter((x) => x.id && x.squad === s).length;
+    const humansIn = (s: number): number =>
+      [...this.members.values()].filter((x) => x.id && x.squad === s).length + [...this.held.values()].filter((h) => h.squad === s).length;
     let sq = squad ?? 0;
     if (squad === undefined) for (let s = 1; s < SQUADS; s++) if (humansIn(s) < humansIn(sq)) sq = s;
-    const bot = [...w.players.values()].find((p) => p.isBot && p.squad === sq);
+    // B8b: take a dead bot's place first, then one that isn't carrying a core (removing a carrier drops it)
+    const bots = [...w.players.values()].filter((p) => p.isBot && p.squad === sq);
+    const rank = (p: (typeof bots)[number]): number => (!p.alive ? 0 : w.match?.carried(p) ? 2 : 1);
+    const bot = bots.sort((a, b) => rank(a) - rank(b))[0];
     if (bot) w.removePlayer(bot.id);
     const p = w.addPlayer(m.name, sq);
     m.id = p.id;
     m.view = new ViewState();
     m.squad = sq;
-    this.sendTo(m, { t: "welcome", id: p.id, tick: w.tick, mapName: w.map.name });
+    this.welcome(m, false);
   }
 
   private dev(id: number, msg: Extract<ClientMsg, { t: "dev" }>): void {
@@ -198,6 +268,7 @@ export class Room {
   pump(now = performance.now()): void {
     this.now = now;
     for (const m of this.members.values()) if (m.lagIn) for (const msg of m.lagIn.take(now)) this.handle(m, msg);
+    this.expire(now);
     this.step(now);
     for (const m of this.members.values()) if (m.lagOut) for (const data of m.lagOut.take(now)) m.conn.send(data);
   }
@@ -210,6 +281,11 @@ export class Room {
     this.last = now;
     while (this.acc >= TICK_DT && this.world === w) {
       this.acc -= TICK_DT;
+      // a held seat's operative stands still (an empty input a tick keeps gravity and timers running)
+      for (const h of this.held.values()) {
+        const p = w.players.get(h.id);
+        if (p && !p.isBot) w.queueInput(h.id, { seq: p.lastSeq + 1, moveX: 0, moveZ: 0, yaw: p.move.yaw, pitch: p.move.pitch, buttons: 0, slot: p.gun.slot });
+      }
       w.step();
       const events = w.drainEvents();
       for (const m of this.members.values()) if (m.id) this.lastSnapshotBytes = this.sendTo(m, snapshotFor(w, m.id, events, m.view)) || this.lastSnapshotBytes;

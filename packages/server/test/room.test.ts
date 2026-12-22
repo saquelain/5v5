@@ -89,19 +89,120 @@ describe("online room (B7a)", () => {
     expect(a.last("snapshot")!.players.find((q) => q.id === id)!.own!.lastSeq).toBe(30);
   });
 
-  it("a leaving human is replaced by a [BOT] in the same squad; the last one leaving puts the room to sleep", () => {
+  it("a dropped human's seat is held 30 s, then a [BOT] takes over the operative where it is (B8b)", () => {
     const { r, join, step } = room();
     const a = join("alice");
     const b = join("bob");
-    step();
-    const squadB = r.world!.players.get(b.last("welcome")!.id)!.squad;
+    step(3);
+    const w = r.world!;
+    const id = b.last("welcome")!.id;
+    const p = w.players.get(id)!;
+    // bob carries a core when the connection drops: it falls at once (an idle carrier would stall the match)
+    const core = w.match!.cores.find((c) => c.state === "site")!;
+    Object.assign(core, { state: "carried", carrier: id });
+    p.move.carrying = true;
     r.disconnect(b);
-    const inSquad = [...r.world!.players.values()].filter((p) => p.squad === squadB);
-    expect(inSquad).toHaveLength(2);
-    expect(inSquad.every((p) => p.isBot)).toBe(true);
-    expect(r.world!.players.size).toBe(8);
+    expect(core.state).toBe("dropped");
+    expect(r.away).toBe(1);
+    // mid-air when it dropped: an idle operative still falls (it gets an empty input every tick)
+    p.move.y += 2;
+    p.move.onGround = false;
+    step(30);
+    expect(p.move.onGround).toBe(true);
+    const at = { x: p.move.x, z: p.move.z };
+    step(30 * 25); // 25 s: still held, still bob, standing where he was (idle inputs: gravity, no movement)
+    expect(p.isBot).toBe(false);
+    expect(p.name).toBe("bob");
+    expect(Math.hypot(p.move.x - at.x, p.move.z - at.z)).toBeLessThan(0.05);
+    p.kills = 3;
+    step(30 * 4);
+    const humanSeq = p.lastSeq;
+    step(30 * 2); // past 30 s: a bot drives the same operative, from the same spot, with its own (empty) line
+    expect(r.away).toBe(0);
+    expect(w.players.get(id)).toBe(p);
+    expect(p.isBot).toBe(true);
+    expect(p.name.startsWith("[BOT] ")).toBe(true);
+    expect(p.kills).toBe(0);
+    expect(w.players.size).toBe(8);
+    // the others' roster (the slow lane) says so: the same id is now a [BOT]
+    const roster = a.got.filter((m) => m.t === "snapshot" && m.roster).at(-1);
+    expect(roster?.t === "snapshot" && roster.roster!.find((e) => e.id === id)).toMatchObject({ isBot: true });
+    step(30 * 3); // and it plays: its inputs come after bob's last one, so they are used
+    expect(p.lastSeq).toBeGreaterThan(humanSeq + 60);
+    // the last human leaving: the room sleeps only once that seat's hold is over too
     r.disconnect(a);
+    step(2);
+    expect(r.world).not.toBeNull();
+    step(30 * 31);
     expect(r.world).toBeNull();
+  });
+
+  it("a join with the seat's token within 30 s gets the same operative back, once (B8b)", () => {
+    const { r, join, step } = room(true);
+    join("alice");
+    const b = join("bob");
+    step(3);
+    const w1 = b.last("welcome")!;
+    expect(w1.token).toMatch(/^[0-9a-f]{32}$/);
+    const id = w1.id;
+    r.disconnect(b);
+    step(30 * 10);
+    const back = join("someone else", { token: w1.token });
+    const w2 = back.last("welcome")!;
+    expect(w2).toMatchObject({ id, resumed: true });
+    expect(w2.token).not.toBe(w1.token); // a new token with every welcome
+    expect(r.world!.players.get(id)!.name).toBe("bob"); // the seat's name, not the new one
+    expect(r.away).toBe(0);
+    step(1);
+    const snap = back.last("snapshot")!;
+    expect(snap.roster?.length).toBe(8); // a fresh view: everything is sent again
+    // the new client numbers its inputs from 1 again, and they move the operative
+    const x0 = r.world!.players.get(id)!.move.x;
+    for (let i = 1; i <= 15; i++) {
+      r.message(back, { t: "input", input: { seq: i, moveX: 1, moveZ: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0 } });
+      step(1);
+    }
+    expect(Math.abs(r.world!.players.get(id)!.move.x - x0)).toBeGreaterThan(1);
+    // the old token is spent: it is just a new player now
+    const again = join("bob2", { token: w1.token });
+    expect(again.last("welcome")!.id).not.toBe(id);
+    expect(again.last("welcome")!.resumed).toBeUndefined();
+    // and the resumed player is part of the next match (Play again), under the seat's name
+    r.message(back, { t: "dev", cmd: "endMatch" });
+    step(2);
+    expect(r.world!.match!.over).toBe(true);
+    const before = back.got.length;
+    r.message(back, { t: "join", name: "x" });
+    const next = back.got.slice(before).find((m) => m.t === "welcome");
+    expect(next).toBeDefined();
+    expect(r.world!.players.get(next!.t === "welcome" ? next!.id : 0)?.name).toBe("bob");
+  });
+
+  it("held seats count toward the 8 (a returning player always fits); a joiner replaces a dead bot first, never a carrier if it can help it (B8b)", () => {
+    const { r, join, step } = room();
+    const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(`p${i}`));
+    step(2);
+    const tok = conns[3]!.last("welcome")!.token!;
+    r.disconnect(conns[3]!);
+    expect(join("late").closed?.code).toBe(4001);
+    const back = join("p3", { token: tok });
+    expect(back.closed).toBeNull();
+    expect(back.last("welcome")!.resumed).toBe(true);
+
+    const s = room();
+    s.join("alice");
+    s.step(2);
+    const w = s.r.world!;
+    // bob will go to squad 1: one of its bots is dead, the other carries a core
+    const [b1, b2] = [...w.players.values()].filter((p) => p.isBot && p.squad === 1);
+    const core = w.match!.cores.find((c) => c.state === "site")!;
+    Object.assign(core, { state: "carried", carrier: b1!.id });
+    b1!.move.carrying = true;
+    w.damagePlayer(b2!, 1000, null, null, false);
+    s.join("bob");
+    expect(w.players.has(b2!.id)).toBe(false); // the dead one made room
+    expect(w.players.has(b1!.id)).toBe(true);
+    expect(core.state).toBe("carried");
   });
 
   it("test hooks and forced events work only on a dev server", () => {

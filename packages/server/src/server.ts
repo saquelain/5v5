@@ -11,15 +11,16 @@ export interface ServerOptions {
   dev: boolean;
   bots: BotLevel;
   seed?: () => number;
+  holdMs?: number;
 }
 
 /** Start the HTTP + WebSocket server with one room. Resolves once listening. */
 export function startServer(opts: ServerOptions): Promise<{ port: number; room: Room; close(): Promise<void> }> {
-  const room = new Room({ bots: opts.bots, dev: opts.dev, ...(opts.seed ? { seed: opts.seed } : {}) });
+  const room = new Room({ bots: opts.bots, dev: opts.dev, ...(opts.seed ? { seed: opts.seed } : {}), ...(opts.holdMs ? { holdMs: opts.holdMs } : {}) });
   const http = createServer((req, res) => {
     if (req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
-      res.end(JSON.stringify({ ok: true, humans: room.humans, tick: room.world?.tick ?? 0, snapshotBytes: room.lastSnapshotBytes }));
+      res.end(JSON.stringify({ ok: true, humans: room.humans, away: room.away, tick: room.world?.tick ?? 0, snapshotBytes: room.lastSnapshotBytes }));
       return;
     }
     res.writeHead(404).end();

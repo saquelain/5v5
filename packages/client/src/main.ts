@@ -44,7 +44,7 @@ import {
 import { Sfx } from "./audio/sfx";
 import { LocalPlayer } from "./game/localPlayer";
 import { Input } from "./input/input";
-import { LocalTransport, SocketTransport, type Transport } from "./net/transport";
+import { LocalTransport, ReconnectingSocket, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes } from "./render/mapMesh";
 import { EchoFx } from "./render/echoFx";
@@ -150,8 +150,12 @@ const forcedEvent: MapEventKind | undefined = MAP_EVENT_KINDS.find((k) => k === 
 const num = (k: string, max: number): number => Math.max(0, Math.min(max, Number(params.get(k)) || 0));
 const lagSim = { lag: num("lag", 1000), jitter: num("jitter", 300), loss: num("loss", 50) };
 const lagged = lagSim.lag > 0 || lagSim.jitter > 0 || lagSim.loss > 0;
+/** B8b: this tab's seat token for this server (sessionStorage: it survives a reload, not a new tab). */
+const seatKey = `echo.seat:${serverUrl ?? ""}`;
+const seatToken = (): string | null => (serverUrl ? sessionStorage.getItem(seatKey) : null);
 function join(): void {
-  transport.send({ t: "join", name: playerName, mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}), ...(lagged ? { lag: lagSim } : {}) });
+  const token = seatToken();
+  transport.send({ t: "join", name: playerName, mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}), ...(lagged ? { lag: lagSim } : {}), ...(token ? { token } : {}) });
 }
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
@@ -167,8 +171,9 @@ input.onLockChange = (locked) => {
 };
 
 // ---------------------------------------------------------------- connect to the authority (worker offline)
-const transport: Transport = serverUrl ? new SocketTransport(serverUrl) : new LocalTransport();
-const socket = transport instanceof SocketTransport ? transport : null;
+const transport: Transport = serverUrl ? new ReconnectingSocket(serverUrl) : new LocalTransport();
+const socket = transport instanceof ReconnectingSocket ? transport : null;
+socket?.onReopen(() => join()); // B8b: a new connection after a drop: ask for the seat back
 /** Others are drawn this far in the past (B7c): 100 ms over a network, 50 ms offline (no lag compensation until B8). */
 const interpMs = serverUrl || lagged ? INTERP.onlineMs : INTERP.offlineMs;
 const snapClock = new SnapClock();
@@ -180,6 +185,7 @@ let pingMs: number | null = null;
 let pingLast = 0;
 let pongs = 0;
 let disconnected = "";
+let resumes = 0;
 let othersPrivate = 0;
 transport.onClose((reason) => {
   disconnected = reason;
@@ -229,6 +235,8 @@ const remoteTo = new THREE.Vector3();
 
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
+    if (msg.token) sessionStorage.setItem(seatKey, msg.token);
+    if (msg.resumed) resumes++;
     if (myId) {
       // a new match (Play again): forget the old one, the next snapshot sets everything up again
       me = null;
@@ -245,7 +253,7 @@ transport.onMessage((msg: ServerMsg) => {
       killerKey = 0;
     }
     myId = msg.id;
-    matchesPlayed++;
+    if (!msg.resumed) matchesPlayed++;
   } else if (msg.t === "pong") {
     const rtt = performance.now() - msg.t0;
     pingMs = pingMs === null ? rtt : pingMs + (rtt - pingMs) * PING.smooth;
@@ -572,12 +580,14 @@ function frame(now: number): void {
     transport.send({ t: "ping", t0: now });
   }
   hud.setPing(serverUrl || lagged ? pingMs : null);
+  hud.setNetwork(transport.status === "reconnecting" ? "CONNECTION LOST · RECONNECTING…" : null);
 
   // Fixed-rate input ticks: one input = one step, on both sides.
   acc += dt;
   while (acc >= TICK_DT) {
     acc -= TICK_DT;
     if (!me || (mySnap && !mySnap.alive) || match?.over) continue; // dead or match over: no inputs
+    if (transport.status !== "open") continue; // B8b: reconnecting: nothing would reach the server
     const { moveX, moveZ } = active ? input.axes() : { moveX: 0, moveZ: 0 };
     // B8a: what the others look like on this screen now (never past the newest snapshot: that is drawn when the
     // buffer runs dry), so the server judges the shot against it
@@ -893,6 +903,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   devShield: () => transport.send({ t: "dev", cmd: "shield" }),
   /** Dev server only: bots stand still and hold fire (a browser test of hit registration can't be shot dead). */
   devHoldBots: (on: boolean) => transport.send({ t: "dev", cmd: "holdBots", on }),
+  /** Online only (B8b): drop the connection as a network failure would; the client reconnects by itself. */
+  devDrop: () => socket?.dropForTest(),
   /**
    * Test hook (B8a): call `cb(now)` at the start of every frame, before this frame's inputs are made, so a test can
    * aim at what this frame draws (`drawnAt(now)`); null removes it.
@@ -922,6 +934,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     kind: transport.kind,
     status: transport.status,
     disconnected,
+    reconnects: socket ? socket.reconnects : 0,
+    resumes,
     bytesIn: socket ? socket.bytesIn : 0,
     messagesIn: socket ? socket.messagesIn : 0,
     myId,

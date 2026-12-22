@@ -230,6 +230,31 @@ export class World implements MatchHost {
     return p;
   }
 
+  /**
+   * B8b: a human left for good and a bot drives their operative from where it is: same id, so the body, its hp,
+   * gun, carried core, phantoms and kill credit carry on without a pop. The bot's own line on the board starts at
+   * zero (the human's kills aren't passed to a bot). Bots are always tagged [BOT].
+   */
+  handToBot(id: number, name: string, level: BotLevel = "normal", style?: BotStyle): SimPlayer | null {
+    const p = this.players.get(id);
+    if (!p || p.isBot) return null;
+    p.isBot = true;
+    p.name = `[BOT] ${name}`;
+    p.style = style ?? defaultStyle(p.id);
+    this.brains.set(p.id, newBrain(level, p.style)); // botThink numbers its inputs after the human's last one
+    p.inputs.length = 0;
+    p.kills = 0;
+    p.deaths = 0;
+    this.match?.stats.delete(p.id);
+    return p;
+  }
+
+  /** B8b: a human's connection dropped (they may come back): a core they carry falls where they last stood. */
+  dropCore(id: number): void {
+    const p = this.players.get(id);
+    if (p && this.match?.carried(p)) this.match.drop(this, p, p.lastGround);
+  }
+
   /** Nav graph for this map, built on first use and shared by every World on the same map. */
   get nav(): NavGraph {
     // built on the map's own boxes, never with a door sealed (the graph is cached per map)

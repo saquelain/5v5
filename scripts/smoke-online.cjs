@@ -1,6 +1,8 @@
 // Online smoke test (B7a): the real Node server (dev hooks on) and two real browser pages, Alice and Bob.
 // Both join one room over WebSocket, see each other (named, not [BOT]), walk with near-zero correction, Alice shoots
 // Bob and the server confirms the hit; nobody gets anyone else's private data; Bob leaves and a [BOT] takes his place.
+// B8b: Bob's connection drops and his client gets the same seat back; a page reload does too; when he leaves for
+// good his seat is held (3 s here), then a [BOT] drives his operative.
 // B8a: Alice hits a strafing Bob by aiming where her screen draws him (lag compensation), with or without --lag.
 // B7c: Bob's screen draws Alice from a snapshot buffer at a steady speed; ping is shown. With --lag the (dev) server's
 // lag simulator delays both pages (150 ms round trip, ±30 ms jitter, 1 % loss; or --lag=<ms>,<jitter>,<loss %>) and the
@@ -19,7 +21,7 @@ const path = require("node:path");
   const shot = args[1];
   const lagQuery = LAG ? `&lag=${simLag}&jitter=${simJitter}&loss=${simLoss}` : "";
   const port = 8790 + Math.floor(Math.random() * 100);
-  const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy" }, stdio: ["ignore", "pipe", "pipe"] });
+  const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000" }, stdio: ["ignore", "pipe", "pipe"] });
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
@@ -128,8 +130,10 @@ const path = require("node:path");
     // Bob is DRAWN on her screen (100 ms + latency behind where he is) and taps the trigger. The server must judge
     // each shot against that moment: without lag compensation these shots trail him by a body width or more.
     const aliceSquad = rosterA.find((p) => p.name === "Alice").squad;
-    // the static shots may have killed Bob: wait for him to be back, with his spawn protection over
-    await B.page.waitForFunction(() => window.__echo.combat().me.alive && !window.__echo.combat().me.protected, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    // Bob starts this at full health: the static shots left him at 16–72 hp (or dead), and a kill in the middle
+    // respawns him across the map. So: die if hurt, then wait for the respawn and the end of spawn protection.
+    if ((await B.page.evaluate(() => window.__echo.combat().me)).hp < 100) await B.page.evaluate(() => window.__echo.devDie());
+    await B.page.waitForFunction(() => { const m = window.__echo.combat().me; return m.alive && !m.protected && m.hp === 100; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
     await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
     await A.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -13));
     await B.page.evaluate(() => window.__echo.setLook(0, 0)); // facing -z: D runs +x, A runs -x
@@ -196,10 +200,49 @@ const path = require("node:path");
     const leaksA = (await A.page.evaluate(() => window.__echo.net())).othersPrivate;
     const leaksB = (await B.page.evaluate(() => window.__echo.net())).othersPrivate;
 
-    // Bob leaves: a [BOT] takes his place
+    // B8b reconnect 1: Bob's connection drops (as a network failure would). His client reconnects by itself, asks
+    // for the seat with its token and gets the same operative back; Alice never sees him turn into a bot.
+    const bobId = (await B.page.evaluate(() => window.__echo.net())).myId;
+    // the shots above may have killed him: wait until he is back, and keep bots off him while he walks below
+    await B.page.waitForFunction(() => window.__echo.combat().me.alive, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    await B.page.evaluate(() => window.__echo.devShield());
+    const tDrop = Date.now();
+    await B.page.evaluate(() => window.__echo.devDrop());
+    await B.page.waitForFunction(() => window.__echo.net().resumes >= 1 && window.__echo.net().status === "open", null, { timeout: 15000, polling: 100 }).catch(() => {});
+    const drop = await B.page.evaluate(() => window.__echo.net());
+    const backInMs = Date.now() - tDrop;
+    const bobOnA = (await A.page.evaluate(() => window.__echo.combat().players)).find((p) => p.id === bobId);
+    // and he can move again (the new client numbers its inputs from 1; the server forgot the old ones)
+    await B.page.waitForFunction(() => !!window.__echo.state(), null, { timeout: 5000 }).catch(() => {});
+    const bx0 = await B.page.evaluate(() => window.__echo.state());
+    await B.page.keyboard.down("KeyW");
+    // walk until he has moved (headless frame rates vary a lot: wait for the state, LESSONS 27), at most 3 s
+    await B.page.waitForFunction((p0) => { const s = window.__echo.state(); return !!s && !!p0 && Math.hypot(s.x - p0.x, s.z - p0.z) > 1.5; }, bx0, { timeout: 3000, polling: 50 }).catch(() => {});
+    await B.page.keyboard.up("KeyW");
+    await B.page.waitForTimeout(500);
+    const bx1 = await B.page.evaluate(() => window.__echo.state());
+    const movedAfter = bx0 && bx1 ? Math.hypot(bx1.x - bx0.x, bx1.z - bx0.z) : 0;
+    // B8b reconnect 2: Bob reloads the page: the tab kept the token, so the new page gets the same seat
+    await B.page.reload();
+    await B.page.waitForFunction(() => window.__echo && window.__echo.ready && window.__echo.net().myId > 0, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    const reload = await B.page.evaluate(() => window.__echo.net());
+    const reconnect = {
+      bobId,
+      afterDrop: { id: drop.myId, resumes: drop.resumes, reconnects: drop.reconnects, status: drop.status, backInMs },
+      bobOnA: bobOnA ? { name: bobOnA.name, isBot: bobOnA.isBot } : null,
+      movedAfter: +movedAfter.toFixed(2),
+      walkFrom: bx0 ? [+bx0.x.toFixed(1), +bx0.z.toFixed(1)] : null,
+      walkTo: bx1 ? [+bx1.x.toFixed(1), +bx1.z.toFixed(1)] : null,
+      afterReload: { id: reload.myId, resumes: reload.resumes },
+    };
+
+    // Bob leaves for good: his seat is held (HOLD_MS = 3 s here, 30 s normally), then a [BOT] drives his operative
     const bobSquad = rosterA.find((p) => p.name === "Bob").squad;
     await B.ctx.close();
     await A.page.waitForTimeout(1500);
+    const heldOnA = (await A.page.evaluate(() => window.__echo.combat().players)).find((p) => p.id === bobId);
+    const healthHeld = await (await fetch(`http://localhost:${port}/health`)).json();
+    await A.page.waitForTimeout(3500);
     const afterLeave = await A.page.evaluate(() => window.__echo.combat().players);
     const health = await (await fetch(`http://localhost:${port}/health`)).json();
     const netEnd = await A.page.evaluate(() => window.__echo.net());
@@ -212,23 +255,34 @@ const path = require("node:path");
       strafeShot,
       shoot: { bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
-      leave: { players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
+      reconnect,
+      leave: { heldName: heldOnA ? heldOnA.name : null, awayWhileHeld: healthHeld.away, sameIdNowBot: (afterLeave.find((p) => p.id === bobId) || {}).name || null, players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
       health,
       errors,
     };
     console.log(JSON.stringify(result, null, 1));
-    ok =
-      netA.status === "open" && netB.status === "open" && netA.kind === "socket" && rosterA.length === 8 && rosterB.length === 8 &&
-      humansSeenByA.join() === "Alice,Bob" && humansSeenByB.join() === "Alice,Bob" && botsTagged && overlayOnline &&
-      walked > 3 && maxCorr < (LAG ? 0.25 : 0.05) && seenGap < 1.0 &&
-      netA2.pongs >= 2 && netA2.pingShown !== "" && (LAG ? netA2.ping > simLag && netA2.ping < simLag + 450 : netA2.ping < 400) &&
-      netB2.interpMs === 100 && seen.length >= 12 && mid.length >= 5 && jerky <= (LAG ? 2 : 1) && heldPct < (LAG ? 15 : 5) &&
-      !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0 &&
-      strafeShot.hitsShown >= 2 && strafeShot.bobDamage > 0 && strafeShot.taps <= 6 && (!LAG || strafeShot.leadMedianM > 0.5) &&
-      leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6 &&
-      netEnd.bytesIn / netEnd.messagesIn < 750 &&
-      afterLeave.length === 8 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) &&
-      health.humans === 1 && errors.length === 0;
+    // named checks: a failing run says which (B8b)
+    const checks = {
+      connected: netA.status === "open" && netB.status === "open" && netA.kind === "socket" && rosterA.length === 8 && rosterB.length === 8,
+      named: humansSeenByA.join() === "Alice,Bob" && humansSeenByB.join() === "Alice,Bob" && botsTagged && overlayOnline,
+      walk: walked > 3 && maxCorr < (LAG ? 0.25 : 0.05) && seenGap < 1.0,
+      ping: netA2.pongs >= 2 && netA2.pingShown !== "" && (LAG ? netA2.ping > simLag && netA2.ping < simLag + 450 : netA2.ping < 400),
+      smooth: netB2.interpMs === 100 && seen.length >= 12 && mid.length >= 5 && jerky <= (LAG ? 2 : 1) && heldPct < (LAG ? 15 : 5),
+      staticHit: !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0,
+      strafeHit: strafeShot.hitsShown >= 2 && strafeShot.bobDamage > 0 && strafeShot.taps <= 6 && (!LAG || strafeShot.leadMedianM > 0.5),
+      privacy: leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6,
+      size: netEnd.bytesIn / netEnd.messagesIn < 750,
+      leave: afterLeave.length === 8 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) && health.humans === 1 && health.away === 0,
+      noErrors: errors.length === 0,
+      dropResume: reconnect.afterDrop.id === bobId && reconnect.afterDrop.resumes >= 1 && reconnect.afterDrop.status === "open" && reconnect.afterDrop.backInMs < 8000,
+      seenAsBob: !!reconnect.bobOnA && reconnect.bobOnA.name === "Bob" && !reconnect.bobOnA.isBot,
+      movesAfter: reconnect.movedAfter > 1 && reconnect.movedAfter < 8, // walked, not teleported (a respawn would also "move")
+      reloadResume: reconnect.afterReload.id === bobId && reconnect.afterReload.resumes === 1,
+      heldThenBot: !!heldOnA && heldOnA.name === "Bob" && healthHeld.away === 1 && String((afterLeave.find((p) => p.id === bobId) || {}).name).startsWith("[BOT] "),
+    };
+    const failed = Object.keys(checks).filter((k) => !checks[k]);
+    if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
+    ok = failed.length === 0;
   } finally {
     await browser.close();
     server.kill();
