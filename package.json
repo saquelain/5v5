@@ -15,7 +15,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p packages/shared && tsc -p packages/client && tsc -p packages/server",
     "smoke": "node scripts/smoke.cjs",
-    "smoke:online": "node scripts/smoke-online.cjs"
+    "smoke:online": "node scripts/smoke-online.cjs",
+    "smoke:lag": "node scripts/smoke-online.cjs http://localhost:4173/ \"\" --lag"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

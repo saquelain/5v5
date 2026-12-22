@@ -21,6 +21,7 @@ export class Hud {
   private lastAbilKey = "";
   private lastDeathKey = "";
   debugVisible = false;
+  private readonly ping: HTMLDivElement;
 
   constructor(parent: HTMLElement, onPlay: () => void) {
     this.root = el("div", "hud");
@@ -40,6 +41,8 @@ export class Hud {
     this.death.hidden = true;
     this.debug = el("pre", "debug");
     this.debug.hidden = true;
+    this.ping = el("div", "ping");
+    this.ping.hidden = true;
     this.overlay = el("div", "overlay");
     this.overlay.innerHTML = `
       <div class="panel">
@@ -56,7 +59,7 @@ export class Hud {
       </div>`;
     this.overlay.addEventListener("click", onPlay);
     this.root.prepend(this.hurt);
-    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.debug, this.overlay);
+    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.debug, this.overlay);
     parent.append(this.root);
   }
 
@@ -189,6 +192,15 @@ export class Hud {
   toggleDebug(): void {
     this.debugVisible = !this.debugVisible;
     this.debug.hidden = !this.debugVisible;
+  }
+
+  /** B7c: round-trip time, online (or with the lag simulator). null = hide. Amber from 100 ms, red from 180. */
+  setPing(ms: number | null): void {
+    this.ping.hidden = ms === null;
+    if (ms === null) return;
+    const t = `PING ${Math.round(ms)} ms`;
+    if (this.ping.textContent !== t) this.ping.textContent = t;
+    this.ping.dataset.level = ms >= 180 ? "bad" : ms >= 100 ? "warn" : "ok";
   }
 
   setDebug(text: string): void {

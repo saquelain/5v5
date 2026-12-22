@@ -3,6 +3,9 @@ import {
   BLACKSITE,
   BoxGrid,
   MATCH,
+  INTERP,
+  PING,
+  SnapClock,
   MAP_EVENT,
   MAP_EVENT_KINDS,
   PLAYER,
@@ -140,8 +143,15 @@ const playerName = params.get("name") ?? "Operative";
 const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
 /** Playtesting: ?event=power|lockdown|alarm forces that map event about 25 s in (normally one random event at 3:00). */
 const forcedEvent: MapEventKind | undefined = MAP_EVENT_KINDS.find((k) => k === params.get("event"));
+/**
+ * Lag simulator (B7c): ?lag=<round trip ms>&jitter=<± ms each way>&loss=<%>. The authority applies it (the worker,
+ * or a server started with ECHO_DEV=1), so it hits the browser the way a real network does.
+ */
+const num = (k: string, max: number): number => Math.max(0, Math.min(max, Number(params.get(k)) || 0));
+const lagSim = { lag: num("lag", 1000), jitter: num("jitter", 300), loss: num("loss", 50) };
+const lagged = lagSim.lag > 0 || lagSim.jitter > 0 || lagSim.loss > 0;
 function join(): void {
-  transport.send({ t: "join", name: playerName, mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}) });
+  transport.send({ t: "join", name: playerName, mode, bots: botLevel, ...(forcedEvent ? { event: forcedEvent } : {}), ...(lagged ? { lag: lagSim } : {}) });
 }
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
@@ -158,6 +168,17 @@ input.onLockChange = (locked) => {
 
 // ---------------------------------------------------------------- connect to the authority (worker offline)
 const transport: Transport = serverUrl ? new SocketTransport(serverUrl) : new LocalTransport();
+const socket = transport instanceof SocketTransport ? transport : null;
+/** Others are drawn this far in the past (B7c): 100 ms over a network, 50 ms offline (no lag compensation until B8). */
+const interpMs = serverUrl || lagged ? INTERP.onlineMs : INTERP.offlineMs;
+const snapClock = new SnapClock();
+/** The tick other bodies are drawn at, for a frame time. */
+const renderTick = (now: number): number => (snapClock.ready ? snapClock.renderTick(now, interpMs) : lastServerTick);
+operatives.clock = renderTick;
+/** Round trip in ms, smoothed (null until the first pong). */
+let pingMs: number | null = null;
+let pingLast = 0;
+let pongs = 0;
 let disconnected = "";
 let othersPrivate = 0;
 transport.onClose((reason) => {
@@ -216,7 +237,8 @@ transport.onMessage((msg: ServerMsg) => {
       matchHud.setResults(null);
       applyEvent(null);
       pingMarks.length = 0;
-      operatives.sync([], -1, 0, performance.now());
+      operatives.clear();
+      snapClock.reset(); // the new match's ticks start again at 0
       phantoms = [];
       enemyBodies = [];
       lastHitFrom = null;
@@ -224,9 +246,14 @@ transport.onMessage((msg: ServerMsg) => {
     }
     myId = msg.id;
     matchesPlayed++;
+  } else if (msg.t === "pong") {
+    const rtt = performance.now() - msg.t0;
+    pingMs = pingMs === null ? rtt : pingMs + (rtt - pingMs) * PING.smooth;
+    pongs++;
   } else if (msg.t === "snapshot") {
     const now = performance.now();
     lastServerTick = msg.tick;
+    snapClock.observe(msg.tick, now);
     targets = msg.targets;
     if (msg.roster) {
       roster.clear();
@@ -261,7 +288,7 @@ transport.onMessage((msg: ServerMsg) => {
         move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying },
       })),
     ];
-    operatives.sync(bodies, myId, snap.squad, now);
+    operatives.sync(bodies, myId, snap.squad, msg.tick);
     if (mySnap && snap.own.phantomCharges < mySnap.own.phantomCharges) {
       phantomsUsed++;
       sfx.phantom();
@@ -537,6 +564,11 @@ function frame(now: number): void {
   frameMsAvg += (dt * 1000 - frameMsAvg) * 0.05;
 
   if (input.pressed("debug")) hud.toggleDebug();
+  if (now - pingLast >= PING.intervalMs && transport.status === "open") {
+    pingLast = now;
+    transport.send({ t: "ping", t0: now });
+  }
+  hud.setPing(serverUrl || lagged ? pingMs : null);
 
   // Fixed-rate input ticks: one input = one step, on both sides.
   acc += dt;
@@ -653,7 +685,9 @@ function frame(now: number): void {
         `zone ${zoneAt(map, s.x, s.y + 0.1, s.z) || "-"}`,
         `host ${transport.kind}  tick ${lastServerTick}  pending ${me?.pendingCount ?? 0}  corr ${(me?.lastCorrection ?? 0).toFixed(3)} m`,
         gun ? `spread ${(currentSpread(gun, s) * 1000).toFixed(1)} mrad  recoil ${(gun.recoilP * 1000).toFixed(0)}/${(gun.recoilY * 1000).toFixed(0)}  shot# ${gun.shotIndex}` : "",
-        transport instanceof SocketTransport ? `online ${transport.status}  in ${(transport.bytesIn / 1024).toFixed(0)} KB / ${transport.messagesIn} msgs` : `ping n/a (offline)`,
+        socket ? `online ${socket.status}  in ${(socket.bytesIn / 1024).toFixed(0)} KB / ${socket.messagesIn} msgs` : "offline (worker)",
+        `ping ${pingMs === null ? "-" : pingMs.toFixed(0)} ms  interp ${interpMs} ms  behind ${((snapClock.ready ? snapClock.serverTick(now) - renderTick(now) : 0) * TICK_DT * 1000).toFixed(0)} ms  held ${((100 * operatives.framesHeld) / Math.max(1, operatives.framesDrawn)).toFixed(1)} %` +
+          (lagged ? `  SIM lag ${lagSim.lag} ±${lagSim.jitter} loss ${lagSim.loss}%` : ""),
       ].join("\n"),
     );
   }
@@ -872,12 +906,21 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     kind: transport.kind,
     status: transport.status,
     disconnected,
-    bytesIn: transport instanceof SocketTransport ? transport.bytesIn : 0,
-    messagesIn: transport instanceof SocketTransport ? transport.messagesIn : 0,
+    bytesIn: socket ? socket.bytesIn : 0,
+    messagesIn: socket ? socket.messagesIn : 0,
     myId,
     othersPrivate,
     correction: me?.lastCorrection ?? 0,
     pending: me?.pendingCount ?? 0,
+    // B7c
+    ping: pingMs,
+    pongs,
+    pingShown: !document.querySelector<HTMLElement>(".ping")!.hidden ? document.querySelector(".ping")!.textContent : "",
+    interpMs,
+    lag: lagged ? lagSim : null,
+    framesDrawn: operatives.framesDrawn,
+    framesHeld: operatives.framesHeld,
+    ...((t: number) => ({ t, drawn: operatives.drawn(t) }))(performance.now()),
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),

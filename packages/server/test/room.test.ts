@@ -142,6 +142,39 @@ describe("online room (B7a)", () => {
     expect(r.world!.players.size).toBe(8);
   });
 
+  it("answers a ping with a pong carrying the same t0, in the same stream as the snapshots (B7c)", () => {
+    const { r, join, step } = room();
+    const a = join("alice");
+    step(2);
+    r.message(a, { t: "ping", t0: 4242.5 });
+    step(1);
+    const i = a.got.findIndex((m) => m.t === "pong");
+    expect(a.got[i]).toEqual({ t: "pong", t0: 4242.5 });
+    expect(a.got.slice(i + 1).some((m) => m.t === "snapshot")).toBe(true); // and the stream decodes on
+  });
+
+  it("the lag simulator (dev only) delays both directions by about half the round trip each, in order (B7c)", () => {
+    const lagged = room(true);
+    const a = lagged.join("alice", { lag: { lag: 200, jitter: 0, loss: 0 } });
+    lagged.step(2); // 67 ms: the welcome is still on its way (100 ms one way)
+    expect(a.got).toHaveLength(0);
+    lagged.step(2); // 134 ms
+    expect(a.got[0]!.t).toBe("welcome");
+    expect(a.got.slice(1).every((m) => m.t === "snapshot")).toBe(true); // and in order: the stream decodes
+    // a ping: 100 ms to the server, 100 ms back
+    lagged.r.message(a, { t: "ping", t0: 1 });
+    const before = a.got.length;
+    lagged.step(5); // 167 ms
+    expect(a.got.slice(before).some((m) => m.t === "pong")).toBe(false);
+    lagged.step(2); // 233 ms
+    expect(a.got.slice(before).some((m) => m.t === "pong")).toBe(true);
+    // a public server ignores it
+    const pub = room(false);
+    const b = pub.join("bob", { lag: { lag: 200, jitter: 0, loss: 0 } });
+    pub.step(1);
+    expect(b.got[0]!.t).toBe("welcome");
+  });
+
   it("refuses a 9th connection, names can't pose as bots, and a slow client skips snapshots", () => {
     const { r, join, step } = room();
     const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(i === 0 ? "[BOT] Kestrel" : `p${i}`));

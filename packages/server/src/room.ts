@@ -8,8 +8,10 @@ import {
   cleanName,
   fillWithBots,
   sanitizeInput,
+  LagQueue,
   ServerEncoder,
   ViewState,
+  cleanLag,
   snapshotFor,
   type BotLevel,
   type ClientMsg,
@@ -34,6 +36,9 @@ interface Member {
   view: ViewState;
   /** This connection's server → client codec (B7b): one per connection, for its whole life. */
   enc: ServerEncoder;
+  /** B7c lag simulator (dev servers only): client → server messages and encoded server → client bytes wait here. */
+  lagIn?: LagQueue<ClientMsg>;
+  lagOut?: LagQueue<Uint8Array>;
 }
 
 export interface RoomOptions {
@@ -62,6 +67,8 @@ export class Room {
   private event: MapEventKind | undefined;
   private acc = 0;
   private last = -1;
+  /** The time of the last `pump`, in the caller's time base (the lag simulator queues by it). */
+  private now = 0;
   /** Encoded bytes of the last snapshot sent per member, for the health check. */
   lastSnapshotBytes = 0;
 
@@ -96,9 +103,26 @@ export class Room {
   message(conn: Conn, msg: ClientMsg): void {
     const m = this.members.get(conn);
     if (!m) return;
+    if (m.lagIn) {
+      m.lagIn.push(msg, this.now); // arrives later, in order (pump)
+      return;
+    }
+    this.handle(m, msg);
+  }
+
+  private handle(m: Member, msg: ClientMsg): void {
+    if (msg.t === "ping") {
+      this.sendTo(m, { t: "pong", t0: msg.t0 }); // through the same stream, in order (B7c)
+      return;
+    }
     if (msg.t === "join") {
       if (!m.id) {
         m.name = cleanName(msg.name);
+        const lag = this.opts.dev ? cleanLag(msg.lag) : null; // a test tool: never on a public server
+        if (lag) {
+          m.lagIn = new LagQueue<ClientMsg>(lag, 11);
+          m.lagOut = new LagQueue<Uint8Array>(lag, 23);
+        }
         if (!this.world) {
           // the first human sets the room up (difficulty; a forced event only on a dev server)
           this.level = (["easy", "normal", "hard"] as const).find((l) => l === msg.bots) ?? this.opts.bots;
@@ -164,12 +188,20 @@ export class Room {
   private sendTo(m: Member, msg: ServerMsg): number {
     if (m.conn.buffered > MAX_BUFFERED) return 0; // skipped before encoding: the stream codec never misses one
     const data = m.enc.encode(msg);
-    m.conn.send(data);
+    if (m.lagOut) m.lagOut.push(data, this.now);
+    else m.conn.send(data);
     return data.byteLength;
   }
 
   /** Advance the fixed 30 Hz clock (call often; it steps 0..n ticks) and send each human their own snapshot. */
   pump(now = performance.now()): void {
+    this.now = now;
+    for (const m of this.members.values()) if (m.lagIn) for (const msg of m.lagIn.take(now)) this.handle(m, msg);
+    this.step(now);
+    for (const m of this.members.values()) if (m.lagOut) for (const data of m.lagOut.take(now)) m.conn.send(data);
+  }
+
+  private step(now: number): void {
     const w = this.world;
     if (!w) return;
     if (this.last < 0) this.last = now;

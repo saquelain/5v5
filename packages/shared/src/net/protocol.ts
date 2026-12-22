@@ -11,8 +11,19 @@ export type LocalMode = "skirmish" | "range";
 
 /** Messages from a client to the authoritative sim (worker or server). */
 export type ClientMsg =
-  | { t: "join"; name: string; mode?: LocalMode; bots?: BotLevel; /** playtesting: force the map event, ~25 s in */ event?: MapEventKind }
+  | {
+      t: "join";
+      name: string;
+      mode?: LocalMode;
+      bots?: BotLevel;
+      /** playtesting: force the map event, ~25 s in */
+      event?: MapEventKind;
+      /** B7c lag simulator (?lag=&jitter=&loss=): the worker always takes it, the server only with ECHO_DEV=1. */
+      lag?: { lag: number; jitter: number; loss: number };
+    }
   | { t: "input"; input: PlayerInput }
+  /** B7c: round-trip time. The authority echoes `t0` (the client's clock) at once in a pong. */
+  | { t: "ping"; t0: number }
   /** Debug hooks for tests: the offline worker always takes them, the server only when started with ECHO_DEV=1. */
   | { t: "dev"; cmd: "die" }
   | { t: "dev"; cmd: "teleport"; x: number; y: number; z: number }
@@ -161,6 +172,7 @@ export interface TargetSnap {
 /** Messages from the authoritative sim to a client. */
 export type ServerMsg =
   | { t: "welcome"; id: number; tick: number; mapName: string }
+  | { t: "pong"; t0: number }
   | {
       t: "snapshot";
       tick: number;
@@ -280,5 +292,9 @@ export function decodeClient(buf: Uint8Array): ClientMsg | null {
   }
   if (!m || typeof m !== "object") return null;
   const t = (m as { t?: unknown }).t;
+  if (t === "ping") {
+    const t0 = (m as { t0?: unknown }).t0;
+    return typeof t0 === "number" && Number.isFinite(t0) ? { t: "ping", t0 } : null; // nothing else rides along
+  }
   return t === "join" || t === "input" || t === "dev" ? (m as ClientMsg) : null;
 }

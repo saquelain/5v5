@@ -1,13 +1,18 @@
 // Offline host: runs the authoritative World in a Web Worker (TECH.md "The one important idea").
 // The online host (packages/server) runs the same World in Node.
-import { BLACKSITE, ViewState, TICK_DT, World, fillWithBots, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
+import { BLACKSITE, LagQueue, ViewState, cleanLag, TICK_DT, World, fillWithBots, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
 
 let world: World | null = null;
 let clientPlayerId = 0;
 let view = new ViewState();
 
+/** B7c lag simulator (?lag=): both directions wait here; this thread isn't held up by rendering. */
+let lagIn: LagQueue<ClientMsg> | null = null;
+let lagOut: LagQueue<ServerMsg> | null = null;
+
 function post(msg: ServerMsg): void {
-  (self as unknown as Worker).postMessage(msg); // DOM lib types; this runs in a worker
+  if (lagOut) lagOut.push(structuredClone(msg), performance.now()); // a snapshot points at live state: copy it now
+  else (self as unknown as Worker).postMessage(msg); // DOM lib types; this runs in a worker
 }
 
 /** Skirmish (B3): you + a [BOT] teammate vs 3 [BOT] duos. Range: the B2 practice dummies, nobody shoots back. */
@@ -24,7 +29,23 @@ function start(mode: LocalMode, name: string, level: BotLevel, event?: MapEventK
 
 self.onmessage = (e: MessageEvent<ClientMsg>) => {
   const msg = e.data;
-  if (msg.t === "join") {
+  if (msg.t === "join" && !lagIn) {
+    const lag = cleanLag(msg.lag);
+    if (lag) {
+      lagIn = new LagQueue<ClientMsg>(lag, 11);
+      lagOut = new LagQueue<ServerMsg>(lag, 23);
+    }
+  } else if (lagIn) {
+    lagIn.push(msg, performance.now());
+    return;
+  }
+  handle(msg);
+};
+
+function handle(msg: ClientMsg): void {
+  if (msg.t === "ping") {
+    post({ t: "pong", t0: msg.t0 }); // offline ping: ~0 ms (the lag simulator adds its own)
+  } else if (msg.t === "join") {
     start(msg.mode ?? "skirmish", msg.name, msg.bots ?? "normal", msg.event);
   } else if (!world || !clientPlayerId) {
     return;
@@ -47,13 +68,14 @@ self.onmessage = (e: MessageEvent<ClientMsg>) => {
   } else if (msg.t === "dev" && msg.cmd === "endMatch") {
     if (world.match) world.match.timeLeft = 0; // the next step ends it on time
   }
-};
+}
 
 // Fixed-rate tick with an accumulator, so timer jitter doesn't change the sim rate.
 let last = performance.now();
 let acc = 0;
 setInterval(() => {
   const now = performance.now();
+  if (lagIn) for (const m of lagIn.take(now)) handle(m);
   acc = Math.min(acc + (now - last) / 1000, 0.25);
   last = now;
   while (world && acc >= TICK_DT) {
@@ -62,4 +84,5 @@ setInterval(() => {
     // the same per-viewer snapshot the server sends (B7a); postMessage clones it right away
     post(snapshotFor(world, clientPlayerId, world.drainEvents(), view));
   }
+  if (lagOut) for (const m of lagOut.take(now)) (self as unknown as Worker).postMessage(m);
 }, 4);

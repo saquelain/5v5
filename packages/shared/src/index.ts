@@ -10,6 +10,7 @@ export * from "./sim/dummies.js";
 export * from "./sim/world.js";
 export * from "./net/protocol.js";
 export * from "./net/view.js";
+export * from "./net/interp.js";
 export * from "./sim/bots/brain.js";
 export * from "./sim/bots/nav.js";
 export * from "./sim/sound.js";

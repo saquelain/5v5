@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { TICK_DT, eyeHeight, hitboxes, type Target } from "@echo/shared";
+import { InterpBuffer, eyeHeight, hitboxes, type InterpPose, type Target } from "@echo/shared";
 
 /** What the view needs to draw a body: a player, or a phantom (which must look the same). */
 export interface BodySnap {
@@ -20,14 +20,6 @@ const BEAM_MAT = new THREE.MeshBasicMaterial({ color: 0xfff2dc, transparent: tru
 /** Data Core look (placeholder): a bright cold-white glow, so a carrier is easy to spot. */
 export const CORE_MAT = new THREE.MeshBasicMaterial({ color: 0xdff8ff });
 
-interface Pose {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  pitch: number;
-  crouched: boolean;
-}
 
 interface Op {
   group: THREE.Group;
@@ -39,21 +31,18 @@ interface Op {
   /** Flashlight beam (B6b Power Failure), pivoting with the view pitch. */
   beam: THREE.Object3D;
   crouched: boolean;
-  prev: Pose;
-  cur: Pose;
-  t: number; // when `cur` arrived (ms)
+  /** Snapshot history (B7c): drawn at the render tick, ~100 ms behind the server. */
+  buf: InterpBuffer;
+  /** First tick this body was in a snapshot: not drawn before the render time gets there. */
+  born: number;
+  /** Tick it left the snapshots (Infinity = still in): removed when the render time gets there. */
+  goneAt: number;
   alive: boolean;
   deadT: number; // seconds since death, for the fall
   flash: number;
   snap: BodySnap;
 }
 
-function lerpAngle(a: number, b: number, k: number): number {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * k;
-}
 
 function nameTag(text: string, color: number): THREE.Sprite {
   const c = document.createElement("canvas");
@@ -78,21 +67,27 @@ function nameTag(text: string, color: number): THREE.Sprite {
 
 /**
  * Other players as PLACEHOLDER box operatives (hitbox-sized, so what you see is what you can hit).
- * The user supplies the real models (docs/ASSETS.md). Interpolated between the last two snapshots.
+ * The user supplies the real models (docs/ASSETS.md). Drawn ~100 ms in the past from a snapshot buffer (B7c).
  * Only teammates get a name tag (a tag through walls on an enemy would be a wallhack).
  */
 export class OperativeView {
   private readonly ops = new Map<number, Op>();
   /** Power Failure: everyone's flashlight is on. */
   beams = false;
+  /** Render tick for a frame time (B7c): set by main.ts from the snapshot clock. */
+  clock: (now: number) => number = () => 0;
+  /** Frames × bodies drawn, and how many of those had no newer snapshot (the buffer ran dry: a hold). */
+  framesDrawn = 0;
+  framesHeld = 0;
   private readonly bodyMat = new THREE.MeshLambertMaterial({ color: 0x5d636d });
   private readonly headMat = new THREE.MeshLambertMaterial({ color: 0x8a9099 });
 
   constructor(private readonly scene: THREE.Scene) {}
 
-  private build(p: BodySnap, mySquad: number): Op {
+  /** The meshes of one body (the placeholder model). `crouched` picks the hitbox size. */
+  private meshes(p: BodySnap, mySquad: number, crouched: boolean): Pick<Op, "group" | "body" | "head" | "tag" | "pack" | "beam"> {
     const color = SQUAD_COLORS[p.squad % SQUAD_COLORS.length]!;
-    const hb = hitboxes({ x: 0, y: 0, z: 0, crouched: p.move.crouched });
+    const hb = hitboxes({ x: 0, y: 0, z: 0, crouched });
     const group = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(hb.body.maxX - hb.body.minX, hb.body.maxY - hb.body.minY, hb.body.maxZ - hb.body.minZ), this.bodyMat.clone());
     body.position.y = (hb.body.minY + hb.body.maxY) / 2;
@@ -108,7 +103,7 @@ export class OperativeView {
     gun.position.set(0.22, hb.body.maxY * 0.78, -0.35);
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT);
     pack.position.set(0, hb.body.maxY * 0.62, hb.body.maxZ + 0.13);
-    pack.visible = !!p.move.carrying;
+    pack.visible = false;
     const beam = new THREE.Object3D();
     beam.position.y = head.position.y;
     beam.add(new THREE.Mesh(BEAM_GEO, BEAM_MAT));
@@ -120,71 +115,82 @@ export class OperativeView {
       tag.position.y = hb.head.maxY + 0.35;
       group.add(tag);
     }
+    group.visible = false;
     this.scene.add(group);
-    const pose: Pose = { x: p.move.x, y: p.move.y, z: p.move.z, yaw: p.move.yaw, pitch: p.move.pitch, crouched: p.move.crouched };
-    return { group, body, head, tag, pack, beam, crouched: p.move.crouched, prev: { ...pose }, cur: pose, t: performance.now(), alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
+    return { group, body, head, tag, pack, beam };
   }
 
-  sync(players: BodySnap[], myId: number, mySquad: number, now: number): void {
+  private mySquad = 0;
+
+  /**
+   * One snapshot's bodies (B7c): each gets a sample at `tick`. A body that is no longer in the snapshot stays
+   * until the render time reaches the tick it left, so a phantom's appearance (its owner re-keyed: one body
+   * goes, two come) swaps in the same frame, 100 ms later, like everything else.
+   */
+  sync(players: BodySnap[], myId: number, mySquad: number, tick: number): void {
+    this.mySquad = mySquad;
     const seen = new Set<number>();
     for (const p of players) {
       if (p.id === myId) continue;
       seen.add(p.id);
       let op = this.ops.get(p.id);
-      if (op && op.crouched !== p.move.crouched) {
-        this.scene.remove(op.group);
-        const keep = op;
-        op = this.build(p, mySquad);
-        op.prev = keep.prev;
-        op.cur = keep.cur;
-      }
       if (!op) {
-        op = this.build(p, mySquad);
+        op = { ...this.meshes(p, mySquad, p.move.crouched), crouched: p.move.crouched, buf: new InterpBuffer(), born: tick, goneAt: Infinity, alive: p.alive, deadT: p.alive ? 0 : 99, flash: 0, snap: p };
         this.ops.set(p.id, op);
       }
-      this.ops.set(p.id, op);
-      const next: Pose = { x: p.move.x, y: p.move.y, z: p.move.z, yaw: p.move.yaw, pitch: p.move.pitch, crouched: p.move.crouched };
-      const jumped = Math.hypot(next.x - op.cur.x, next.z - op.cur.z) > 3; // respawn teleport: don't slide across the map
-      op.prev = jumped ? next : this.pose(op, now);
-      op.cur = next;
-      op.t = now;
-      if (op.alive && !p.alive) op.deadT = 0;
-      if (!op.alive && p.alive) op.deadT = 0;
-      op.alive = p.alive;
+      const m = p.move;
+      op.buf.push(tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: !!m.carrying, alive: p.alive });
+      op.goneAt = Infinity;
       op.snap = p;
-      op.pack.visible = !!p.move.carrying;
     }
-    for (const [id, op] of this.ops) {
-      if (!seen.has(id)) {
-        this.scene.remove(op.group);
-        this.ops.delete(id);
-      }
-    }
+    for (const [id, op] of this.ops) if (!seen.has(id) && op.goneAt === Infinity) op.goneAt = tick;
   }
 
-  /** Interpolated pose: from the previous to the latest snapshot over one tick. */
-  private pose(op: Op, now: number): Pose {
-    const k = Math.min(1, Math.max(0, (now - op.t) / (TICK_DT * 1000)));
-    const a = op.prev;
-    const b = op.cur;
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: lerpAngle(a.yaw, b.yaw, k), pitch: a.pitch + (b.pitch - a.pitch) * k, crouched: b.crouched };
+  /** Forget every body at once (a new match: ticks start again). */
+  clear(): void {
+    for (const op of this.ops.values()) this.scene.remove(op.group);
+    this.ops.clear();
   }
 
-  /** Eye position + view of a player, for the spectator camera. */
+  /** Is this body in the world at render tick `rt`? */
+  private present(op: Op, rt: number): boolean {
+    return rt >= op.born && rt < op.goneAt;
+  }
+
+  /** The drawn pose at render tick `rt`. */
+  private pose(op: Op, rt: number): InterpPose {
+    return op.buf.at(rt)!;
+  }
+
+  /** Eye position + view of a player as drawn, for the spectator camera. */
   view(id: number, now: number): { x: number; y: number; z: number; yaw: number; pitch: number } | null {
     const op = this.ops.get(id);
-    if (!op) return null;
-    const p = this.pose(op, now);
+    const rt = this.clock(now);
+    if (!op || !this.present(op, rt)) return null;
+    const p = this.pose(op, rt);
     return { x: p.x, y: p.y + eyeHeight(p), z: p.z, yaw: p.yaw, pitch: p.pitch };
+  }
+
+  /** Where bodies are drawn now (tests: the online smoke checks what Bob sees of Alice). */
+  drawn(now: number): { id: number; squad: number; alive: boolean; x: number; z: number }[] {
+    const rt = this.clock(now);
+    const out: { id: number; squad: number; alive: boolean; x: number; z: number }[] = [];
+    for (const [id, op] of this.ops) {
+      if (!this.present(op, rt)) continue;
+      const p = this.pose(op, rt);
+      out.push({ id, squad: op.snap.squad, alive: p.alive, x: p.x, z: p.z });
+    }
+    return out;
   }
 
   /** What the local shot-effect trace can hit (living enemies, as drawn). */
   targets(mySquad: number, now: number): Target[] {
+    const rt = this.clock(now);
     const out: Target[] = [];
     for (const op of this.ops.values()) {
-      if (!op.alive || op.snap.squad === mySquad) continue;
-      const p = this.pose(op, now);
-      out.push({ id: op.snap.id, kind: "player", x: p.x, y: p.y, z: p.z, crouched: p.crouched, alive: true });
+      if (op.snap.squad === mySquad || !this.present(op, rt)) continue;
+      const p = this.pose(op, rt);
+      if (p.alive) out.push({ id: op.snap.id, kind: "player", x: p.x, y: p.y, z: p.z, crouched: p.crouched, alive: true });
     }
     return out;
   }
@@ -201,11 +207,13 @@ export class OperativeView {
 
   /** Key of the living drawn body nearest to (x, z), not of `notSquad`; 0 if none within `max` m. */
   nearest(x: number, z: number, notSquad: number, now: number, max = Infinity): number {
+    const rt = this.clock(now);
     let best = 0;
     let bestD = max;
     for (const [id, op] of this.ops) {
-      if (!op.alive || op.snap.squad === notSquad) continue;
-      const p = this.pose(op, now);
+      if (op.snap.squad === notSquad || !this.present(op, rt)) continue;
+      const p = this.pose(op, rt);
+      if (!p.alive) continue;
       const d = Math.hypot(p.x - x, p.z - z);
       if (d < bestD) {
         bestD = d;
@@ -224,13 +232,34 @@ export class OperativeView {
 
   get beamsShown(): number {
     let n = 0;
-    for (const op of this.ops.values()) if (op.beam.visible) n++;
+    for (const op of this.ops.values()) if (op.beam.visible && op.group.visible) n++;
     return n;
   }
 
   update(dt: number, now: number): void {
-    for (const op of this.ops.values()) {
-      const p = this.pose(op, now);
+    const rt = this.clock(now);
+    for (const [id, op] of this.ops) {
+      if (rt >= op.goneAt) {
+        this.scene.remove(op.group);
+        this.ops.delete(id);
+        continue;
+      }
+      if (rt < op.born) {
+        op.group.visible = false;
+        continue;
+      }
+      this.framesDrawn++;
+      if (rt > op.buf.newest) this.framesHeld++;
+      const p = this.pose(op, rt);
+      if (p.crouched !== op.crouched) {
+        // the hitbox height changed: new meshes (placeholder boxes are cheap)
+        this.scene.remove(op.group);
+        Object.assign(op, this.meshes(op.snap, this.mySquad, p.crouched));
+        op.crouched = p.crouched;
+      }
+      if (p.alive !== op.alive) op.deadT = 0;
+      op.alive = p.alive;
+      op.pack.visible = p.carrying;
       op.group.position.set(p.x, p.y, p.z);
       op.group.rotation.set(0, p.yaw, 0);
       op.beam.visible = this.beams && op.alive;

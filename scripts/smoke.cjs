@@ -49,8 +49,9 @@ const { chromium } = require("playwright");
   const combat = await page.evaluate(() => window.__echo.combat());
   const gun = await page.evaluate(() => window.__echo.gun());
   await page.keyboard.press("KeyR");
-  // Headless renders in software (~10-20 fps) and frames >100 ms are capped, so sim time runs slow: wait generously.
-  await page.waitForTimeout(4000);
+  // Headless renders in software (~10-20 fps) and frames >100 ms are capped, so sim time runs slow: wait for the
+  // full magazine, not a fixed time (LESSONS 27; a fixed 4 s failed once in B7c).
+  await page.waitForFunction(() => window.__echo.gun().mag[0] === 25, null, { timeout: 12000 }).catch(() => {});
   const gunAfter = await page.evaluate(() => window.__echo.gun());
   // B4a (range, no bots, deterministic): wait for our own echo (5–8 s after the burst).
   let echoRange = null;

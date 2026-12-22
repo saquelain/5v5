@@ -38,6 +38,20 @@ export const MAX_INPUTS_PER_TICK = 4; // server-side cap: stops speed hacks by i
 /** At most 1 s of inputs waits in a player's queue (B7a): a flooding client can't grow server memory. */
 export const MAX_QUEUED_INPUTS = 30;
 
+/**
+ * Netcode feel (B7c). Other players are drawn `delayMs` in the past, between two real snapshots (entity
+ * interpolation, TECH.md): 100 ms online covers ~67 ms of jitter or one late snapshot; offline (no network,
+ * and no lag compensation until B8) only 50 ms. Bodies that jump more than `teleport` m between snapshots
+ * (respawn) are not slid. The clock estimate falls `clockLeak` ms per ms so it adapts to a slower path, and
+ * catches up at most `clockSlew` ms per ms (render time runs 0.98–1.05× real time: no visible jumps),
+ * unless it is more than `clockSnapMs` off (first snapshots, a stall): then it jumps.
+ */
+export const INTERP = { onlineMs: 100, offlineMs: 50, teleport: 3, maxSamples: 32, clockLeak: 0.02, clockSlew: 0.05, clockSnapMs: 150 };
+/** Lag simulator (B7c): a "lost" message over TCP arrives after a retransmit, holding up the ones behind it. */
+export const NETSIM = { retransmitMs: 200 };
+/** Ping (B7c): one ping a second; the shown value is smoothed. */
+export const PING = { intervalMs: 1000, smooth: 0.3 };
+
 // ---------------------------------------------------------------- B2 combat
 export const BTN_COMBAT = {
   FIRE: 16,

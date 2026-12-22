@@ -23,6 +23,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .zone.flash { animation: zoneflash 1.6s ease-out; }
 @keyframes zoneflash { 0% { color: var(--teal); letter-spacing: 0.5em; } 100% { color: var(--dim); letter-spacing: 0.3em; } }
 
+.ping { position: absolute; top: 10px; left: 12px; font: 600 11px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; color: rgba(207, 238, 232, 0.7); text-shadow: 0 1px 2px #000; }
+.ping[data-level="warn"] { color: #ffc24a; }
+.ping[data-level="bad"] { color: #ff5a4a; }
 .debug { position: absolute; top: 8px; left: 8px; margin: 0; padding: 8px 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; background: rgba(0, 0, 0, 0.6); border-left: 2px solid var(--teal); color: #cfe; }
 
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(7, 12, 16, 0.55), rgba(3, 4, 6, 0.92)); pointer-events: auto; cursor: pointer; }

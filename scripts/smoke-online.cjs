@@ -1,14 +1,22 @@
 // Online smoke test (B7a): the real Node server (dev hooks on) and two real browser pages, Alice and Bob.
 // Both join one room over WebSocket, see each other (named, not [BOT]), walk with near-zero correction, Alice shoots
 // Bob and the server confirms the hit; nobody gets anyone else's private data; Bob leaves and a [BOT] takes his place.
-// Usage: npm run build, then `npx vite preview --port 4173` in packages/client, then: node scripts/smoke-online.cjs [url] [screenshot]
+// B7c: Bob's screen draws Alice from a snapshot buffer at a steady speed; ping is shown. With --lag the (dev) server's
+// lag simulator delays both pages (150 ms round trip, ±30 ms jitter, 1 % loss; or --lag=<ms>,<jitter>,<loss %>) and the
+// limits are the lagged ones. `npm run smoke:lag` = --lag.
+// Usage: npm run build, then `npx vite preview --port 4173` in packages/client, then: node scripts/smoke-online.cjs [url] [screenshot] [--lag]
 const { chromium } = require("playwright");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 
 (async () => {
-  const url = process.argv[2] || "http://localhost:4173/";
-  const shot = process.argv[3];
+  const args = process.argv.slice(2).filter((a) => !a.startsWith("--lag"));
+  const lagArg = process.argv.find((a) => a.startsWith("--lag"));
+  const LAG = !!lagArg;
+  const [simLag, simJitter, simLoss] = lagArg && lagArg.includes("=") ? lagArg.split("=")[1].split(",").map(Number) : [150, 30, 1];
+  const url = args[0] || "http://localhost:4173/";
+  const shot = args[1];
+  const lagQuery = LAG ? `&lag=${simLag}&jitter=${simJitter}&loss=${simLoss}` : "";
   const port = 8790 + Math.floor(Math.random() * 100);
   const server = spawn("npx", ["tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy" }, stdio: ["ignore", "pipe", "pipe"] });
   let serverLog = "";
@@ -20,11 +28,12 @@ const path = require("node:path");
   const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   try {
     const open = async (name) => {
-      const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+      // small: two SwiftShader pages share the CPU, and a stalled main thread delays every message (B7c)
+      const ctx = await browser.newContext({ viewport: { width: 480, height: 270 }, deviceScaleFactor: 1 });
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
       page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
-      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy`);
+      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy${lagQuery}`);
       await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 20000 });
       return { page, ctx };
     };
@@ -49,9 +58,13 @@ const path = require("node:path");
     const a0 = await A.page.evaluate(() => window.__echo.state());
     await A.page.keyboard.down("KeyW");
     let maxCorr = 0;
+    const seen = []; // where Bob's screen draws Alice, while she walks (B7c)
     for (let i = 0; i < 15; i++) {
       await A.page.waitForTimeout(100);
       maxCorr = Math.max(maxCorr, (await A.page.evaluate(() => window.__echo.net())).correction);
+      const [aNow, bNet] = await Promise.all([A.page.evaluate(() => window.__echo.state()), B.page.evaluate(() => window.__echo.net())]);
+      const near = bNet.drawn.filter((d) => d.alive).sort((p, q) => Math.hypot(p.x - aNow.x, p.z - aNow.z) - Math.hypot(q.x - aNow.x, q.z - aNow.z))[0];
+      if (near) seen.push({ t: bNet.t, x: near.x, z: near.z, ax: aNow.x, az: aNow.z, node: Date.now(), behind: Math.hypot(near.x - aNow.x, near.z - aNow.z) });
     }
     await A.page.keyboard.up("KeyW");
     await A.page.waitForTimeout(500);
@@ -65,6 +78,22 @@ const path = require("node:path");
     const seenAt = sameSquad ? aliceOnB : cB.bodies.reduce((best, b) => (Math.hypot(b.x - a1.x, b.z - a1.z) < Math.hypot(best.x - a1.x, best.z - a1.z) ? b : best));
     const seenGap = Math.hypot(seenAt.x - a1.x, seenAt.z - a1.z);
     const bodyFieldsSame = new Set(cB.bodies.map((b) => b.keys)).size === 1;
+    // B7c smoothness: Alice's drawn speed on Bob's screen between samples, against her real average speed
+    // Alice's own speed between samples (Node clock). At ~10 fps her client makes < 1 s of input per real second
+    // (frame dt is capped), so she runs slower than 5 m/s here: compare with what she really did, while moving.
+    const aSpeeds = [];
+    for (let i = 1; i < seen.length; i++) aSpeeds.push(Math.hypot(seen[i].ax - seen[i - 1].ax, seen[i].az - seen[i - 1].az) / ((seen[i].node - seen[i - 1].node) / 1000));
+    const moving = aSpeeds.filter((v) => v > 1).sort((p, q) => p - q);
+    const avgSpeed = moving.length ? moving[Math.floor(moving.length / 2)] : 0;
+    const speeds = [];
+    for (let i = 1; i < seen.length; i++) speeds.push(Math.hypot(seen[i].x - seen[i - 1].x, seen[i].z - seen[i - 1].z) / ((seen[i].t - seen[i - 1].t) / 1000));
+    // skip the start (on Bob's screen she starts 100 ms + latency later); only while she still ran on her own screen
+    // (Bob draws her ~0.2 s ≈ 1–2 samples later: judge a drawn interval only if she ran in the two before it)
+    const mid = speeds.filter((v, i) => i >= 4 && aSpeeds[i - 2] > 1 && aSpeeds[i - 1] > 1);
+    const jerky = mid.filter((v) => v < avgSpeed * 0.5 || v > avgSpeed * 1.6).length;
+    const netB2 = await B.page.evaluate(() => window.__echo.net());
+    const netA2 = await A.page.evaluate(() => window.__echo.net());
+    const heldPct = (100 * netB2.framesHeld) / Math.max(1, netB2.framesDrawn);
 
     // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
     await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
@@ -73,11 +102,18 @@ const path = require("node:path");
     await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
     await A.page.waitForTimeout(900);
     const bHp0 = (await B.page.evaluate(() => window.__echo.combat())).me.hp;
+    const bobAtShot = await B.page.evaluate(() => ({ s: window.__echo.state(), me: window.__echo.combat().me }));
+    const aliceAtShot = await A.page.evaluate(() => ({ s: window.__echo.state(), cam: window.__echo.camera() }));
     await A.page.mouse.down();
+    // under pointer lock the driver reports one bogus jump back to (0,0) on mousedown; at this small viewport it is
+    // under the 400 px filter and would turn Alice away from Bob: look again (LESSONS 32)
+    await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
     let hit = null;
+    let lastA = null;
     for (let t = 0; t < 30; t++) {
       await A.page.waitForTimeout(100);
       const c = await A.page.evaluate(() => window.__echo.combat());
+      lastA = c;
       if (c.hitsShown >= 1) {
         hit = c;
         break;
@@ -102,7 +138,8 @@ const path = require("node:path");
       net: { a: netA.status, b: netB.status, kind: netA.kind, kbIn: Math.round(netEnd.bytesIn / 1024), msgs: netEnd.messagesIn, kbPerMsg: +(netEnd.bytesIn / 1024 / netEnd.messagesIn).toFixed(2) },
       roster: { a: rosterA.length, b: rosterB.length, humansSeenByA, humansSeenByB, botsTagged, overlayOnline },
       move: { walked: +walked.toFixed(2), maxCorrection: +maxCorr.toFixed(4), aliceOnBGap: +seenGap.toFixed(2) },
-      shoot: { hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
+      feel: { lag: LAG, pingA: netA2.ping && +netA2.ping.toFixed(1), pingShownA: netA2.pingShown, interpMs: netB2.interpMs, drawnSpeeds: speeds.map((v) => +v.toFixed(2)), aliceSpeeds: aSpeeds.map((v) => +v.toFixed(2)), judged: mid.length, avgSpeed: +avgSpeed.toFixed(2), jerky, behindM: seen.map((x) => +x.behind.toFixed(2)), heldPct: +heldPct.toFixed(1) },
+      shoot: { bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       leave: { players: afterLeave.length, bobGone: !afterLeave.some((p) => p.name === "Bob"), bobSquad: afterLeave.filter((p) => p.squad === bobSquad).map((p) => p.name) },
       health,
@@ -112,7 +149,9 @@ const path = require("node:path");
     ok =
       netA.status === "open" && netB.status === "open" && netA.kind === "socket" && rosterA.length === 8 && rosterB.length === 8 &&
       humansSeenByA.join() === "Alice,Bob" && humansSeenByB.join() === "Alice,Bob" && botsTagged && overlayOnline &&
-      walked > 3 && maxCorr < 0.05 && seenGap < 1.0 &&
+      walked > 3 && maxCorr < (LAG ? 0.25 : 0.05) && seenGap < 1.0 &&
+      netA2.pongs >= 2 && netA2.pingShown !== "" && (LAG ? netA2.ping > simLag && netA2.ping < simLag + 450 : netA2.ping < 400) &&
+      netB2.interpMs === 100 && seen.length >= 12 && mid.length >= 5 && jerky <= (LAG ? 2 : 1) && heldPct < (LAG ? 15 : 5) &&
       !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0 &&
       leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6 &&
       netEnd.bytesIn / netEnd.messagesIn < 750 &&
