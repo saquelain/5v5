@@ -315,8 +315,8 @@ const path = require("node:path");
     const netE = await roomOn(E.page);
     const aliceRoom = (await A.page.evaluate(() => window.__echo.net())).room;
     const X = await openHere("Xan", "room=ZZZQ", false);
-    await X.page.waitForFunction(() => /DISCONNECTED/.test(document.querySelector(".build").textContent), null, { timeout: 10000 }).catch(() => {});
-    const xNote = await X.page.evaluate(() => document.querySelector(".build").textContent);
+    await X.page.waitForFunction(() => /DISCONNECTED/.test(document.querySelector(".alert").textContent), null, { timeout: 10000 }).catch(() => {});
+    const xNote = await X.page.evaluate(() => document.querySelector(".alert").textContent);
     const xNet = await X.page.evaluate(() => window.__echo.net());
     const healthRooms = await (await fetch(base + "/health")).json();
     const rooms = {

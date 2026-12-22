@@ -47,23 +47,33 @@ export class Hud {
     this.netwarn = el("div", "netwarn");
     this.netwarn.hidden = true;
     this.overlay = el("div", "overlay");
+    // B16c: a left-hand panel over the live backdrop (render/menuCam.ts); the keys as a two-column card grid
+    const key = (k: string, what: string): string => `<div><b>${k}</b><span>${what}</span></div>`;
     this.overlay.innerHTML = `
+      <div class="mfade"></div>
       <div class="panel">
+        <div class="kicker">THE BLACKSITE <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
-        <button class="play">CLICK TO ENTER THE BLACKSITE</button>
+        <button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button>
         <div class="keys">
-          <b>WASD</b> move · <b>Shift</b> sprint · <b>Space</b> jump · <b>C</b> crouch · <b>Z</b> walk (silent)<br/>
-          <b>LMB</b> fire · <b>RMB</b> aim · <b>R</b> reload · <b>1 / 2</b> or <b>wheel</b> switch · <b>T</b> swap primary<br/>
-          <b>Q</b> Phantom (replays your last 6 s) · <b>F</b> Scan Pulse (reveals echoes &amp; phantoms within 20 m)<br/>
-          <b>Mouse</b> look · <b>Esc</b> pause · <b>F3</b> debug
+          <div class="kh">MOVE</div>
+          ${key("WASD", "move")}${key("Shift", "sprint")}${key("Space", "jump")}${key("C", "crouch")}${key("Z", "walk, silent")}${key("Mouse", "look")}
+          <div class="kh">FIGHT</div>
+          ${key("LMB", "fire")}${key("RMB", "aim")}${key("R", "reload")}${key("1 2 / wheel", "switch")}${key("T", "swap primary")}${key("E", "take core")}
+          <div class="kh echo">ECHO</div>
+          ${key("Q", "Phantom: replays your last 6 s")}${key("F", "Scan: reveals echoes and phantoms, 20 m")}
+          <div class="kh">MORE</div>
+          ${key("Tab", "scoreboard")}${key("Esc", "pause")}
         </div>
         <div class="room" hidden></div>
-        <div class="build"></div>
+        <div class="alert" hidden></div>
+        <details class="how"><summary>HOW TO PLAY</summary><div class="build"></div></details>
       </div>`;
     this.overlay.addEventListener("click", onPlay);
     // B8c: selecting the invite link must not start the game
     this.overlay.querySelector(".room")!.addEventListener("click", (e) => e.stopPropagation());
+    this.overlay.querySelector(".how")!.addEventListener("click", (e) => e.stopPropagation()); // B16c: reading the rules isn't a click to play
     this.root.prepend(this.hurt);
     this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.netwarn, this.debug, this.overlay);
     parent.append(this.root);
@@ -71,8 +81,22 @@ export class Hud {
 
   showOverlay(show: boolean, paused = false): void {
     this.overlay.hidden = !show;
-    const btn = this.overlay.querySelector<HTMLButtonElement>(".play")!;
-    btn.textContent = paused ? "PAUSED: CLICK TO RESUME" : "CLICK TO ENTER THE BLACKSITE";
+    this.overlay.classList.toggle("paused", paused);
+    this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : "ENTER THE BLACKSITE";
+  }
+
+  get overlayShown(): boolean {
+    return !this.overlay.hidden;
+  }
+
+  private backdrop = false;
+  /** B16c: the menu over the drifting camera: the HUD hides, and `black` fades the cut between two shots. */
+  setMenuBackdrop(on: boolean, black: number): void {
+    if (on !== this.backdrop) {
+      this.backdrop = on;
+      this.root.classList.toggle("menu", on);
+    }
+    if (on) this.overlay.querySelector<HTMLElement>(".mfade")!.style.opacity = black.toFixed(3);
   }
 
   setZone(name: string): void {
@@ -90,12 +114,39 @@ export class Hud {
     this.cross.classList.toggle("aimed", aimed);
   }
 
+  // B16c: health and ammo are built once and updated in place, so their motion (CSS) isn't cut off by a rebuild
+  private ammoEls: { mag: HTMLElement; n: Text; res: HTMLElement; name: HTMLElement; other: HTMLElement; fill: HTMLElement } | null = null;
+  private lastMag = -1;
+  private lastWeapon = "";
+
   setAmmo(weapon: string, mag: number, magMax: number, reserve: number, reloading: boolean, other: string): void {
     const key = `${weapon}|${mag}|${reserve}|${reloading}|${other}`;
     if (key === this.lastAmmoKey) return;
     this.lastAmmoKey = key;
+    if (!this.ammoEls) {
+      this.ammo.innerHTML = `<div class="mag"><b></b><span></span></div><div class="magbar"><i></i></div><div class="wname"></div><div class="other"></div>`;
+      const magEl = this.ammo.querySelector<HTMLElement>(".mag")!;
+      const n = document.createTextNode("");
+      magEl.querySelector("b")!.append(n);
+      this.ammoEls = { mag: magEl, n, res: magEl.querySelector("span")!, name: this.ammo.querySelector(".wname")!, other: this.ammo.querySelector(".other")!, fill: this.ammo.querySelector(".magbar i")! };
+    }
+    const e = this.ammoEls;
     const low = mag <= Math.ceil(magMax * 0.25);
-    this.ammo.innerHTML = `<div class="mag ${low ? "low" : ""}">${mag}<span>/ ${reserve}</span></div><div class="wname">${weapon}</div><div class="other">${other}</div>`;
+    e.n.data = String(mag);
+    e.res.textContent = `/ ${reserve}`;
+    e.mag.classList.toggle("low", low);
+    e.mag.classList.toggle("empty", mag === 0);
+    this.ammo.classList.toggle("reloading", reloading);
+    e.fill.style.width = `${(100 * mag) / Math.max(1, magMax)}%`;
+    if (weapon !== this.lastWeapon) {
+      // a switch: the name slides in
+      e.name.textContent = weapon;
+      this.restart(e.name, "swap");
+      this.lastWeapon = weapon;
+    } else if (mag < this.lastMag) this.restart(e.mag, "tick"); // a shot: the count kicks
+    else if (mag > this.lastMag && this.lastMag >= 0) this.restart(e.mag, "full"); // reloaded
+    this.lastMag = mag;
+    e.other.textContent = other;
     this.status.textContent = reloading ? "RELOADING" : mag === 0 && reserve === 0 ? "NO AMMO" : mag === 0 ? "PRESS R TO RELOAD" : "";
   }
 
@@ -105,16 +156,54 @@ export class Hud {
     this.hitmarker.className = `hitmarker show ${kind}`;
   }
 
+  /** The mode's rules, behind "How to play" on the menu. */
   setBuildNote(text: string): void {
     this.overlay.querySelector(".build")!.textContent = text;
   }
 
+  /** A message the player must see on the menu (a lost connection). */
+  setAlert(text: string): void {
+    const a = this.overlay.querySelector<HTMLElement>(".alert")!;
+    a.textContent = text;
+    a.hidden = !text;
+  }
+
+  private hpEls: { num: HTMLElement; fill: HTMLElement; chip: HTMLElement; prot: HTMLElement } | null = null;
+  private lastHp = -1;
+
+  /** Health: the bar drops at once and a pale "chip" of what was lost drains after it (B16c). */
   setHealth(hp: number, protectedNow: boolean): void {
     const key = `${hp}|${protectedNow}`;
     if (key === this.lastHealthKey) return;
     this.lastHealthKey = key;
+    if (!this.hpEls) {
+      this.health.innerHTML = `<div class="num"></div><div><div class="bar"><u></u><i></i></div><div class="prot" hidden>SPAWN PROTECTION</div></div>`;
+      this.hpEls = { num: this.health.querySelector(".num")!, fill: this.health.querySelector(".bar i")!, chip: this.health.querySelector(".bar u")!, prot: this.health.querySelector(".prot")! };
+    }
+    const e = this.hpEls;
+    const pct = `${Math.max(0, Math.min(100, hp))}%`;
+    e.num.textContent = String(Math.ceil(hp));
+    e.fill.style.width = pct;
+    if (hp < this.lastHp) {
+      e.chip.style.width = pct; // its CSS transition waits, then drains
+      this.restart(this.health, "hit");
+    } else {
+      // healed or respawned: the chip snaps up with the bar, no drain
+      e.chip.style.transition = "none";
+      e.chip.style.width = pct;
+      void e.chip.offsetWidth;
+      e.chip.style.transition = "";
+    }
+    this.lastHp = hp;
     this.health.classList.toggle("low", hp <= 30);
-    this.health.innerHTML = `<div class="num">${Math.ceil(hp)}</div><div><div class="bar"><i style="width:${Math.max(0, Math.min(100, hp))}%"></i></div>${protectedNow ? `<div class="prot">SPAWN PROTECTION</div>` : ""}</div>`;
+    e.prot.hidden = !protectedNow;
+  }
+
+  /** Replay a one-shot CSS animation class. */
+  private restart(node: HTMLElement, cls: string): void {
+    node.classList.remove(cls);
+    void node.offsetWidth;
+    node.classList.add(cls);
   }
 
   /** One killfeed line. `mine` = I got the kill, `me` = I died. Lines expire after 6 s; at most 5. */
@@ -130,6 +219,7 @@ export class Hud {
     if (head) row.append(Object.assign(el("span", "hs"), { textContent: "HEAD" }));
     this.killfeed.append(row);
     while (this.killfeed.children.length > 5) this.killfeed.firstElementChild!.remove();
+    setTimeout(() => row.classList.add("out"), 5600); // B16c: fades and folds away instead of vanishing
     setTimeout(() => row.remove(), 6000);
   }
 
@@ -189,8 +279,10 @@ export class Hud {
     }
     const key = `${d.by}|${d.respawn.toFixed(1)}|${d.spectating}`;
     if (key === this.lastDeathKey) return;
+    // built once per death (B16c: the title's entrance would restart on every countdown tick otherwise)
+    if (!this.lastDeathKey) this.death.innerHTML = `<div class="t">ELIMINATED</div><div class="by"></div><div class="rs">RESPAWN IN <b></b></div><div class="spec"></div>`;
     this.lastDeathKey = key;
-    this.death.innerHTML = `<div class="t">ELIMINATED</div><div class="by"></div><div class="rs">RESPAWN IN <b>${d.respawn.toFixed(1)}</b></div><div class="spec"></div>`;
+    this.death.querySelector(".rs b")!.textContent = d.respawn.toFixed(1);
     this.death.querySelector(".by")!.textContent = d.by;
     this.death.querySelector(".spec")!.textContent = d.spectating ? `SPECTATING ${d.spectating.toUpperCase()}` : "";
   }

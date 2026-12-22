@@ -1,3 +1,4 @@
+import "@fontsource-variable/saira/wdth.css"; // B16c: the game's one typeface (OFL), bundled: no font CDN
 import * as THREE from "three";
 import {
   BLACKSITE,
@@ -51,6 +52,7 @@ import { Atmosphere } from "./render/atmosphere";
 import { Post } from "./render/post";
 import { AutoQuality, initialQuality } from "./render/quality";
 import { SHAKE, Shake } from "./render/shake";
+import { menuPose } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
@@ -211,8 +213,14 @@ window.addEventListener("resize", () => {
 // ---------------------------------------------------------------- input + HUD
 const input = new Input(renderer.domElement);
 let active = false;
+/** B16c: until the first click the menu backdrop is the live match through a drifting camera (render/menuCam.ts). */
+let menuCamOn = true;
+let menuT = 0;
+const menuStill = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 function enterGame(): void {
   active = true;
+  menuCamOn = false;
+  hud.setMenuBackdrop(false, 0);
   hud.showOverlay(false);
   sfx.unlock();
   input.requestLock();
@@ -301,7 +309,7 @@ transport.onClose((reason) => {
   disconnected = reason;
   active = false;
   document.exitPointerLock?.();
-  hud.setBuildNote(`DISCONNECTED: ${reason}. Reload the page to join again.`);
+  hud.setAlert(`DISCONNECTED: ${reason}. Reload the page to join again.`);
   hud.showOverlay(true, false);
 });
 let me: LocalPlayer | null = null;
@@ -807,6 +815,14 @@ function frame(now: number): void {
     camera.rotation.y += o.yaw;
     camera.rotation.z += o.roll;
   }
+  const menuShown = menuCamOn && !photoCam && !peek && hud.overlayShown;
+  if (menuShown) {
+    menuT += dt;
+    const m = menuPose(menuT, menuStill);
+    camera.position.set(m.x, m.y, m.z);
+    camera.rotation.set(m.pitch, m.yaw, 0);
+  }
+  hud.setMenuBackdrop(menuShown, menuShown ? menuPose(menuT, menuStill).black : 0);
   if (photoCam) {
     // test hook (B16a screenshots): a fixed viewpoint
     camera.position.set(photoCam.x, photoCam.y, photoCam.z);
@@ -843,13 +859,13 @@ function frame(now: number): void {
   autoQuality.frame(dt * 1000, active && !document.hidden);
   renderer.info.reset();
   if (post) {
-    post.setViewmodel(!peek && !dead);
+    post.setViewmodel(!peek && !dead && !menuShown);
     post.render(dt);
   } else {
     renderer.clear();
     renderer.render(scene, camera);
     renderer.clearDepth();
-    if (!peek && !dead) renderer.render(viewmodel.scene, viewmodel.camera);
+    if (!peek && !dead && !menuShown) renderer.render(viewmodel.scene, viewmodel.camera);
   }
 
   if (hud.debugVisible) {
@@ -1075,6 +1091,11 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     photoCam = cam;
   },
   devQuality: (q: Quality) => setQuality(q),
+  /** B16c: jump the menu camera to a time (headless frames are too slow to wait for a shot). */
+  devMenuTime: (t: number) => {
+    menuT = t;
+  },
+  menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
   devFxTime: (k: number) => {
     fxTimeScale = k;
   },

@@ -69,6 +69,7 @@ export class MatchHud {
   private readonly marks = el("div", "marks");
   private readonly results = el("div", "results");
   private keys = { bar: "", obj: "", prog: "", prompt: "", results: "", event: "" };
+  private eventKind = "";
   private readonly pool: HTMLDivElement[] = [];
   feedCount = 0;
 
@@ -117,9 +118,17 @@ export class MatchHud {
     const key = e ? `${e.kind}|${e.title}|${e.sub}|${e.warn}|${e.alert}` : "";
     if (key === this.keys.event) return;
     this.keys.event = key;
+    const wasShown = !this.event.hidden;
     this.event.hidden = !e;
     if (!e) return;
+    // B16c: the banner drops in when it first appears and when the warning becomes the event (not every countdown tick)
+    const enter = !wasShown || this.eventKind !== `${e.kind}|${e.warn}`;
+    this.eventKind = `${e.kind}|${e.warn}`;
     this.event.className = `mevent ${e.kind} ${e.warn ? "warn" : ""} ${e.alert ? "alert" : ""}`;
+    if (enter) {
+      void this.event.offsetWidth;
+      this.event.classList.add("enter");
+    }
     this.event.innerHTML = `<div class="et"></div><div class="es"></div>`;
     this.event.querySelector(".et")!.textContent = e.title;
     this.event.querySelector(".es")!.textContent = e.sub;
@@ -199,15 +208,16 @@ export class MatchHud {
         <button class="play again">PLAY AGAIN</button>
       </div>`;
     const body = this.results.querySelector("tbody")!;
-    for (const x of rows) {
+    rows.forEach((x, i) => {
       const tr = el("tr", x.me ? "me" : "");
+      tr.style.animationDelay = `${1.0 + i * 0.04}s`; // B16c: rows follow the cards in
       tr.style.setProperty("--c", SQUAD_CSS[x.squad] ?? "#fff");
       const name = el("td", "n");
       name.textContent = x.name;
       tr.append(name);
       for (const v of [x.score, x.kills, x.deaths, x.pickups, x.extractions, x.stopped]) tr.append(Object.assign(document.createElement("td"), { textContent: String(v) }));
       body.append(tr);
-    }
+    });
     // award cards: deal in one after another
     const cards = this.results.querySelector(".awards")!;
     r.awards.forEach((a, i) => {
