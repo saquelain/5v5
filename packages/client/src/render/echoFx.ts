@@ -1,6 +1,28 @@
 import * as THREE from "three";
 
 const TEAL = 0x3ff2dc;
+/** B16b: echo visuals glow (HDR teal: the High look blooms it; Low clamps it to plain teal). */
+const GLOW = 3;
+
+/** A soft rim-lit shell: bright where the surface turns away from you, clear where you look straight through. */
+const SHELL_V = /* glsl */ `
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`;
+const SHELL_F = /* glsl */ `
+uniform vec3 color;
+uniform float opacity;
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  float rim = pow(1.0 - abs(dot(vN, vV)), 2.5);
+  gl_FragColor = vec4(color * (0.06 + rim) * opacity, 1.0);
+}`;
 
 /** Canvas sprite texture for scan marks: a red X (echo/phantom) or a white ring (real footstep). */
 function markTexture(kind: "x" | "ring"): THREE.CanvasTexture {
@@ -42,7 +64,7 @@ function markTexture(kind: "x" | "ring"): THREE.CanvasTexture {
  * Scan marks are visible through walls (that is the point of the gadget) for 2 s.
  */
 export class EchoFx {
-  private readonly ripples: { mesh: THREE.Mesh; life: number }[] = [];
+  private readonly ripples: { mesh: THREE.Mesh; inner: THREE.Mesh; life: number }[] = [];
   private readonly marks: { sprite: THREE.Sprite; life: number; follow: number }[] = [];
   private readonly xMat: THREE.SpriteMaterial;
   private readonly ringMat: THREE.SpriteMaterial;
@@ -53,17 +75,29 @@ export class EchoFx {
 
   constructor(private readonly scene: THREE.Scene) {
     const ringGeo = new THREE.RingGeometry(0.12, 0.17, 28);
+    const innerGeo = new THREE.RingGeometry(0.05, 0.075, 24);
+    const ringMat = (): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(TEAL).multiplyScalar(GLOW), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     for (let i = 0; i < 12; i++) {
-      const mesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: TEAL, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-      mesh.visible = false;
-      scene.add(mesh);
-      this.ripples.push({ mesh, life: 0 });
+      const mesh = new THREE.Mesh(ringGeo, ringMat());
+      const inner = new THREE.Mesh(innerGeo, ringMat()); // a second, faster ring: the tell reads as a pulse
+      mesh.visible = inner.visible = false;
+      scene.add(mesh, inner);
+      this.ripples.push({ mesh, inner, life: 0 });
     }
     this.xMat = new THREE.SpriteMaterial({ map: markTexture("x"), depthTest: false, transparent: true });
     this.ringMat = new THREE.SpriteMaterial({ map: markTexture("ring"), depthTest: false, transparent: true });
     this.pulse = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 32, 16),
-      new THREE.MeshBasicMaterial({ color: TEAL, transparent: true, opacity: 0, wireframe: true, depthWrite: false }),
+      new THREE.SphereGeometry(1, 48, 24),
+      new THREE.ShaderMaterial({
+        vertexShader: SHELL_V,
+        fragmentShader: SHELL_F,
+        uniforms: { color: { value: new THREE.Color(TEAL).multiplyScalar(GLOW * 0.6) }, opacity: { value: 0 } },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
     );
     this.pulse.visible = false;
     scene.add(this.pulse);
@@ -72,8 +106,9 @@ export class EchoFx {
   ripple(at: THREE.Vector3): void {
     const r = this.ripples.find((x) => x.life <= 0) ?? this.ripples[0]!;
     r.mesh.position.copy(at);
+    r.inner.position.copy(at);
     r.life = 0.5;
-    r.mesh.visible = true;
+    r.mesh.visible = r.inner.visible = true;
     this.ripplesShown++;
   }
 
@@ -108,13 +143,17 @@ export class EchoFx {
       r.mesh.scale.setScalar(1 + k * 3.5);
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - k;
       r.mesh.quaternion.copy(camera.quaternion); // face the viewer
-      if (r.life <= 0) r.mesh.visible = false;
+      const ki = Math.min(1, k * 1.8);
+      r.inner.scale.setScalar(1 + ki * 6);
+      (r.inner.material as THREE.MeshBasicMaterial).opacity = 1 - ki;
+      r.inner.quaternion.copy(camera.quaternion);
+      if (r.life <= 0) r.mesh.visible = r.inner.visible = false;
     }
     if (this.pulseT > 0) {
       this.pulseT -= dt;
       const k = 1 - Math.max(0, this.pulseT) / 0.6;
       this.pulse.scale.setScalar(1 + k * 19); // grows to the 20 m scan radius
-      (this.pulse.material as THREE.MeshBasicMaterial).opacity = 0.35 * (1 - k);
+      (this.pulse.material as THREE.ShaderMaterial).uniforms.opacity!.value = 0.9 * (1 - k) * (1 - k);
       if (this.pulseT <= 0) this.pulse.visible = false;
     }
     let keep = 0;

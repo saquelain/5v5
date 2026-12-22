@@ -50,6 +50,7 @@ import { buildMapMeshes, type Quality } from "./render/mapMesh";
 import { Atmosphere } from "./render/atmosphere";
 import { Post } from "./render/post";
 import { AutoQuality, initialQuality } from "./render/quality";
+import { SHAKE, Shake } from "./render/shake";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
@@ -73,6 +74,8 @@ const app = document.getElementById("app")!;
 /** B16a: graphics quality (render/quality.ts): "high" = PBR + post-processing, "low" = the pre-B16a look. */
 const startQuality = initialQuality(new URLSearchParams(location.search));
 let quality: Quality = startQuality.quality;
+/** B16b: render-only screen shake (render/shake.ts); `?shake=0` turns it off. */
+const shake = new Shake(new URLSearchParams(location.search).get("shake") !== "0");
 // High smooths edges in post (SMAA); the hardware MSAA is only worth it without post
 const renderer = new THREE.WebGLRenderer({ antialias: quality === "low", powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -130,9 +133,10 @@ function makeEnvironment(): THREE.Texture {
 let environment: THREE.Texture | null = null; // built the first time High is shown (like the High map mesh)
 /** Sky, shafts, dust, yard lamps: built the first time High is shown (Low never shows them). */
 let atmosphere: Atmosphere | null = null;
-/** The dust's point size follows the viewport and the field of view. */
-function sizeAtmosphere(fov: number): void {
+/** Point sprites (dust, B16b particles) are sized in metres: follow the viewport and the field of view. */
+function sizePoints(fov: number): void {
   atmosphere?.setViewportHeight(window.innerHeight * renderer.getPixelRatio(), fov);
+  fx.setViewportHeight(window.innerHeight * renderer.getPixelRatio(), fov); // B16b particles: same sizing
 }
 function applyLook(q: Quality): void {
   const L = LIGHT[q];
@@ -177,13 +181,13 @@ const objectiveView = new ObjectiveView(scene, map);
 const eventView = new EventView(scene, camera, map, { hemi, moon, points, fog: scene.fog as THREE.Fog, background: scene.background as THREE.Color });
 let post: Post | null = quality === "high" ? new Post(renderer, scene, camera, viewmodel.scene, viewmodel.camera) : null;
 eventView.flashScale = quality === "high" ? 0.4 : 1;
-sizeAtmosphere(camera.fov);
+sizePoints(camera.fov);
 /** "high" → "low" once, if this machine can't hold the frame rate (not when ?quality= forced it). */
 function setQuality(q: Quality): void {
   if (q === quality) return;
   quality = q;
   applyLook(q);
-  sizeAtmosphere(camera.fov);
+  sizePoints(camera.fov);
   eventView.rebase();
   eventView.flashScale = q === "high" ? 0.4 : 1;
   if (q === "low") {
@@ -198,7 +202,7 @@ const sfx = new Sfx();
 window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   post?.setSize(window.innerWidth, window.innerHeight);
-  sizeAtmosphere(camera.fov);
+  sizePoints(camera.fov);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   viewmodel.resize(camera.aspect);
@@ -448,6 +452,8 @@ transport.onMessage((msg: ServerMsg) => {
     for (const ev of msg.events) {
       if (ev.e === "hit") {
         // Hit confirmation comes from the authority (never predicted): the marker means a real hit.
+        // B16b: the confirmed hit point bursts for everyone who sees the hit (kills and heads bigger)
+        fx.hitBurst(tmpH.set(ev.x, ev.y, ev.z), tmpS.set(ev.sx, ev.y, ev.sz), ev.head, ev.kill);
         if (ev.shooter === myId) {
           hitsShown++;
           if (ev.kind === "dummy") dummyView.flash(ev.target, ev.head);
@@ -467,6 +473,7 @@ transport.onMessage((msg: ServerMsg) => {
           while (a > Math.PI) a -= Math.PI * 2;
           while (a < -Math.PI) a += Math.PI * 2;
           hud.showDamage(a);
+          shake.add(ev.dmg * SHAKE.perDamage);
           sfx.hurt();
         } else if (ev.kind === "player") {
           operatives.flashAt(ev.target, ev.x, ev.z, ev.head, now);
@@ -477,7 +484,7 @@ transport.onMessage((msg: ServerMsg) => {
         remoteTo.set(ev.ends[0]!, ev.ends[1]!, ev.ends[2]!);
         remoteFrom.lerp(remoteTo, Math.min(0.5, 0.6 / Math.max(remoteFrom.distanceTo(remoteTo), 0.01)));
         fx.tracer(remoteFrom, remoteTo);
-        fx.muzzleLight(remoteFrom);
+        fx.muzzleFlash(remoteFrom, tmpS.copy(remoteTo).sub(remoteFrom).normalize());
       } else if (ev.e === "sound") {
         playWorldSound(ev);
       } else if (ev.e === "ripple") {
@@ -659,14 +666,18 @@ function playWorldSound(ev: SoundEvent): void {
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpN = new THREE.Vector3();
+const tmpH = new THREE.Vector3();
+const tmpS = new THREE.Vector3();
 let shotsFired = 0;
 
 function playShot(s: Shot): void {
   shotsFired++;
   sfx.gunshot(s.weapon);
   viewmodel.fire(s.weapon);
+  shake.add(SHAKE.fire[s.weapon] ?? 0.1);
   const muzzle = camera.localToWorld(viewmodel.muzzleCameraSpace(tmpA.set(0, 0, 0)));
   fx.muzzleLight(muzzle);
+  fx.muzzleSmoke(muzzle, camera.getWorldDirection(tmpS));
   const live: Target[] = [...targets.map((t) => ({ ...t, kind: "dummy" as const })), ...operatives.targets(mySnap?.squad ?? 0, performance.now())];
   const def = WEAPONS[s.weapon];
   for (let i = 0; i < s.dirs.length; i += 3) {
@@ -689,6 +700,8 @@ let peek: { x: number; y: number; z: number; yaw: number; pitch: number } | null
 
 /** Test hook (B16a): screenshots from a fixed viewpoint; null = the normal camera. */
 let photoCam: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
+/** Test hook (B16b): slow the world effects down so a headless screenshot can catch a tracer. */
+let fxTimeScale = 1;
 let devFrame: ((now: number) => void) | null = null; // test hook, see __echo.onFrame
 
 function frame(now: number): void {
@@ -786,6 +799,14 @@ function frame(now: number): void {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16);
     camera.updateProjectionMatrix();
   }
+  shake.update(dt);
+  if (!dead && !peek) {
+    // B16b: drawn camera only (aim comes from input and the sim; this frame's angles were rebuilt above)
+    const o = shake.offset();
+    camera.rotation.x += o.pitch;
+    camera.rotation.y += o.yaw;
+    camera.rotation.z += o.roll;
+  }
   if (photoCam) {
     // test hook (B16a screenshots): a fixed viewpoint
     camera.position.set(photoCam.x, photoCam.y, photoCam.z);
@@ -804,7 +825,7 @@ function frame(now: number): void {
     hud.setAmmo(def.name, gun.mag[gun.slot], def.mag, gun.reserve[gun.slot], gun.reload > 0, other);
   }
   input.endFrame();
-  fx.update(dt, camera);
+  fx.update(dt * fxTimeScale, camera);
   dummyView.update(dt);
   operatives.update(dt, now);
   echoFx.update(dt, camera, (id) => operatives.view(id, now));
@@ -968,6 +989,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   get ready() {
     return me !== null;
   },
+  /** B16b: combat effects in flight (tracers, particles, bursts, casings). */
+  fx: () => ({ ...fx.stats, casings: viewmodel.casingsOut, shotFrames: viewmodel.shotFrames, flashFrames: viewmodel.flashFrames }),
   /** B16a: the look in use (quality, baked map size, shafts). */
   look: () => ({ quality, mapVertices: mapMeshes.stats.vertices, bakeMs: mapMeshes.stats.bakeMs, shafts: atmosphere?.shaftCount ?? 0, sconces: atmosphere?.sconceCount ?? 0, post: post !== null }),
   state: () => (me ? { ...me.move, correction: me.lastCorrection, zone: zoneAt(map, me.move.x, me.move.y + 0.1, me.move.z) } : null),
@@ -1052,6 +1075,9 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     photoCam = cam;
   },
   devQuality: (q: Quality) => setQuality(q),
+  devFxTime: (k: number) => {
+    fxTimeScale = k;
+  },
   /**
    * Test hook (B8a): call `cb(now)` at the start of every frame, before this frame's inputs are made, so a test can
    * aim at what this frame draws (`drawnAt(now)`); null removes it.
