@@ -2,6 +2,7 @@
 // it builds (baked AO mesh, post chain, light shafts, yard lamps) with no page errors; a Power Failure fades to full
 // dark and HOLDS there (a pre-B16a bug sent it 1 → 0.9 → 1 every frame); switching to Low at runtime (what the
 // automatic drop does) removes the post chain; ?quality=low starts on Low without baking the High mesh at all.
+// B16b: firing on High makes tracers, particles and casings, and the effect pools empty again afterwards.
 // Usage: npm run build && npx vite preview --port 4173 (in packages/client), then: node scripts/smoke-look.cjs [url] [shotPrefix]
 const { chromium } = require("playwright");
 
@@ -31,6 +32,16 @@ const { chromium } = require("playwright");
   const page = await open("high");
   const high = await page.evaluate(() => window.__echo.look());
   if (shot) await page.screenshot({ path: `${shot}-high.png` });
+  // B16b: a burst of fire on High makes tracers, sparks/smoke and casings (and the pools empty again after)
+  const fx0 = await page.evaluate(() => window.__echo.fx());
+  await page.mouse.down();
+  await page.waitForTimeout(1200);
+  await page.mouse.up();
+  const fx1 = await page.evaluate(() => window.__echo.fx());
+  // effect time is frame time (capped per frame): at High's ~2 fps headless wait for the pools to empty (LESSONS 27)
+  await page.waitForFunction(() => { const f = window.__echo.fx(); return f.glow === 0 && f.smoke === 0 && f.tracers === 0; }, null, { timeout: 30000, polling: 200 }).catch(() => {});
+  const fx2 = await page.evaluate(() => window.__echo.fx());
+  const combatFx = { tracers: fx1.tracersShown - fx0.tracersShown, spawned: fx1.spawned - fx0.spawned, casings: fx1.casings - fx0.casings, shotFrames: fx1.shotFrames - fx0.shotFrames, flashFrames: fx1.flashFrames - fx0.flashFrames, settled: { glow: fx2.glow, smoke: fx2.smoke, tracers: fx2.tracers } };
   await page.evaluate(() => window.__echo.devEvent("power"));
   await page.waitForFunction(() => window.__echo.match().event.phase === "active", null, { timeout: 5000 });
   await page.waitForFunction(() => window.__echo.match().darkness === 1, null, { timeout: 8000 }).catch(() => {});
@@ -57,12 +68,14 @@ const { chromium } = require("playwright");
     atmosphere: high.shafts >= 4 && high.sconces >= 8,
     powerHolds: held.every((d) => d === 1),
     flashlightOn: flashlight > 15,
+    muzzleFlash: combatFx.shotFrames >= 1 && combatFx.flashFrames === combatFx.shotFrames, // every frame with a shot draws it
+    combatFx: combatFx.tracers >= 3 && combatFx.spawned >= 20 && combatFx.casings >= 2 /* my own shots (tracers also count others') */ && combatFx.settled.glow === 0 && combatFx.settled.smoke === 0 && combatFx.settled.tracers === 0,
     switchedToLow: switched.quality === "low" && switched.post === false,
     lowStart: low.quality === "low" && low.post === false && low.mapVertices === 0, // Low never bakes the High mesh
     noErrors: errors.length === 0,
   };
   const failed = Object.keys(checks).filter((k) => !checks[k]);
-  console.log(JSON.stringify({ high, held, flashlight, switched, low, errors }, null, 2));
+  console.log(JSON.stringify({ high, combatFx, held, flashlight, switched, low, errors }, null, 2));
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "LOOK SMOKE FAIL" : "LOOK SMOKE OK");
   process.exit(failed.length ? 1 : 0);

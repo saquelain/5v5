@@ -22,6 +22,7 @@ interface Model {
   group: THREE.Group;
   muzzle: THREE.Vector3; // local
   sightY: number; // local height of the sight line
+  eject: THREE.Vector3; // local: where spent casings fly out (B16b)
 }
 
 function build(id: WeaponId): Model {
@@ -35,7 +36,7 @@ function build(id: WeaponId): Model {
       part(g, 0.045, 0.06, 0.18, 0, -0.005, 0.24, MID); // stock
       part(g, 0.03, 0.035, 0.07, 0, 0.055, -0.02, DARK); // optic
       part(g, 0.008, 0.008, 0.2, 0.029, 0.01, -0.1, ACCENT); // echo-tech strip
-      return { group: g, muzzle: new THREE.Vector3(0, 0.012, -0.52), sightY: 0.075 };
+      return { group: g, muzzle: new THREE.Vector3(0, 0.012, -0.52), sightY: 0.075, eject: new THREE.Vector3(0.03, 0.02, -0.06) };
     case "wasp":
       part(g, 0.06, 0.08, 0.3, 0, 0, -0.02, MID);
       part(g, 0.035, 0.035, 0.12, 0, 0.012, -0.22, DARK);
@@ -43,7 +44,7 @@ function build(id: WeaponId): Model {
       part(g, 0.035, 0.09, 0.05, 0, -0.07, 0.08, GRIP);
       part(g, 0.02, 0.02, 0.14, 0, 0.0, 0.2, DARK); // wire stock
       part(g, 0.008, 0.03, 0.02, 0, 0.05, -0.1, ACCENT); // front post
-      return { group: g, muzzle: new THREE.Vector3(0, 0.012, -0.29), sightY: 0.06 };
+      return { group: g, muzzle: new THREE.Vector3(0, 0.012, -0.29), sightY: 0.06, eject: new THREE.Vector3(0.032, 0.02, -0.04) };
     case "breacher":
       part(g, 0.06, 0.08, 0.34, 0, 0, 0.0, DARK);
       part(g, 0.04, 0.04, 0.4, 0, 0.018, -0.34, MID); // barrel
@@ -51,16 +52,54 @@ function build(id: WeaponId): Model {
       part(g, 0.035, 0.09, 0.05, 0, -0.07, 0.12, GRIP);
       part(g, 0.05, 0.07, 0.2, 0, -0.01, 0.27, WOOD);
       part(g, 0.012, 0.012, 0.012, 0, 0.045, -0.52, ACCENT); // bead sight
-      return { group: g, muzzle: new THREE.Vector3(0, 0.018, -0.55), sightY: 0.05 };
+      return { group: g, muzzle: new THREE.Vector3(0, 0.018, -0.55), sightY: 0.05, eject: new THREE.Vector3(0.032, 0.015, -0.02) };
     case "sidewinder":
       part(g, 0.035, 0.045, 0.19, 0, 0.0, -0.04, MID); // slide
       part(g, 0.03, 0.1, 0.045, 0, -0.065, 0.03, GRIP); // grip
       part(g, 0.006, 0.012, 0.01, 0, 0.028, -0.12, ACCENT); // front sight
-      return { group: g, muzzle: new THREE.Vector3(0, 0.005, -0.14), sightY: 0.032 };
+      return { group: g, muzzle: new THREE.Vector3(0, 0.005, -0.14), sightY: 0.032, eject: new THREE.Vector3(0.02, 0.02, -0.04) };
   }
 }
 
 const HIP = new THREE.Vector3(0.16, -0.155, -0.38);
+
+/** B16b: a muzzle-flash star (white-hot core, uneven spikes), drawn once; `long` stretches it into a side flame. */
+function flashTexture(long: boolean): THREE.Texture {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  g.translate(64, 64);
+  if (long) g.scale(1, 0.35);
+  const spikes = long ? 3 : 7;
+  for (let i = 0; i < spikes; i++) {
+    const a = (i / spikes) * Math.PI * 2 + (long ? 0 : Math.random() * 0.4);
+    const len = long ? 62 : 34 + Math.random() * 28;
+    const grad = g.createLinearGradient(0, 0, Math.cos(a) * len, Math.sin(a) * len);
+    grad.addColorStop(0, "rgba(255,240,200,0.9)");
+    grad.addColorStop(1, "rgba(255,150,40,0)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(Math.cos(a + 0.22) * 8, Math.sin(a + 0.22) * 8);
+    g.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    g.lineTo(Math.cos(a - 0.22) * 8, Math.sin(a - 0.22) * 8);
+    g.fill();
+  }
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, 26);
+  core.addColorStop(0, "rgba(255,255,255,1)");
+  core.addColorStop(0.4, "rgba(255,220,150,0.8)");
+  core.addColorStop(1, "rgba(255,140,40,0)");
+  g.fillStyle = core;
+  g.beginPath();
+  g.arc(0, 0, 26, 0, Math.PI * 2);
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Spent casings (B16b): brass for bullets, red for shotgun shells. */
+const BRASS = new THREE.MeshLambertMaterial({ color: 0xc9a043, emissive: 0x2a1e06 });
+const SHELL = new THREE.MeshLambertMaterial({ color: 0xa8281e, emissive: 0x200404 });
 
 export class Viewmodel {
   readonly scene = new THREE.Scene();
@@ -69,7 +108,18 @@ export class Viewmodel {
   private readonly rig = new THREE.Group();
   private current: Model | null = null;
   private readonly flash: THREE.Mesh;
+  private readonly flame: THREE.Mesh;
+  private readonly flashLight = new THREE.PointLight(0xffb060, 0, 1.2, 1.5);
   private flashT = 0;
+  private readonly casings: { mesh: THREE.Mesh; v: THREE.Vector3; spin: THREE.Vector3; life: number }[] = [];
+  private casingNext = 0;
+  private readonly casingGeo = new THREE.BoxGeometry(0.006, 0.006, 0.018);
+  private readonly shellGeo = new THREE.BoxGeometry(0.012, 0.012, 0.032);
+  casingsOut = 0;
+  /** Frames that had a shot, and how many of them drew the flash (tests: every one must). */
+  shotFrames = 0;
+  flashFrames = 0;
+  private firedSinceUpdate = false;
   private kick = 0;
   private kickVel = 0;
   private swayX = 0;
@@ -88,10 +138,22 @@ export class Viewmodel {
       this.rig.add(m.group);
       this.models.set(id, m);
     }
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16), flashMat);
+    // B16b: a star facing the camera plus a long flame seen from the side; HDR colour so the High look blooms it
+    const flashMat = (long: boolean): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ map: flashTexture(long), color: new THREE.Color(3, 2.6, 2.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), flashMat(false));
     this.flash.visible = false;
     this.scene.add(this.flash);
+    this.flame = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), flashMat(true));
+    this.flame.visible = false;
+    this.scene.add(this.flame);
+    this.scene.add(this.flashLight);
+    for (let i = 0; i < 12; i++) {
+      const mesh = new THREE.Mesh(this.casingGeo, BRASS);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.casings.push({ mesh, v: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0 });
+    }
   }
 
   resize(aspect: number): void {
@@ -105,6 +167,28 @@ export class Viewmodel {
     this.flash.rotation.z = Math.random() * Math.PI;
     const s = id === "breacher" ? 1.8 : id === "wasp" ? 0.8 : 1;
     this.flash.scale.setScalar(s * (0.8 + Math.random() * 0.4));
+    this.flame.scale.set(s * (0.8 + Math.random() * 0.5), s, 1);
+    this.flashLight.intensity = 0.6 * s;
+    this.firedSinceUpdate = true;
+    this.ejectCasing(id);
+  }
+
+  /** A spent casing flies out to the right and up, spinning, and falls out of view. */
+  private ejectCasing(id: WeaponId): void {
+    const m = this.current;
+    if (!m) return;
+    const c = this.casings[this.casingNext]!;
+    this.casingNext = (this.casingNext + 1) % this.casings.length;
+    const shell = id === "breacher";
+    c.mesh.geometry = shell ? this.shellGeo : this.casingGeo;
+    c.mesh.material = shell ? SHELL : BRASS;
+    c.mesh.position.copy(m.eject).applyMatrix4(m.group.matrixWorld);
+    c.mesh.rotation.set(0, Math.random(), 0);
+    c.v.set(0.9 + Math.random() * 0.5, 0.8 + Math.random() * 0.5, 0.15 + Math.random() * 0.2);
+    c.spin.set(Math.random() * 30, Math.random() * 20, Math.random() * 30);
+    c.life = 0.7;
+    c.mesh.visible = true;
+    this.casingsOut++;
   }
 
   /** Muzzle position in camera space (for tracers). */
@@ -155,13 +239,34 @@ export class Viewmodel {
     this.rig.rotation.set(this.kick * 0.5 - raise * 0.6 - reloadDip * 0.5 - this.sprint * 0.25, this.sprint * 0.6, reloadDip * 0.4 + this.sprint * 0.2);
     this.rig.updateMatrixWorld(true);
 
-    // muzzle flash
+    // muzzle flash: a star at the muzzle, a flame along the barrel line, a flicker of light on the gun
+    // decided before the countdown: every shot is drawn at least one frame, however slow the frames are
+    this.flash.visible = this.flame.visible = this.flashT > 0;
     this.flashT -= dt;
-    this.flash.visible = this.flashT > 0;
+    if (this.firedSinceUpdate) {
+      this.shotFrames++;
+      if (this.flash.visible) this.flashFrames++;
+      this.firedSinceUpdate = false;
+    }
     if (this.flash.visible) {
       const mz = this.muzzleCameraSpace(new THREE.Vector3());
       this.flash.position.copy(mz);
       this.flash.position.z -= 0.03;
+      this.flame.position.copy(mz);
+      this.flame.position.z -= 0.12;
+      this.flame.rotation.set(0, Math.PI / 2, 0); // edge-on to the barrel: seen from the side, a long tongue
+      this.flashLight.position.copy(mz);
+    } else this.flashLight.intensity = 0;
+    // casings: simple ballistic arcs in camera space (they leave the view within ~0.4 s)
+    for (const c of this.casings) {
+      if (c.life <= 0) continue;
+      c.life -= dt;
+      c.v.y -= 6 * dt;
+      c.mesh.position.addScaledVector(c.v, dt);
+      c.mesh.rotation.x += c.spin.x * dt;
+      c.mesh.rotation.y += c.spin.y * dt;
+      c.mesh.rotation.z += c.spin.z * dt;
+      if (c.life <= 0) c.mesh.visible = false;
     }
   }
 }
