@@ -49,15 +49,27 @@ function nameTag(text: string, color: number): THREE.Sprite {
   c.width = 256;
   c.height = 48;
   const g = c.getContext("2d")!;
-  g.font = "600 26px system-ui, sans-serif";
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.lineWidth = 5;
-  g.strokeStyle = "rgba(0,0,0,0.8)";
-  g.strokeText(text, 128, 24);
-  g.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
-  g.fillText(text, 128, 24);
+  // B16c: the HUD's typeface (bundled Saira). A tag made before the font has loaded is drawn again once it has.
+  const font = `600 26px "Saira Variable", system-ui, sans-serif`;
+  const draw = (): void => {
+    g.clearRect(0, 0, c.width, c.height);
+    g.font = font;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineWidth = 5;
+    g.strokeStyle = "rgba(0,0,0,0.8)";
+    g.strokeText(text, 128, 24);
+    g.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
+    g.fillText(text, 128, 24);
+  };
+  draw();
   const tex = new THREE.CanvasTexture(c);
+  if (document.fonts && !document.fonts.check(font, text)) {
+    void document.fonts.load(font, text).then(() => {
+      draw();
+      tex.needsUpdate = true;
+    });
+  }
   tex.colorSpace = THREE.SRGBColorSpace;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   s.scale.set(1.4, 0.26, 1);
