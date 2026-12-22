@@ -120,7 +120,10 @@ const { chromium } = require("playwright");
   const enemyAnon = bots.filter((b) => b.squad !== c0.me.squad).every((b) => b.x === null) && c0.bodies.length === 6 &&
     new Set(c0.bodies.map((b) => b.keys)).size === 1;
   // Die (debug hook), check the death screen and spectating, then the respawn.
-  // Early in the match the [BOT] teammate is still alive, so there is someone to spectate.
+  // The bots are held meanwhile: on hard the [BOT] teammate was sometimes killed in the second after my death,
+  // and with nobody left to spectate the check failed (`spectating: ""`, both dead). Released after the respawn.
+  await page.evaluate(() => window.__echo.devHoldBots(true));
+  const heldFrom = Date.now();
   await page.waitForFunction(() => {
     const c = window.__echo.combat();
     return c.me.alive && c.players.some((p) => p.squad === c.me.squad && p.isBot && p.alive);
@@ -142,12 +145,16 @@ const { chromium } = require("playwright");
   await page.waitForTimeout(300);
   const back = await page.evaluate(() => window.__echo.combat());
   const backState = await page.evaluate(() => window.__echo.state());
+  await page.evaluate(() => window.__echo.devHoldBots(false)); // they fight again: the killfeed and botsMoved need it
+  const heldMs = Date.now() - heldFrom;
+  const releasedAt = Date.now();
   // Bots fight each other: wait for the first kill in the killfeed (sim runs in real time in the worker).
   let sk = null;
   for (let t = 0; t < 90; t++) {
     await page.waitForTimeout(500);
     sk = await page.evaluate(() => window.__echo.combat());
-    if (sk.killsSeen >= back.killsSeen + 1) break;
+    // and they walk at least as long as they were held, so botsMoved gets the time it had before the hold
+    if (sk.killsSeen >= back.killsSeen + 1 && Date.now() - releasedAt >= heldMs) break;
   }
   // B5a: bots walk the nav graph; nearly all of them should be somewhere else by now (dead ones respawn elsewhere too).
   // B7b: enemies are anonymous bodies, so one only counts if it is 3 m from EVERY starting body (stricter): 4 of 7.

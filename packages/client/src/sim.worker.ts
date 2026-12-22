@@ -65,6 +65,8 @@ function handle(msg: ClientMsg): void {
     if (p) p.protectT = 600; // test hook: spawn protection for 10 min (ends when you fire, like the real one)
   } else if (msg.t === "dev" && msg.cmd === "event") {
     world.match?.forceEvent(msg.kind, 1); // test hook: the event starts in 1 s
+  } else if (msg.t === "dev" && msg.cmd === "holdBots") {
+    world.holdBots = msg.on === true; // test hook: bots stand still and hold fire (as on a dev server)
   } else if (msg.t === "dev" && msg.cmd === "endMatch") {
     if (world.match) world.match.timeLeft = 0; // the next step ends it on time
   }
