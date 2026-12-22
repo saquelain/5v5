@@ -260,6 +260,37 @@ describe("online room (B7a)", () => {
     expect(b.got[0]!.t).toBe("welcome");
   });
 
+  it("under the lag simulator a drop still delivers what was sent before it, and a resumed seat stays lagged (B8b)", () => {
+    const { r, join, step } = room(true);
+    const lag = { lag: 200, jitter: 0, loss: 0 };
+    join("alice");
+    const b = join("bob", { lag });
+    step(5);
+    const w1 = b.last("welcome")!;
+    const p = r.world!.players.get(w1.id)!;
+    p.protectT = 0;
+    // the online smoke's order: a shield, then the drop at once, while the shield is still on its way (100 ms)
+    r.message(b, { t: "dev", cmd: "shield" });
+    r.disconnect(b);
+    step(1);
+    expect(p.protectT).toBeGreaterThan(0);
+    expect(r.away).toBe(1);
+    // the seat comes back, and its welcome takes the lagged way too
+    const back = join("bob", { token: w1.token, lag });
+    expect(back.got).toHaveLength(0);
+    step(4);
+    expect(back.last("welcome")).toMatchObject({ id: w1.id, resumed: true });
+    // inputs numbered from 1 again move him, through the delay line
+    const x0 = p.move.x;
+    for (let i = 1; i <= 15; i++) {
+      r.message(back, { t: "input", input: { seq: i, moveX: 1, moveZ: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0 } });
+      step(1);
+    }
+    step(4);
+    expect(p.lastSeq).toBe(15);
+    expect(Math.abs(p.move.x - x0)).toBeGreaterThan(1);
+  });
+
   it("refuses a 9th connection, names can't pose as bots, and a slow client skips snapshots", () => {
     const { r, join, step } = room();
     const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(i === 0 ? "[BOT] Kestrel" : `p${i}`));

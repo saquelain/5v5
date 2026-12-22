@@ -147,6 +147,9 @@ export class Room {
 
   disconnect(conn: Conn): void {
     const m = this.members.get(conn);
+    // lag simulator: what the client sent before the close is still on the wire, and a WebSocket (TCP) delivers it
+    // before the close. Dropping it lost the smoke's devShield sent just before devDrop, so bots killed Bob.
+    if (m?.lagIn) for (const msg of m.lagIn.drain()) this.handle(m, msg);
     this.members.delete(conn);
     if (!m?.id || !this.world) return;
     // hold the seat (B8b): the operative stays, idle; a core it carries falls now, so an idle carrier can't stall
@@ -183,6 +186,12 @@ export class Room {
     }
     if (msg.t === "join") {
       if (!m.id) {
+        const lag = this.opts.dev ? cleanLag(msg.lag) : null; // a test tool: never on a public server
+        if (lag && !m.lagIn) {
+          // before the seat is chosen: a resumed seat is as lagged as a new one (its welcome too)
+          m.lagIn = new LagQueue<ClientMsg>(lag, 11);
+          m.lagOut = new LagQueue<Uint8Array>(lag, 23);
+        }
         const seat = typeof msg.token === "string" && this.world ? this.held.get(msg.token) : undefined;
         if (seat && msg.token) {
           this.held.delete(msg.token);
@@ -193,11 +202,6 @@ export class Room {
           return;
         }
         m.name = cleanName(msg.name);
-        const lag = this.opts.dev ? cleanLag(msg.lag) : null; // a test tool: never on a public server
-        if (lag) {
-          m.lagIn = new LagQueue<ClientMsg>(lag, 11);
-          m.lagOut = new LagQueue<Uint8Array>(lag, 23);
-        }
         if (!this.world) {
           // the first human sets the room up (difficulty; a forced event only on a dev server)
           this.level = (["easy", "normal", "hard"] as const).find((l) => l === msg.bots) ?? this.opts.bots;

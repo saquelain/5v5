@@ -225,6 +225,8 @@ const path = require("node:path");
     await B.page.waitForTimeout(500);
     const bx1 = await B.page.evaluate(() => window.__echo.state());
     const movedAfter = bx0 && bx1 ? Math.hypot(bx1.x - bx0.x, bx1.z - bx0.z) : 0;
+    // why he didn't move, if he didn't: dead, unshielded (a lost devShield), inputs stuck, or no pointer lock
+    const bobAfterWalk = await B.page.evaluate(() => { const c = window.__echo.combat().me; const n = window.__echo.net(); return { alive: c && c.alive, protected: c && c.protected, hp: c && c.hp, pending: n.pending, status: n.status, locked: document.pointerLockElement !== null }; });
     // B8b reconnect 2: Bob reloads the page: the tab kept the token, so the new page gets the same seat
     await B.page.reload();
     await B.page.waitForFunction(() => window.__echo && window.__echo.ready && window.__echo.net().myId > 0, null, { timeout: 20000, polling: 100 }).catch(() => {});
@@ -236,6 +238,7 @@ const path = require("node:path");
       movedAfter: +movedAfter.toFixed(2),
       walkFrom: bx0 ? [+bx0.x.toFixed(1), +bx0.z.toFixed(1)] : null,
       walkTo: bx1 ? [+bx1.x.toFixed(1), +bx1.z.toFixed(1)] : null,
+      bobAfterWalk,
       afterReload: { id: reload.myId, resumes: reload.resumes },
     };
 

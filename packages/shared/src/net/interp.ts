@@ -224,6 +224,11 @@ export class LagQueue<T> {
     return n ? this.q.splice(0, n).map((x) => x.v) : [];
   }
 
+  /** Everything still waiting, in order (a closing stream still delivers what was sent before the close). */
+  drain(): T[] {
+    return this.q.splice(0).map((x) => x.v);
+  }
+
   get size(): number {
     return this.q.length;
   }
