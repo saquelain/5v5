@@ -1,7 +1,10 @@
 import "@fontsource-variable/saira/wdth.css"; // B16c: the game's one typeface (OFL), bundled: no font CDN
 import * as THREE from "three";
 import {
-  BLACKSITE,
+  MAPS,
+  MAP_IDS,
+  cleanMapId,
+  type MapId,
   BoxGrid,
   MATCH,
   INTERP,
@@ -58,7 +61,7 @@ import { Input } from "./input/input";
 import { LocalTransport, ReconnectingSocket, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes, type Quality } from "./render/mapMesh";
-import { Atmosphere } from "./render/atmosphere";
+import { Atmosphere, SUN_DIR } from "./render/atmosphere";
 import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
 import { bindingsFor, keyLabel, primaryKey, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
@@ -69,7 +72,7 @@ import { Tutorial, ZERO_FACTS, markTutorialSeen, tutorialSeen, tutorialUrl, type
 import { TutorialHud } from "./ui/tutorialHud";
 import type { Action } from "./input/input";
 import { SHAKE, Shake } from "./render/shake";
-import { menuPose } from "./render/menuCam";
+import { menuPose, menuShotsFor } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
@@ -79,7 +82,28 @@ import { Hud } from "./ui/hud";
 import { MatchHud, SQUAD_NAMES, type MarkerIn, type XpView } from "./ui/matchHud";
 import { Scoreboard, type BoardRow } from "./ui/scoreboard";
 
-const map = BLACKSITE;
+/**
+ * B14a: the map. An offline skirmish plays ?map= or the menu's last pick (localStorage echo.map); training and the
+ * range are built round the Blacksite's dummies, and online rooms stay on the Blacksite until B14b.
+ */
+const bootParams = new URLSearchParams(location.search);
+const offlineSkirmish = !["range", "tutorial"].includes(bootParams.get("mode") ?? "") && !["server", "online", "room"].some((k) => bootParams.has(k));
+const storedMap = (): string | null => {
+  try {
+    return localStorage.getItem("echo.map");
+  } catch {
+    return null;
+  }
+};
+const mapId: MapId = offlineSkirmish ? cleanMapId(bootParams.get("map") ?? storedMap()) : "blacksite";
+const map = MAPS[mapId];
+/** B14a: DEAD CITY is a sunlit desert town; the Blacksite a facility at night. */
+const desert = map.theme === "desert";
+const menuShots = menuShotsFor(mapId);
+/** B14a: where each map's events happen, for the banners and the feed. */
+const PLACE = desert
+  ? { surge: "THE PLAZA", vent: "THE CISTERNS", ventShort: "CISTERNS", ventLong: "THE CISTERNS", ventAre: "ARE" }
+  : { surge: "THE REACTOR", vent: "THE TUNNELS", ventShort: "TUNNELS", ventLong: "THE MAINTENANCE TUNNELS", ventAre: "ARE" };
 // The client predicts against the same collision data as the authority: the map, plus the Lockdown doors
 // (in the same order as the World's grid, off until sealed).
 const grid = new BoxGrid([...map.boxes, ...map.doors.map((d) => d.box)]);
@@ -106,14 +130,15 @@ renderer.info.autoReset = false; // two passes per frame (world + weapon): count
 app.append(renderer.domElement);
 
 const scene = new THREE.Scene();
-const SKY = 0x0a0f15;
+const SKY = desert ? 0xdcc39a : 0x0a0f15;
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 25, 95);
 
 const hemi = new THREE.HemisphereLight(0xaec3dc, 0x3a3328, 2.4);
 scene.add(hemi);
-const moon = new THREE.DirectionalLight(0xc4d2ff, 1.4);
-moon.position.set(-20, 40, 10);
+const moon = new THREE.DirectionalLight(desert ? 0xffe4bc : 0xc4d2ff, 1.4); // the desert's sun
+if (desert) moon.position.set(SUN_DIR[0] * 50, SUN_DIR[1] * 50, SUN_DIR[2] * 50);
+else moon.position.set(-20, 40, 10);
 scene.add(moon);
 const points: THREE.PointLight[] = [];
 for (const l of map.lights.slice(0, 6)) {
@@ -128,15 +153,22 @@ scene.add(mapMeshes.group);
  * B16a lighting. "High": a dark night facility (GDD §13): little ambient, pools of lamp light with real falloff,
  * a cool moon over the yards, a dim reflection environment for floors and steel. "Low": the original values.
  */
-const LIGHT = {
-  high: { hemi: 0.22, hemiSky: 0x6f86a6, hemiGround: 0x15130f, moon: 0.45, lamp: 6, decay: 2, fog: 0x081016, fogNear: 10, fogFar: 70 },
-  low: { hemi: 2.4, hemiSky: 0xaec3dc, hemiGround: 0x3a3328, moon: 1.4, lamp: 1, decay: 1.4, fog: SKY, fogNear: 25, fogFar: 95 },
-};
+const LIGHT = desert
+  ? {
+      // B14a: a hazy desert noon: a warm sky fill, sand bouncing light up, a hard sun; lamps only matter indoors
+      high: { hemi: 0.9, hemiSky: 0xfff0d6, hemiGround: 0x8f6c44, moon: 1.7, lamp: 1.6, decay: 2, fog: 0xd8bd92, fogNear: 35, fogFar: 150 },
+      low: { hemi: 2.0, hemiSky: 0xfff0d6, hemiGround: 0x8f6c44, moon: 1.8, lamp: 0.5, decay: 1.4, fog: SKY, fogNear: 40, fogFar: 160 },
+    }
+  : {
+      high: { hemi: 0.22, hemiSky: 0x6f86a6, hemiGround: 0x15130f, moon: 0.45, lamp: 6, decay: 2, fog: 0x081016, fogNear: 10, fogFar: 70 },
+      low: { hemi: 2.4, hemiSky: 0xaec3dc, hemiGround: 0x3a3328, moon: 1.4, lamp: 1, decay: 1.4, fog: SKY, fogNear: 25, fogFar: 95 },
+    };
 /** A small dark room with a few coloured light panels, prefiltered: what floors and steel reflect (B16a). */
 function makeEnvironment(): THREE.Texture {
   const pm = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
-  env.add(new THREE.Mesh(new THREE.BoxGeometry(20, 8, 20), new THREE.MeshBasicMaterial({ color: 0x0c1117, side: THREE.BackSide })));
+  // B14a: in the desert the reflections are of a bright sky and warm sand, not a dark room
+  env.add(new THREE.Mesh(new THREE.BoxGeometry(20, 8, 20), new THREE.MeshBasicMaterial({ color: desert ? 0x6e5a42 : 0x0c1117, side: THREE.BackSide })));
   const panel = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, k: number): void => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k) }));
     m.position.set(x, y, z);
@@ -146,6 +178,7 @@ function makeEnvironment(): THREE.Texture {
   panel(-5, 3.9, 6, 4, 0.15, 1, 0xffe2c4, 4);
   panel(-9.9, 1.8, 3, 0.15, 2.2, 6, 0xffb36b, 1.6); // warm wall glow
   panel(9.9, 1.2, -4, 0.15, 0.4, 8, 0x2fe6d0, 2.2); // teal strip
+  if (desert) panel(0, 3.95, 0, 20, 0.1, 20, 0xd8d4c8, 0.7); // the hazy open sky
   const tex = pm.fromScene(env, 0.03).texture;
   pm.dispose();
   return tex;
@@ -298,7 +331,7 @@ const matchHud = new MatchHud(hud.root, () => {
   join();
   enterGame();
 });
-const scoreboard = new Scoreboard(hud.root);
+const scoreboard = new Scoreboard(hud.root, map.name);
 
 // ---------------------------------------------------------------- B9a settings (game/settings.ts), applied live
 const store = ((): Storage | null => {
@@ -338,6 +371,23 @@ settingsPanel = new SettingsPanel(
   () => hud.settingsClosed(),
 );
 hud.mountSettings(settingsPanel);
+// B14a: the map row (offline skirmish only): a pick is remembered and reloads into that map
+const MAP_BLURB: Record<MapId, string> = { blacksite: "Night facility · two floors", deadcity: "Desert town · roofs + cisterns" };
+hud.setMap(
+  map.name,
+  offlineSkirmish ? MAP_IDS.map((id) => ({ id, name: MAPS[id].name, blurb: MAP_BLURB[id] })) : [],
+  mapId,
+  (id) => {
+    try {
+      localStorage.setItem("echo.map", id);
+    } catch {
+      /* private mode: the URL still carries it */
+    }
+    const u = new URL(location.href);
+    u.searchParams.set("map", id);
+    location.assign(u.toString());
+  },
+);
 applySettings(settingsPanel.settings);
 const params = new URLSearchParams(location.search);
 const modeParam = params.get("mode");
@@ -378,6 +428,7 @@ function join(): void {
     bots: botLevel,
     character: picked,
     primary: pickedPrimary,
+    ...(mode === "skirmish" && !serverUrl ? { map: mapId } : {}),
     ...(forcedEvent ? { event: forcedEvent } : {}),
     ...(lagged ? { lag: lagSim } : {}),
     ...(token ? { token } : {}),
@@ -390,7 +441,7 @@ hud.setBuildNote(
     ? "Training: six short steps, each finished by doing it: move, shoot a dummy, move quietly, drop a Phantom, Scan Pulse, then take a Data Core to the amber terminal. Nobody shoots back. Esc pauses: skip a step or leave from there."
     : mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums every 2 s, so others hear you) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots and running steps draw them in. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Walk (Z) or crouch to move quietly (4 m footsteps instead of 18 m). Practice range: add ?mode=range to the URL.`),
+    : `${map.name}: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums every 2 s, so others hear you) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on; not in daylight DEAD CITY), a Lockdown (2 doors seal), an Alarm Sweep (anyone running is pinged to everyone: walk or crouch), a Core Surge (a bonus core) or a Vent Purge (gas in one area). Force one with ?event=power|lockdown|alarm|surge|vent. Maps: ?map=blacksite|deadcity or the menu's map row. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots and running steps draw them in. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Walk (Z) or crouch to move quietly (4 m footsteps instead of 18 m). Practice range: add ?mode=range to the URL.`),
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -428,6 +479,8 @@ transport.onClose((reason) => {
 });
 let me: LocalPlayer | null = null;
 let myId = 0;
+/** B14a: the map the authority says this match is on (its welcome). */
+let welcomeMap = "";
 /** A welcome came already: the next one (Play again, a watcher's new match, a resume) starts from a clean slate. */
 let welcomed = false;
 let lastServerTick = 0;
@@ -477,6 +530,7 @@ const remoteTo = new THREE.Vector3();
 
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
+    welcomeMap = msg.mapName;
     if (msg.token) sessionStorage.setItem(seatKey, msg.token);
     if (msg.room) {
       roomCode = msg.room;
@@ -753,7 +807,7 @@ function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>)
   const who = ev.player === myId ? "YOU" : (names.get(ev.player) ?? "?");
   const mine = mySnap ? ev.squad === mySnap.squad : false;
   const surge = map.surgeSite;
-  if (ev.action === "spawn" && surge && Math.hypot(ev.x - surge.x, ev.z - surge.z) < 0.1) matchHud.addFeed("BONUS CORE IN THE REACTOR", -1, false);
+  if (ev.action === "spawn" && surge && Math.hypot(ev.x - surge.x, ev.z - surge.z) < 0.1) matchHud.addFeed(`BONUS CORE IN ${PLACE.surge}`, -1, false);
   else if (ev.action === "spawn") matchHud.addFeed(`NEW CORE AT ${siteName(ev.x, ev.y, ev.z).toUpperCase()}`, -1, false);
   else if (ev.action === "expire") matchHud.addFeed("THE BONUS CORE FADED", -1, false);
   else if (ev.action === "pickup") matchHud.addFeed(`${who} TOOK A CORE`, ev.squad, mine);
@@ -766,7 +820,7 @@ function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>)
 
 // ---------------------------------------------------------------- map events (B6b, GDD §7)
 const EVENT_NAME: Record<MapEventKind, string> = { power: "POWER FAILURE", lockdown: "LOCKDOWN", alarm: "ALARM SWEEP", surge: "CORE SURGE", vent: "VENT PURGE" };
-const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER", surge: "CORE SURGE OVER", vent: "VENTS CLEAR: TUNNELS SAFE" };
+const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER", surge: "CORE SURGE OVER", vent: `VENTS CLEAR: ${PLACE.ventShort} SAFE` };
 /** B12 Vent Purge: my health last frame while in the gas (a drop there plays the hurt feedback). */
 let ventHp = -1;
 /** Whether I stand in the vent zone (the sim's own test). */
@@ -835,8 +889,8 @@ function eventBanner(ev: MapEvent, now: number): void {
     power: warn ? "THE LIGHTS ARE ABOUT TO GO OUT" : "LIGHTS OUT · FLASHLIGHTS GIVE EVERYONE AWAY",
     lockdown: warn ? "DOORS ARE ABOUT TO SEAL" : `SEALED: ${doorNames(ev.doors)}`,
     alarm: pinged ? "YOU WERE PINGED · WALK (Z) OR CROUCH" : warn ? "RUNNERS WILL BE PINGED TO EVERYONE" : "RUNNERS ARE PINGED TO EVERYONE · WALK OR CROUCH",
-    surge: warn ? "A BONUS CORE IS ABOUT TO APPEAR IN THE REACTOR" : "BONUS CORE IN THE REACTOR · TAKE IT BEFORE IT FADES",
-    vent: gassed ? "YOU ARE IN THE GAS · GET OUT OF THE TUNNELS" : warn ? "LEAVE THE MAINTENANCE TUNNELS" : "THE MAINTENANCE TUNNELS ARE FULL OF GAS",
+    surge: warn ? `A BONUS CORE IS ABOUT TO APPEAR IN ${PLACE.surge}` : `BONUS CORE IN ${PLACE.surge} · TAKE IT BEFORE IT FADES`,
+    vent: gassed ? `YOU ARE IN THE GAS · GET OUT OF ${PLACE.vent}` : warn ? `LEAVE ${PLACE.ventLong}` : `${PLACE.ventLong} ${PLACE.ventAre} FULL OF GAS`,
   }[ev.kind];
   matchHud.setEvent({ kind: ev.kind, title, sub, warn, alert: pinged });
 }
@@ -1026,11 +1080,11 @@ function frame(now: number): void {
   const menuShown = !photoCam && !peek && ((menuCamOn && hud.overlayShown) || (!me && !match?.over));
   if (menuShown) {
     menuT += dt;
-    const m = menuPose(menuT, menuStill);
+    const m = menuPose(menuT, menuStill, menuShots);
     camera.position.set(m.x, m.y, m.z);
     camera.rotation.set(m.pitch, m.yaw, 0);
   }
-  hud.setMenuBackdrop(menuShown, menuShown ? menuPose(menuT, menuStill).black : 0);
+  hud.setMenuBackdrop(menuShown, menuShown ? menuPose(menuT, menuStill, menuShots).black : 0);
   if (photoCam) {
     // test hook (B16a screenshots): a fixed viewpoint
     camera.position.set(photoCam.x, photoCam.y, photoCam.z);
@@ -1370,7 +1424,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   /** B10a: the pick, and the kit the sim says you have now. */
   character: () => ({ picked, own: mySnap?.own.character ?? null, silentT: mySnap?.own.silentT ?? 0, peelable: mySnap?.own.peelable ?? false, scanCharges: mySnap?.own.scanCharges ?? 0 }),
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
-  menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
+  menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT, false, menuShots).shot }),
   /** B9b: the training's progress (null outside training). */
   /** B13a: the save, the level, which characters are open, and the last match's XP strip. */
   progress: () => {
@@ -1408,6 +1462,18 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   drawnAt: (now: number) => operatives.drawn(now),
   /** Offline worker only: end the match now (tests the results panel and Play again). */
   devEndMatch: () => transport.send({ t: "dev", cmd: "endMatch" }),
+  /** B14a: the map chosen here, the one the authority runs, the menu's map row. */
+  map: () => ({
+    id: mapId,
+    name: map.name,
+    theme: map.theme ?? "facility",
+    welcome: welcomeMap,
+    kicker: document.querySelector(".kicker .km")?.textContent ?? "",
+    enter: document.querySelector(".play .pl")?.textContent ?? "",
+    row: [...document.querySelectorAll<HTMLElement>(".maps .mp")].map((b) => `${b.dataset.id}${b.classList.contains("on") ? "*" : ""}`),
+    rowShown: !document.querySelector<HTMLElement>(".maps")!.hidden,
+    board: document.querySelector(".board .bh span")?.textContent ?? "",
+  }),
   /** Offline worker only: start a map event in 1 s (the 1 s warning first). */
   devEvent: (kind: MapEventKind) => transport.send({ t: "dev", cmd: "event", kind }),
   /** Would the local player's collision stop them inside door i? (client grid, same data the prediction uses) */

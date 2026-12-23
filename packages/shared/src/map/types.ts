@@ -1,4 +1,5 @@
 import type { AABB } from "../math/aabb.js";
+import type { MapEventKind } from "../constants.js";
 
 export type Material = "floor" | "wall" | "concrete" | "metal" | "grate" | "accent" | "glass" | "hazard" | "crate";
 
@@ -49,6 +50,10 @@ export interface GameMap {
   surgeSite?: MapPoint;
   /** B12 Vent Purge: the zone name it fills (it hurts anyone inside). */
   ventZone?: string;
+  /** B14a: the map events this map can run (default: every kind it has the parts for). */
+  eventKinds?: MapEventKind[];
+  /** B14a: the client's look (palette, sky, sun). Default "facility": the Blacksite's night. */
+  theme?: "facility" | "desert";
   lights: MapLight[];
   /** Doorways that can be sealed (B6b Lockdown): a box filling the opening, solid only while sealed. */
   doors: MapDoor[];

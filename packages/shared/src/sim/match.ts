@@ -115,7 +115,8 @@ export class Match {
     for (let i = 0; i < MATCH.cores; i++) this.spawnCore(null);
     // its own hash stream, so the event never changes which sites and terminals a seed picks
     // B12: a map without a surge site or vent zone never draws those
-    const kinds = MAP_EVENT_KINDS.filter((k) => (k !== "surge" || map.surgeSite) && (k !== "vent" || map.ventZone));
+    // B14a: and a map can list the kinds it runs (DEAD CITY: daylight, no Power Failure)
+    const kinds = MAP_EVENT_KINDS.filter((k) => (k !== "surge" || map.surgeSite) && (k !== "vent" || map.ventZone) && (!map.eventKinds || map.eventKinds.includes(k)));
     const kind = opts.event ?? kinds[Math.min(kinds.length - 1, Math.floor(hash01(seed, 0, 93) * kinds.length))]!;
     const doors: number[] = [];
     for (let i = 0; kind === "lockdown" && doors.length < Math.min(MAP_EVENT.lockdownDoors, map.doors.length); i++) {

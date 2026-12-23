@@ -64,6 +64,9 @@ function wallAlong(map: GameMap, x: number, y: number, z: number, dx: number, dz
   return best;
 }
 
+/** B14a: where the desert sun stands (toward it, from the town): the sky draws it and main.ts aims the sunlight. */
+export const SUN_DIR: [number, number, number] = [0.45, 0.8, -0.4];
+
 const SKY_V = /* glsl */ `
 varying vec3 vDir;
 void main() {
@@ -74,10 +77,22 @@ void main() {
 const SKY_F = /* glsl */ `
 varying vec3 vDir;
 uniform float time;
+uniform float day;
+uniform vec3 sunDir;
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main() {
   vec3 d = normalize(vDir);
   float h = clamp(d.y, -0.2, 1.0);
+  if (day > 0.5) {
+    // B14a DEAD CITY: a hazy desert noon: pale blue overhead, dusty sand-gold at the horizon, a hot sun
+    vec3 c = mix(vec3(0.86, 0.74, 0.55), vec3(0.36, 0.56, 0.80), smoothstep(-0.02, 0.6, h));
+    float sd = max(0.0, dot(d, normalize(sunDir)));
+    c += vec3(1.0, 0.85, 0.6) * (pow(sd, 900.0) * 6.0 + pow(sd, 12.0) * 0.25);
+    gl_FragColor = vec4(c, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   vec3 zenith = vec3(0.004, 0.007, 0.016);
   vec3 horizon = vec3(0.030, 0.050, 0.065);
   vec3 c = mix(horizon, zenith, smoothstep(0.0, 0.55, h));
@@ -175,7 +190,7 @@ export class Atmosphere {
 
   constructor(map: GameMap, scene: THREE.Scene) {
     // --- sky
-    const skyMat = new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { time: { value: 0 } }, side: THREE.BackSide, depthWrite: false, fog: false });
+    const skyMat = new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { time: { value: 0 }, day: { value: map.theme === "desert" ? 1 : 0 }, sunDir: { value: new THREE.Vector3(...SUN_DIR) } }, side: THREE.BackSide, depthWrite: false, fog: false });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 16), skyMat);
     sky.frustumCulled = false;
     sky.renderOrder = -1;

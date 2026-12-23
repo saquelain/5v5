@@ -1,6 +1,6 @@
 /**
  * B16c: the main menu's backdrop is the live match, seen through a slow camera that drifts through a few set shots of
- * the BLACKSITE and fades through black between them. Pure (time in, pose out) so it can be tested.
+ * the map (B14a: each map has its own) and fades through black between them. Pure (time in, pose out) so it can be tested.
  * The drift is slow on purpose: some players find a moving menu camera uncomfortable (TECH.md "Menu and HUD B16c").
  */
 export interface Shot {
@@ -22,6 +22,22 @@ export const MENU_SHOTS: Shot[] = [
   // across the south-east yard
   { from: [33, 5, 33], to: [33.5, 5.6, 30], look: [12, 0, 12], lookTo: [13, 0.5, 14] },
 ];
+
+/** B14a: DEAD CITY's shots: the plaza and its tower, a spawn courtyard, across the roofs, down in the Cisterns. */
+export const DEAD_CITY_SHOTS: Shot[] = [
+  // the Clock Plaza from the Market Ring's north-east corner
+  { from: [14, 5, -14], to: [13, 4.6, -11], look: [0, 3, 0], lookTo: [-1, 3, 1] },
+  // the Caravan Yard from high in its corner
+  { from: [-35, 6.5, -35], to: [-33, 5.8, -35.5], look: [-18, 1, -18], lookTo: [-17, 1.2, -20] },
+  // across the town from the Old Hotel's roof
+  { from: [31, 8, -4], to: [31, 7.6, 2], look: [0, 2, 0], lookTo: [0, 2, 2] },
+  // down in the Cisterns, between the pillars
+  { from: [7.5, -1.9, 0.5], to: [7, -1.8, -2], look: [-6, -2.4, 2], lookTo: [-6, -2.3, -1] },
+];
+
+export function menuShotsFor(map: string): Shot[] {
+  return map === "deadcity" ? DEAD_CITY_SHOTS : MENU_SHOTS;
+}
 
 export const MENU_CAM = {
   /** Seconds on each shot, including the fades. */

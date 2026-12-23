@@ -24,7 +24,11 @@ export class Scoreboard {
   private readonly root = document.createElement("div");
   private key = "";
 
-  constructor(parent: HTMLElement) {
+  /** B14a: the map's short name heads the board ("THE BLACKSITE" → "BLACKSITE"). */
+  private readonly mapName: string;
+
+  constructor(parent: HTMLElement, mapName = "THE BLACKSITE") {
+    this.mapName = mapName.replace(/^THE /, "");
     this.root.className = "board";
     this.root.hidden = true;
     parent.append(this.root);
@@ -42,7 +46,7 @@ export class Scoreboard {
     this.key = key;
     const squads = m.scores.map((s, i) => i).sort((a, b) => m.scores[b]! - m.scores[a]! || a - b);
     const t = Math.max(0, Math.ceil(m.timeLeft));
-    const head = `<div class="bh"><span>BLACKSITE · FIRST TO ${MATCH.scoreToWin}</span><span>${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}</span></div>`;
+    const head = `<div class="bh"><span>${this.mapName} · FIRST TO ${MATCH.scoreToWin}</span><span>${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}</span></div>`;
     const cols = `<tr><th></th><th>SCORE</th><th>K</th><th>D</th><th>CORES</th><th>EXTRACTED</th><th>STOPPED</th></tr>`;
     let body = "";
     for (const sq of squads) {

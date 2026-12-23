@@ -1,5 +1,6 @@
 import { Packr, Unpackr } from "msgpackr";
 import { cleanCharacter, cleanPrimary, type BotLevel, type BotStyle, type CharacterId, type MapEventKind, type WeaponId } from "../constants.js";
+import type { MapId } from "../map/maps.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
@@ -33,6 +34,8 @@ export type ClientMsg =
       character?: CharacterId;
       /** B11a: the primary weapon (untrusted: cleaned to a loadout primary). */
       primary?: WeaponId;
+      /** B14a: the map of an offline skirmish (untrusted: cleaned to a known id). The server ignores it for now (B14b). */
+      map?: MapId;
     }
   /** B9a: a watcher takes a seat: in place of a [BOT] in their squad (a dead one first, never a core carrier). */
   | { t: "enter"; character?: CharacterId; primary?: WeaponId }

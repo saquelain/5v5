@@ -34,6 +34,21 @@ const PBR: Partial<Record<Material, { rough: number; spread: number; metal: numb
   hazard: { rough: 0.55, spread: 0.5, metal: 0.1, normal: 2, env: 0.2 },
 };
 
+/**
+ * B14a DEAD CITY: sun-baked sandstone, plaster and rusted iron in place of the facility's grey (Low tints, then the
+ * High PBR tints). Accents are faded awning cloth, not light strips: they don't glow in daylight.
+ */
+const DESERT_TINT: Partial<Record<Material, number>> = { floor: 0xd9c29a, wall: 0xead6b0, concrete: 0xcdb28c, metal: 0xa3876a, grate: 0xb49e84, accent: 0xb85a3a, glass: 0x5aa6b8 };
+const DESERT_PBR: Partial<Record<Material, number>> = { floor: 0xb08d5e, wall: 0xc9a16c, concrete: 0xab875c, metal: 0x7a5e46, grate: 0x8e7458 };
+/** Desert stone is matte and the iron is rusted: no polished floors mirroring the sky, no bright steel. */
+const DESERT_SURFACE: Partial<Record<Material, { rough: number; metal: number; env: number }>> = {
+  floor: { rough: 0.9, metal: 0, env: 0.08 },
+  wall: { rough: 0.9, metal: 0, env: 0.06 },
+  concrete: { rough: 0.95, metal: 0, env: 0.05 },
+  metal: { rough: 0.7, metal: 0.25, env: 0.25 },
+  grate: { rough: 0.7, metal: 0.25, env: 0.2 },
+};
+
 /** Light strips glow above white so bloom picks them up (B16a: HDR emissive). */
 const ACCENT_GLOW = 1.9;
 
@@ -49,6 +64,9 @@ export interface MapMeshes {
 
 export function buildMapMeshes(map: GameMap): MapMeshes {
   const group = new THREE.Group();
+  const desert = map.theme === "desert";
+  const tint = (m: Material): number => (desert ? DESERT_TINT[m] : undefined) ?? MATERIAL_TINT[m];
+  const pbrTint = (m: Material): number => (desert ? DESERT_PBR[m] : undefined) ?? PBR[m]?.tint ?? tint(m);
   const lowTex = makeTextures(128);
   const byMat = new Map<Material, MapBox[]>();
   for (const b of [...map.boxes, ...map.decor]) {
@@ -68,10 +86,12 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
   for (const [mat, list] of byMat) {
     const low =
       mat === "accent"
-        ? new THREE.MeshBasicMaterial({ color: MATERIAL_TINT.accent })
+        ? desert
+          ? new THREE.MeshLambertMaterial({ color: tint("accent") })
+          : new THREE.MeshBasicMaterial({ color: MATERIAL_TINT.accent })
         : mat === "glass"
-          ? new THREE.MeshLambertMaterial({ color: MATERIAL_TINT.glass, transparent: true, opacity: 0.28, depthWrite: false, emissive: 0x0b3040 })
-          : new THREE.MeshLambertMaterial({ map: lowTex[mat] as THREE.CanvasTexture, color: MATERIAL_TINT[mat] });
+          ? new THREE.MeshLambertMaterial({ color: tint("glass"), transparent: true, opacity: 0.28, depthWrite: false, emissive: 0x0b3040 })
+          : new THREE.MeshLambertMaterial({ map: lowTex[mat] as THREE.CanvasTexture, color: tint(mat) });
     add(lowGroup, mat, boxesGeometry(list, null), low);
   }
 
@@ -88,16 +108,18 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
       const geo = boxesGeometry(list, mat === "accent" || mat === "glass" ? null : occ);
       stats.vertices += geo.getAttribute("position").count;
       let high: THREE.Material;
-      if (mat === "accent") {
+      if (mat === "accent" && desert) {
+        high = new THREE.MeshStandardMaterial({ color: tint("accent"), roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+      } else if (mat === "accent") {
         high = new THREE.MeshBasicMaterial({ color: new THREE.Color(MATERIAL_TINT.accent).multiplyScalar(ACCENT_GLOW) });
       } else if (mat === "glass") {
         high = new THREE.MeshStandardMaterial({ color: 0x1d3a48, transparent: true, opacity: 0.32, roughness: 0.06, metalness: 0.2, depthWrite: false, emissive: 0x06202c, envMapIntensity: 1.6 });
       } else {
-        const p = PBR[mat]!;
+        const p = { ...PBR[mat]!, ...(desert ? DESERT_SURFACE[mat] : undefined) };
         const map = tex[mat] as THREE.CanvasTexture;
         high = new THREE.MeshStandardMaterial({
           map,
-          color: p.tint ?? MATERIAL_TINT[mat],
+          color: pbrTint(mat),
           vertexColors: true,
           roughness: 1,
           roughnessMap: roughnessFrom(map, p.rough, p.spread),

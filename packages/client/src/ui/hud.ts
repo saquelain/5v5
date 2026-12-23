@@ -64,10 +64,11 @@ export class Hud {
     this.overlay.innerHTML = `
       <div class="mfade"></div>
       <div class="panel">
-        <div class="kicker">THE BLACKSITE <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
+        <div class="kicker"><span class="km">THE BLACKSITE</span> <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
         <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button><button class="trainbtn"><span class="tl">TRAINING</span><span class="new" hidden>NEW HERE? 90 s</span></button><button class="skipbtn" hidden>SKIP STEP</button></div>
+        <div class="maps" hidden></div>
         <div class="lvl"><span class="ln"></span><i><b></b></i><span class="lx"></span></div>
         <div class="chars"></div>
         <div class="chars loads"></div>
@@ -92,10 +93,29 @@ export class Hud {
     parent.append(this.root);
   }
 
+  private mapName = "THE BLACKSITE";
+  /**
+   * B14a: the map being played names the kicker and the enter button. `choices` (offline skirmish only) adds a row
+   * of map cards; picking another calls `onPick`, which reloads into it.
+   */
+  setMap(name: string, choices: { id: string; name: string; blurb: string }[], current: string, onPick: (id: string) => void): void {
+    this.mapName = name;
+    this.overlay.querySelector(".km")!.textContent = name;
+    const row = this.overlay.querySelector<HTMLElement>(".maps")!;
+    row.hidden = choices.length < 2;
+    row.innerHTML = choices.map((c) => `<button class="mp${c.id === current ? " on" : ""}" data-id="${c.id}"><b>${c.name}</b><small>${c.blurb}</small></button>`).join("");
+    row.addEventListener("click", (e) => {
+      e.stopPropagation(); // picking a map isn't a click to play
+      const id = (e.target as HTMLElement).closest<HTMLElement>(".mp")?.dataset.id;
+      if (id && id !== current) onPick(id);
+    });
+    this.showOverlay(!this.overlay.hidden, this.overlay.classList.contains("paused"));
+  }
+
   showOverlay(show: boolean, paused = false): void {
     this.overlay.hidden = !show;
     this.overlay.classList.toggle("paused", paused);
-    this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : this.training ? "START TRAINING" : "ENTER THE BLACKSITE";
+    this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : this.training ? "START TRAINING" : `ENTER ${this.mapName}`;
     this.overlay.querySelector<HTMLElement>(".skipbtn")!.hidden = !(paused && this.training);
   }
 

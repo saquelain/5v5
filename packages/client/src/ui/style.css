@@ -389,6 +389,17 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .ch span { font-size: 11px; letter-spacing: 0.08em; }
 .ch .sig { color: #40f0dc; }
 .chb { margin-top: 8px; font-size: 13px; color: #aeb9c6; min-height: 1.3em; }
+/* B14a: the map pick, one compact row under the buttons (the panel must still fit 720p: LESSONS 55) */
+.maps { display: flex; gap: 8px; margin: 14px 0 0; max-width: 620px; }
+.maps[hidden] { display: none; }
+.hud.training .maps { display: none; }
+.mp { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 12px; text-align: left; cursor: pointer;
+  background: rgba(10, 14, 20, 0.72); border: 1px solid rgba(140, 160, 190, 0.22); color: #c9d3df; font: inherit; transition: border-color .15s, background .15s; }
+.mp:hover { border-color: rgba(255, 195, 90, 0.6); }
+.mp.on { border-color: #ffc35a; background: rgba(255, 195, 90, 0.1); box-shadow: inset 0 -2px 0 #ffc35a; cursor: default; }
+.mp b { font-weight: 800; font-size: 13px; letter-spacing: 0.16em; color: #eef3f8; }
+.mp small { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #8a97a8; }
+@media (max-height: 780px) { .maps { margin-top: 8px; } .mp { padding: 5px 10px; } .mp small { display: none; } }
 /* B10a: the menu sits above the match HUD's world markers (they come later in the same root) */
 .overlay { z-index: 20; }
 .kd > summary { list-style: none; cursor: pointer; font-size: 11px; letter-spacing: 0.3em; color: #8a97a8; margin: 10px 0 6px; }
