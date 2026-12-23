@@ -1,0 +1,22 @@
+# Model credits
+
+Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (https://creativecommons.org/licenses/by/4.0/).
+**Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed. Shapes are unchanged. In the game the guns use our own names.
+
+| File | Title | Author | Source |
+|---|---|---|---|
+| operative.glb | low poly soldier | Kolos Studios | https://sketchfab.com/3d-models/daf5de38902e458aa57ff5ba9460ca02 |
+| ghost.glb | Cultist armed | DJMaesen (bumstrum) | https://sketchfab.com/3d-models/63af0c04ad5d4d6180c15dd0c09d6a3a |
+| spectre.glb | Futuristic soldier (lowpoly) | SlagPerch 3D | https://sketchfab.com/3d-models/5ebade1ccbff4adb91ddd3a4d1fcd541 |
+| wraith.glb | Sci-fi Warrior | po (ChocoCookie) | https://sketchfab.com/3d-models/9f24ee45683e40358c0392501ba681be |
+| carbine.glb | Daewoo K1A | TastyTony | https://sketchfab.com/3d-models/ba37161f770e431d84a45fa6300ad3b1 |
+| smg.glb | Low-Poly HK MP5K | TastyTony | https://sketchfab.com/3d-models/091b4f73c00b4605b754f5c0b3fcdd26 |
+| shotgun.glb | Low-Poly Mossberg 590 | TastyTony | https://sketchfab.com/3d-models/c0551a6b841145f7a8e59e9304728f1f |
+| pistol.glb | Low-Poly G17 | TastyTony | https://sketchfab.com/3d-models/60efc54ac59e47d18bdff94b2f5144ff |
+| sniper.glb | Low-Poly M24a2 | TastyTony | https://sketchfab.com/3d-models/92a68245d813405f849fd0f023c09bfe |
+| datacore.glb | Sci Fi Power Cell | roger.soucy | https://sketchfab.com/3d-models/814eedf8b7b345948d733f4f923cbecf |
+| terminal.glb | Futuristic Free-Standing Terminal | Inditrion Dradnon | https://sketchfab.com/3d-models/9a1a7f78cd4e4f709b59f070ac5bd48a |
+| blastdoor.glb | Low poly old Sci-fi gate | GTKima | https://sketchfab.com/3d-models/034f8114453547b6887fcfeb7815e0a2 |
+| prop-market.glb | Medieval Props Minipack 4 - Market Props | Typetree Studio (dyohandri) | https://sketchfab.com/3d-models/44658609c33d46c18bf3e5eb5221f262 |
+| prop-barrel.glb | Low Poly Barrel | luckyshotlayne | https://sketchfab.com/3d-models/04d6ac03ae3f4857969599e550dc4149 |
+| prop-sandbags.glb | Sandbags or Ricebags | BytesCrafter | https://sketchfab.com/3d-models/1cd530f94d6c4c87a99712e5dae4ce33 |
