@@ -5,7 +5,7 @@ import type { SimPlayer } from "./world.js";
 
 /**
  * BLACKSITE mode (B6a, GDD §3): Data Cores at 2 of 6 sites, hold E to pick one up, carry it (slower, a
- * hum residual every 2 s, dropped on death) to the one active extraction terminal, stand there 4 s
+ * hum every 2 s, dropped on death) to the one active extraction terminal, stand there 4 s
  * (paused while an enemy is within 4 m). 1 point per extraction; first to 5 or most after 7 minutes.
  * Pure sim: no DOM, no wall clock. Randomness comes from hash01(seed, n, k), so a seed replays a match.
  */
@@ -23,12 +23,14 @@ export interface Core {
   upload: number;
   /** An enemy is close: the upload is paused. */
   contested: boolean;
-  /** Ticks until the next hum residual while carried. */
+  /** Ticks until the next hum while carried. */
   humIn: number;
+  /** B12 Core Surge's bonus core: it vanishes if still untouched when the surge ends, and nothing replaces it. */
+  bonus?: boolean;
 }
 
 export type MatchEvent =
-  | { e: "core"; action: "spawn" | "pickup" | "drop" | "extract"; core: number; player: number; squad: number; x: number; y: number; z: number }
+  | { e: "core"; action: "spawn" | "pickup" | "drop" | "extract" | "expire"; core: number; player: number; squad: number; x: number; y: number; z: number }
   | { e: "terminal"; action: "warn" | "move"; terminal: number }
   | { e: "matchEnd"; winner: number; scores: number[] }
   | { e: "mapEvent"; kind: MapEventKind; action: "warn" | "start" | "end"; doors: number[] };
@@ -78,6 +80,12 @@ export interface MatchOptions {
   noEvent?: boolean;
 }
 
+/** In the map's vent zone (B12 Vent Purge): the sim's test, which the client uses too. `y` = feet + 0.5. */
+export function inVentZone(map: GameMap, x: number, y: number, z: number): boolean {
+  const name = map.ventZone;
+  return !!name && map.zones.some((zn) => zn.name === name && x >= zn.minX && x <= zn.maxX && z >= zn.minZ && z <= zn.maxZ && y >= zn.minY && y <= zn.maxY);
+}
+
 export class Match {
   timeLeft: number = MATCH.time;
   readonly scores: number[] = Array.from({ length: SQUADS }, () => 0);
@@ -106,7 +114,9 @@ export class Match {
     this.terminal = this.pick(map.terminals.length);
     for (let i = 0; i < MATCH.cores; i++) this.spawnCore(null);
     // its own hash stream, so the event never changes which sites and terminals a seed picks
-    const kind = opts.event ?? MAP_EVENT_KINDS[Math.min(2, Math.floor(hash01(seed, 0, 93) * 3))]!;
+    // B12: a map without a surge site or vent zone never draws those
+    const kinds = MAP_EVENT_KINDS.filter((k) => (k !== "surge" || map.surgeSite) && (k !== "vent" || map.ventZone));
+    const kind = opts.event ?? kinds[Math.min(kinds.length - 1, Math.floor(hash01(seed, 0, 93) * kinds.length))]!;
     const doors: number[] = [];
     for (let i = 0; kind === "lockdown" && doors.length < Math.min(MAP_EVENT.lockdownDoors, map.doors.length); i++) {
       const d = Math.min(map.doors.length - 1, Math.floor(hash01(seed, i, 94) * map.doors.length));
@@ -149,6 +159,7 @@ export class Match {
         ev.phase = "active";
         ev.t = MAP_EVENT.duration[ev.kind];
         if (ev.kind === "lockdown") host.setDoors(ev.doors);
+        if (ev.kind === "surge") this.surgeCore(host);
         out("start");
       }
     } else if (ev.phase === "active") {
@@ -157,8 +168,39 @@ export class Match {
         ev.phase = "done";
         ev.t = 0;
         if (ev.kind === "lockdown") host.setDoors([]);
+        if (ev.kind === "surge") this.endSurge(host);
         out("end");
       }
+    }
+  }
+
+  /** B12 Vent Purge is coming or running: bots keep out of the vent zone (the World reads this every tick). */
+  get ventOn(): boolean {
+    return this.event.kind === "vent" && (this.event.phase === "warn" || this.event.phase === "active");
+  }
+
+  /** In the map's vent zone (B12 Vent Purge hurts anyone in it). */
+  inVent(x: number, y: number, z: number): boolean {
+    return inVentZone(this.map, x, y, z);
+  }
+
+  /** B12 Core Surge: a bonus core at the map's centre. */
+  private surgeCore(host: MatchHost): void {
+    const p = this.map.surgeSite;
+    if (!p) return;
+    const core: Core = { id: this.nextCoreId++, site: -1, state: "site", x: p.x, y: p.y, z: p.z, carrier: 0, upload: 0, contested: false, humIn: 0, bonus: true };
+    this.cores.push(core);
+    host.emit({ e: "core", action: "spawn", core: core.id, player: 0, squad: -1, x: core.x, y: core.y, z: core.z });
+  }
+
+  /** The surge is over: its core goes if nobody has touched it (a dropped or carried one stays in play). */
+  private endSurge(host: MatchHost): void {
+    for (let i = this.cores.length - 1; i >= 0; i--) {
+      const c = this.cores[i]!;
+      if (!c.bonus || c.state !== "site") continue;
+      this.cores.splice(i, 1);
+      for (const [id, pr] of this.pickup) if (pr.core === c.id) this.pickup.delete(id);
+      host.emit({ e: "core", action: "expire", core: c.id, player: 0, squad: -1, x: c.x, y: c.y, z: c.z });
     }
   }
 
@@ -332,7 +374,7 @@ export class Match {
         this.scores[p.squad] = (this.scores[p.squad] ?? 0) + 1;
         this.statsOf(p.id).extractions++;
         host.emit({ e: "core", action: "extract", core: c.id, player: p.id, squad: p.squad, x: term.x, y: term.y, z: term.z });
-        this.due.push(host.tick + Math.round(MATCH.coreRespawn * TICK_RATE));
+        if (!c.bonus) this.due.push(host.tick + Math.round(MATCH.coreRespawn * TICK_RATE)); // B12: a bonus core isn't replaced
         if ((this.scores[p.squad] ?? 0) >= MATCH.scoreToWin) return this.end(host);
       }
     }

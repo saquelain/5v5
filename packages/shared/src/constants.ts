@@ -380,13 +380,16 @@ export const MATCH = {
 } as const;
 
 // ---------------------------------------------------------------- B6b map events (GDD §7): one per match
-export type MapEventKind = "power" | "lockdown" | "alarm";
-export const MAP_EVENT_KINDS: readonly MapEventKind[] = ["power", "lockdown", "alarm"];
+export type MapEventKind = "power" | "lockdown" | "alarm" | "surge" | "vent";
+export const MAP_EVENT_KINDS: readonly MapEventKind[] = ["power", "lockdown", "alarm", "surge", "vent"];
 export const MAP_EVENT = {
   at: 180, // s LEFT on the clock when it starts (the HUD reads 3:00)
   warn: 5, // s of warning before it starts
   /** How long each lasts (s). */
-  duration: { power: 20, lockdown: 30, alarm: 10 } as Record<MapEventKind, number>,
+  duration: { power: 20, lockdown: 30, alarm: 10, surge: 30, vent: 20 } as Record<MapEventKind, number>,
+  /** B12 Vent Purge: damage per second to anyone in the vent zone, dealt in steps every `ventEvery` s. */
+  ventDps: 15,
+  ventEvery: 0.5,
   lockdownDoors: 2,
   alarmEvery: 1, // s between alarm pings
   powerSight: 20, // m: how far bots see in the dark (BOT.viewDist otherwise)

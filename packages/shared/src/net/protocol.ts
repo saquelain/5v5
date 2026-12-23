@@ -239,7 +239,7 @@ export type ServerMsg =
 export interface MatchSnap {
   timeLeft: number;
   scores: number[];
-  cores: { id: number; state: Core["state"]; x: number; y: number; z: number; carrier: number; upload: number; contested: boolean }[];
+  cores: { id: number; state: Core["state"]; x: number; y: number; z: number; carrier: number; upload: number; contested: boolean; bonus?: boolean }[];
   terminal: number;
   /** Where the terminal is about to move (-1 = not announced yet), and seconds until it does. */
   nextTerminal: number;
@@ -256,7 +256,7 @@ export function snapMatch(m: Match): MatchSnap {
   return {
     timeLeft: m.timeLeft,
     scores: [...m.scores],
-    cores: m.cores.map((c) => ({ id: c.id, state: c.state, x: c.x, y: c.y, z: c.z, carrier: c.carrier, upload: c.upload, contested: c.contested })),
+    cores: m.cores.map((c) => ({ id: c.id, state: c.state, x: c.x, y: c.y, z: c.z, carrier: c.carrier, upload: c.upload, contested: c.contested, ...(c.bonus ? { bonus: true } : {}) })),
     terminal: m.terminal,
     nextTerminal: m.nextTerminal,
     terminalT: m.terminalT,

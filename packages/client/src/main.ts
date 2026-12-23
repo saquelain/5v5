@@ -9,6 +9,7 @@ import {
   SnapClock,
   MAP_EVENT,
   MAP_EVENT_KINDS,
+  inVentZone,
   LOUD_STEP_SPEED,
   PLAYER,
   TICK_DT,
@@ -641,7 +642,7 @@ transport.onMessage((msg: ServerMsg) => {
         hud.addKill({
           killer: killer || victim,
           victim: killer ? victim : "eliminated",
-          weapon: ev.weapon ? WEAPONS[ev.weapon].name : "",
+          weapon: ev.weapon ? WEAPONS[ev.weapon].name : !ev.killer && match?.event.kind === "vent" && match.event.phase === "active" ? "VENT GAS" : "",
           head: ev.head,
           mine: ev.killer === myId,
           me: ev.victim === myId,
@@ -711,7 +712,10 @@ function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>)
   }
   const who = ev.player === myId ? "YOU" : (names.get(ev.player) ?? "?");
   const mine = mySnap ? ev.squad === mySnap.squad : false;
-  if (ev.action === "spawn") matchHud.addFeed(`NEW CORE AT ${siteName(ev.x, ev.y, ev.z).toUpperCase()}`, -1, false);
+  const surge = map.surgeSite;
+  if (ev.action === "spawn" && surge && Math.hypot(ev.x - surge.x, ev.z - surge.z) < 0.1) matchHud.addFeed("BONUS CORE IN THE REACTOR", -1, false);
+  else if (ev.action === "spawn") matchHud.addFeed(`NEW CORE AT ${siteName(ev.x, ev.y, ev.z).toUpperCase()}`, -1, false);
+  else if (ev.action === "expire") matchHud.addFeed("THE BONUS CORE FADED", -1, false);
   else if (ev.action === "pickup") matchHud.addFeed(`${who} TOOK A CORE`, ev.squad, mine);
   else if (ev.action === "drop") matchHud.addFeed(`${who} DROPPED A CORE`, ev.squad, mine);
   else {
@@ -721,8 +725,12 @@ function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>)
 }
 
 // ---------------------------------------------------------------- map events (B6b, GDD §7)
-const EVENT_NAME: Record<MapEventKind, string> = { power: "POWER FAILURE", lockdown: "LOCKDOWN", alarm: "ALARM SWEEP" };
-const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER" };
+const EVENT_NAME: Record<MapEventKind, string> = { power: "POWER FAILURE", lockdown: "LOCKDOWN", alarm: "ALARM SWEEP", surge: "CORE SURGE", vent: "VENT PURGE" };
+const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER", surge: "CORE SURGE OVER", vent: "VENTS CLEAR: TUNNELS SAFE" };
+/** B12 Vent Purge: my health last frame while in the gas (a drop there plays the hurt feedback). */
+let ventHp = -1;
+/** Whether I stand in the vent zone (the sim's own test). */
+const meInVent = (): boolean => !!me && inVentZone(map, me.move.x, me.move.y + 0.5, me.move.z);
 let pingsSeen = 0;
 let pingedUntil = 0;
 const pingMarks: { x: number; y: number; z: number; until: number; mate: boolean }[] = [];
@@ -738,6 +746,15 @@ function applyEvent(ev: MapEvent | null): void {
     solids = sealed.length ? [...map.boxes, ...sealed.map((i) => map.doors[i]!.box)] : map.boxes;
     eventView.setDoors(sealed);
   }
+  // B12 Vent Purge: the haze, and the hurt feedback (the gas deals damage from nobody: no hit event comes)
+  const venting = !!ev && ev.kind === "vent" && ev.phase === "active";
+  eventView.setVent(venting);
+  const hp = mySnap && mySnap.alive ? mySnap.own.hp : -1;
+  if (venting && hp >= 0 && ventHp > hp && meInVent()) {
+    sfx.hurt();
+    shake.add((ventHp - hp) * SHAKE.perDamage);
+  }
+  ventHp = hp;
   powerOff = !!ev && ev.kind === "power" && ev.phase === "active";
   eventView.setPower(powerOff);
   operatives.beams = powerOff;
@@ -755,6 +772,8 @@ function mapEventFeed(ev: Extract<SimEvent, { e: "mapEvent" }>): void {
     matchHud.addFeed(ev.kind === "lockdown" ? `LOCKDOWN: ${doorNames(ev.doors)} SEALED` : EVENT_NAME[ev.kind], -1, false);
     if (ev.kind === "power") sfx.powerDown();
     else if (ev.kind === "lockdown") sfx.klaxon();
+    else if (ev.kind === "surge") sfx.surge();
+    else if (ev.kind === "vent") sfx.vent();
     else sfx.siren();
   } else {
     matchHud.addFeed(EVENT_END[ev.kind], -1, false);
@@ -770,11 +789,14 @@ function eventBanner(ev: MapEvent, now: number): void {
   const warn = ev.phase === "warn";
   const t = Math.ceil(ev.t);
   const title = warn ? `${EVENT_NAME[ev.kind]} IN ${t}` : `${EVENT_NAME[ev.kind]} · ${t}s`;
-  const pinged = ev.kind === "alarm" && !warn && now < pingedUntil;
+  const gassed = ev.kind === "vent" && !warn && meInVent() && !!mySnap?.alive;
+  const pinged = (ev.kind === "alarm" && !warn && now < pingedUntil) || gassed;
   const sub = {
     power: warn ? "THE LIGHTS ARE ABOUT TO GO OUT" : "LIGHTS OUT · FLASHLIGHTS GIVE EVERYONE AWAY",
     lockdown: warn ? "DOORS ARE ABOUT TO SEAL" : `SEALED: ${doorNames(ev.doors)}`,
     alarm: pinged ? "YOU WERE PINGED · WALK (Z) OR CROUCH" : warn ? "RUNNERS WILL BE PINGED TO EVERYONE" : "RUNNERS ARE PINGED TO EVERYONE · WALK OR CROUCH",
+    surge: warn ? "A BONUS CORE IS ABOUT TO APPEAR IN THE REACTOR" : "BONUS CORE IN THE REACTOR · TAKE IT BEFORE IT FADES",
+    vent: gassed ? "YOU ARE IN THE GAS · GET OUT OF THE TUNNELS" : warn ? "LEAVE THE MAINTENANCE TUNNELS" : "THE MAINTENANCE TUNNELS ARE FULL OF GAS",
   }[ev.kind];
   matchHud.setEvent({ kind: ev.kind, title, sub, warn, alert: pinged });
 }
@@ -1130,7 +1152,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     list.push({ kind, label, x: p.x, y: p.y, dist });
   };
   if (!m.over) {
-    for (const c of m.cores) if (c.state !== "carried") add("core", c.state === "dropped" ? "DROPPED CORE" : "CORE", c.x, c.y + 1.3, c.z);
+    for (const c of m.cores) if (c.state !== "carried") add("core", c.state === "dropped" ? "DROPPED CORE" : c.bonus ? "BONUS CORE" : "CORE", c.x, c.y + 1.3, c.z);
     add("terminal", myCore ? "EXTRACT" : "TERMINAL", term.x, term.y + 2, term.z);
     if (next) add("next", "NEXT", next.x, next.y + 2, next.z);
     if (mateCore) {
@@ -1218,6 +1240,9 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
           matchesPlayed,
           coresShown: objectiveView.coresShown,
           markers: matchHud.markerCount,
+          markerLabels: [...document.querySelectorAll<HTMLElement>(".mk")].filter((e) => !e.hidden).map((e) => e.textContent ?? ""),
+          ventShown: eventView.ventShown,
+          feedText: document.querySelector(".mfeed")?.textContent ?? "",
           feedRows: matchHud.feedCount,
           objective: document.querySelector(".mobj")?.textContent ?? "",
           bar: document.querySelector(".mbar")?.textContent ?? "",

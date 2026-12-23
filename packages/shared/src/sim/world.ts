@@ -169,6 +169,9 @@ export class World implements MatchHost {
   /** Alarm pings since the bots last thought, and ticks to the next ping round. */
   private pings: AlarmPing[] = [];
   private alarmIn = 0;
+  /** B12 Vent Purge: whether the vent zone is cut from the nav graph now, and ticks to the next damage step. */
+  private ventCut = false;
+  private ventIn = 0;
   tick = 0;
   readonly players = new Map<number, SimPlayer>();
   readonly dummies: Dummy[] = [];
@@ -357,6 +360,40 @@ export class World implements MatchHost {
     }
   }
 
+  /**
+   * B12 Vent Purge: from the warning on, nav edges INTO the vent zone are cut (bots stop going in, and one inside can
+   * still walk out); while it runs, anyone inside takes MAP_EVENT.ventDps, in steps, from nobody.
+   */
+  private stepVent(): void {
+    const m = this.match;
+    const on = !!m && !m.over && m.ventOn;
+    if (on !== this.ventCut) {
+      this.ventCut = on;
+      if (!on) this.setDoors([...this.sealed]); // back to just the doors' cuts (none, outside a Lockdown)
+      else {
+        const g = this.nav;
+        const n = g.x.length;
+        const inside = (i: number): boolean => m!.inVent(g.x[i]!, g.y[i]! + 0.5, g.z[i]!);
+        const cut = new Set<number>(this.navBlocked ?? []);
+        for (let a = 0; a < n; a++) {
+          if (inside(a)) continue;
+          for (const b of g.edges[a]!) if (inside(b)) cut.add(a * n + b);
+        }
+        this.navBlocked = cut;
+        this.navEpoch++;
+      }
+    }
+    if (!m?.eventActive("vent")) {
+      this.ventIn = 0;
+      return;
+    }
+    if (this.ventIn-- > 0) return;
+    this.ventIn = Math.round(MAP_EVENT.ventEvery * TICK_RATE) - 1;
+    for (const p of this.players.values()) {
+      if (p.alive && m.inVent(p.move.x, p.move.y + 0.5, p.move.z)) this.damagePlayer(p, MAP_EVENT.ventDps * MAP_EVENT.ventEvery, null, null, false);
+    }
+  }
+
   /** Alarm Sweep (B6b): once a second while it runs, everyone moving faster than a walk is pinged to everyone. */
   private stepAlarm(): void {
     if (!this.match?.eventActive("alarm")) {
@@ -507,6 +544,7 @@ export class World implements MatchHost {
     }
     this.match?.step(this);
     this.stepAlarm();
+    this.stepVent();
     this.tick++;
     this.recordPast();
   }

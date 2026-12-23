@@ -109,6 +109,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 50. **Before you loosen a bot-statistics test, measure it with and without your change on more seeds.** B10a's seed 3 dropped to one extraction; 12 seeds showed the kits raise the total (57 vs 49) and a single-extraction seed exists without them too. Then a floor per match plus a total is honest; a new seed list picked to pass is not.
 51. **Each new menu row: measure the panel at 576, 600 and 720 px tall, and keep the overlay scrollable.** B11a's second picker row pushed ENTER off the top of a 480×270 window (a centred flex box overflows both ways); the online smoke caught it. `align-items: safe center` with `overflow-y: auto`, plus a compact layout under 780 px.
 52. **A phantom made in a test needs recorded history: tick the owner for 1 s before Q.** With one tick of history the phantom ends before the next check and a scan finds nothing (B11b's Wide Scan test).
+53. **HUD state classes must not reuse a global class name.** The event banner's `alert` state also matched the menu's `.alert` rule and moved the banner 16 px down over the feed (B12 found it; it had been there since B6b). Check `grep -n "^\.name"` in style.css before naming a state class.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

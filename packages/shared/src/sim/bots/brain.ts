@@ -571,7 +571,21 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   }
 
   // ---- move
-  if (b.state === "fight" && b.coverNode >= 0 && !inCover) {
+  // B12 Vent Purge coming or running: a bot in the vent zone gets out first (shooting on the way), whatever its state
+  const mt = v.match;
+  if (mt && !mt.over && mt.ventOn && mt.inVent(m.x, m.y + 0.5, m.z)) {
+    const out = (x: number, y: number, z: number): boolean => !mt.inVent(x, y + 0.5, z);
+    if (!b.hasGoal || !b.path.length || !out(b.goalX, b.goalY, b.goalZ)) {
+      const from = nearestNode(g, m.x, m.y, m.z, v.grid);
+      const exit = from >= 0 ? bfs(v, from, 80, (c) => out(g.x[c]!, g.y[c]!, g.z[c]!)) : -1;
+      if (exit >= 0) goTo(p, b, v, g.x[exit]!, g.y[exit]!, g.z[exit]!);
+    }
+    dir = follow(p, b, v);
+    strafe = 0;
+    forward = 0;
+    if (dir && !shootBack) wantYaw = yawToward(dir[0], dir[1]);
+    if (dir && !p.move.carrying && !shootBack) buttons |= BTN.SPRINT;
+  } else if (b.state === "fight" && b.coverNode >= 0 && !inCover) {
     dir = follow(p, b, v); // run to the cover point, shooting on the way
   } else if (b.state === "retreat") {
     dir = follow(p, b, v);
@@ -700,7 +714,8 @@ function chooseRole(p: SimPlayer, b: BotBrain, v: BotView, mt: Match): { x: numb
     return mt.activeTerminal;
   }
   const mates = mt.cores.filter((c) => c.state === "carried" && v.squadOf(c.carrier) === p.squad);
-  const free = mt.cores.filter((c) => c.state !== "carried");
+  // B12: while a Vent Purge is coming or running, a core in the vent zone isn't worth the walk
+  const free = mt.cores.filter((c) => c.state !== "carried" && !(mt.ventOn && mt.inVent(c.x, c.y + 0.5, c.z)));
   const enemyCarries = mt.cores.some((c) => c.state === "carried" && v.squadOf(c.carrier) !== p.squad);
   const mateCore = mates[0];
   // stable per (bot, carried core): no flip-flopping between escort and fetch every second

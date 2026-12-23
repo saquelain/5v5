@@ -124,7 +124,7 @@ export class MatchHud {
     // B16c: the banner drops in when it first appears and when the warning becomes the event (not every countdown tick)
     const enter = !wasShown || this.eventKind !== `${e.kind}|${e.warn}`;
     this.eventKind = `${e.kind}|${e.warn}`;
-    this.event.className = `mevent ${e.kind} ${e.warn ? "warn" : ""} ${e.alert ? "alert" : ""}`;
+    this.event.className = `mevent ${e.kind} ${e.warn ? "warn" : ""} ${e.alert ? "hot" : ""}`; // not "alert": the menu's .alert rule would restyle it
     if (enter) {
       void this.event.offsetWidth;
       this.event.classList.add("enter");

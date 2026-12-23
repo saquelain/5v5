@@ -381,6 +381,23 @@ export class Sfx {
     this.tone(500, 0.8, 0.16, "sawtooth", 0.85, 1100);
   }
 
+  /** B12 Core Surge: a rising three-note chime. */
+  surge(): void {
+    if (!this.ready) return;
+    [523, 659, 784].forEach((f, i) => this.tone(f, 0.35, 0.16, "triangle", i * 0.12, f * 1.01));
+  }
+
+  /** B12 Vent Purge: a long venting hiss over a low rumble. */
+  vent(): void {
+    if (!this.ready) return;
+    const c = this.ctx!;
+    const t = c.currentTime;
+    const n = this.noiseSrc(0.6);
+    n.connect(this.filtered("highpass", 1800)).connect(this.env(0.32, 0.25, 1.6, t)).connect(this.out);
+    n.start(t, Math.random() * 0.5, 2.0);
+    this.tone(55, 1.6, 0.25, "sawtooth", 0, 45);
+  }
+
   /** The alarm pinged you: a sharp chirp (only you hear it). */
   pinged(): void {
     if (!this.ready) return;

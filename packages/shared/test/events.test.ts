@@ -4,6 +4,7 @@ import {
   BOT,
   BTN,
   BTN_COMBAT,
+  BTN_INTERACT,
   MAP_EVENT,
   MATCH,
   PLAYER,
@@ -45,11 +46,11 @@ function untilActive(w: World, max = 10): void {
 }
 
 describe("map event timeline (B6b)", () => {
-  it("a seed draws one kind, the same every time; all three kinds occur across seeds", () => {
+  it("a seed draws one kind, the same every time; all five kinds occur across seeds", () => {
     const kind = (seed: number): MapEventKind => new World(BLACKSITE, { match: true, seed }).match!.event.kind;
     expect(kind(11)).toBe(kind(11));
-    const kinds = new Set(Array.from({ length: 30 }, (_, i) => kind(i + 1)));
-    expect([...kinds].sort()).toEqual(["alarm", "lockdown", "power"]);
+    const kinds = new Set(Array.from({ length: 40 }, (_, i) => kind(i + 1)));
+    expect([...kinds].sort()).toEqual(["alarm", "lockdown", "power", "surge", "vent"]);
   });
 
   it("the event doesn't change which core sites and terminal a seed picks (its own hash stream)", () => {
@@ -323,5 +324,103 @@ describe("Alarm Sweep (B6b)", () => {
     expect(fastest).toBeLessThanOrEqual(PLAYER.speedWalk + 0.05);
     expect(["investigate", "fight"]).toContain(b.state);
     expect(MATCH.time).toBe(420);
+  });
+});
+
+describe("Core Surge (B12)", () => {
+  const site = BLACKSITE.surgeSite!;
+  it("a bonus core appears at the map's centre for 30 s, and vanishes if nobody touched it", () => {
+    const w = before("surge", 2);
+    expect(w.match!.cores).toHaveLength(MATCH.cores);
+    const ev: SimEvent[] = [];
+    for (let i = 0; i < s(3) && w.match!.event.phase !== "active"; i++) ev.push(...tick(w));
+    const bonus = w.match!.cores.find((c) => c.bonus)!;
+    expect(bonus).toBeDefined();
+    expect([bonus.x, bonus.y, bonus.z]).toEqual([site.x, site.y, site.z]);
+    expect(ev.some((e) => e.e === "core" && e.action === "spawn" && e.core === bonus.id)).toBe(true);
+    expect(snapMatch(w.match!).cores.some((c) => c.id === bonus.id)).toBe(true);
+    const later: SimEvent[] = [];
+    for (let i = 0; i < s(MAP_EVENT.duration.surge) + 2; i++) later.push(...tick(w));
+    expect(w.match!.event.phase).toBe("done");
+    expect(w.match!.cores.some((c) => c.id === bonus.id)).toBe(false);
+    expect(later.some((e) => e.e === "core" && e.action === "expire" && e.core === bonus.id)).toBe(true);
+    expect(w.match!.cores).toHaveLength(MATCH.cores);
+  });
+
+  it("taken, it outlasts the surge and scores 1 like any core, but nothing replaces it", () => {
+    const w = before("surge", 1);
+    const p = w.addPlayer("p", 0);
+    p.protectT = 0;
+    untilActive(w);
+    place(p, site.x + 0.5, site.y, site.z);
+    for (let i = 0; i < s(MATCH.pickupTime) + 3; i++) tick(w, [[p, { moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: BTN_INTERACT, slot: 0 }]]);
+    const bonus = w.match!.carried(p)!;
+    expect(bonus?.bonus).toBe(true);
+    for (let i = 0; i < s(MAP_EVENT.duration.surge); i++) tick(w);
+    expect(w.match!.event.phase).toBe("done");
+    expect(w.match!.carried(p)).toBe(bonus); // still in play
+    const t = w.match!.activeTerminal;
+    place(p, t.x, t.y, t.z);
+    for (let i = 0; i < s(MATCH.uploadTime) + 3 && w.match!.carried(p); i++) tick(w);
+    expect(w.match!.scores[0]).toBe(1);
+    for (let i = 0; i < s(MATCH.coreRespawn + 2); i++) tick(w);
+    expect(w.match!.cores.filter((c) => c.state !== "carried")).toHaveLength(MATCH.cores); // the two usual ones, no third
+  });
+});
+
+describe("Vent Purge (B12)", () => {
+  const tunnel = { x: -6, y: 0, z: -33 }; // the North Tunnel core site
+  it("hurts anyone in the Maintenance Tunnels while it runs (15 a second), nobody outside, nothing during the warning", () => {
+    const w = before("vent", 3);
+    const a = w.addPlayer("in", 0);
+    const b = w.addPlayer("out", 1);
+    for (const p of [a, b]) p.protectT = 0;
+    place(a, tunnel.x, tunnel.y, tunnel.z);
+    place(b, 0, 0, -17);
+    expect(w.match!.inVent(a.move.x, 0.5, a.move.z)).toBe(true);
+    expect(w.match!.inVent(b.move.x, 0.5, b.move.z)).toBe(false);
+    for (let i = 0; i < s(2); i++) tick(w);
+    expect(w.match!.event.phase).toBe("warn");
+    expect(a.hp).toBe(100);
+    untilActive(w);
+    for (let i = 0; i < s(2); i++) tick(w);
+    expect(a.hp).toBeGreaterThanOrEqual(100 - 2 * MAP_EVENT.ventDps - MAP_EVENT.ventDps * MAP_EVENT.ventEvery);
+    expect(a.hp).toBeLessThanOrEqual(100 - 2 * MAP_EVENT.ventDps + 1);
+    expect(b.hp).toBe(100);
+    for (let i = 0; i < s(8); i++) tick(w);
+    expect(a.alive).toBe(false); // stayed in: dead within 7 s
+    expect(b.hp).toBe(100);
+  });
+
+  it("from the warning, bots walk out of the tunnels and stay out until it ends; the nav is whole again after", () => {
+    const w = new World(BLACKSITE, { match: true, seed: 5 });
+    const bot = w.addBot("vent", 1, "normal");
+    bot.protectT = 0;
+    place(bot, tunnel.x, tunnel.y, tunnel.z);
+    // it is checking out a sound further down the tunnel (a goal inside the zone, which the cut doesn't stop)
+    tick(w);
+    const b = w.brains.get(bot.id)!;
+    const goal = { x: 4, y: 0, z: -33 };
+    Object.assign(b, { state: "investigate", hasGoal: true, goalX: goal.x, goalY: goal.y, goalZ: goal.z, soundAt: w.tick, soundPri: 9, pathI: 0 });
+    b.path = findPath(w.nav, nearestNode(w.nav, bot.move.x, bot.move.y, bot.move.z, w.grid), nearestNode(w.nav, goal.x, goal.y, goal.z)) ?? [];
+    expect(b.path.length).toBeGreaterThan(5);
+    w.match!.forceEvent("vent", MAP_EVENT.warn);
+    tick(w);
+    expect(w.match!.event.phase).toBe("warn");
+    expect(w.navBlocked?.size ?? 0).toBeGreaterThan(0);
+    let outAt = -1;
+    let backIn = false;
+    for (let i = 0; i < s(MAP_EVENT.warn + MAP_EVENT.duration.vent) && w.match!.event.phase !== "done"; i++) {
+      tick(w);
+      const inside = w.match!.inVent(bot.move.x, bot.move.y + 0.5, bot.move.z);
+      if (!inside && outAt < 0) outAt = i;
+      if (inside && outAt >= 0) backIn = true;
+    }
+    expect(outAt).toBeGreaterThanOrEqual(0);
+    expect(outAt / TICK_RATE).toBeLessThan(MAP_EVENT.warn + 2); // out about when it starts (tunnels are 4 m wide, exits every few metres)
+    expect(backIn).toBe(false);
+    expect(bot.alive).toBe(true);
+    for (let i = 0; i < 3; i++) tick(w);
+    expect(w.navBlocked).toBeNull();
   });
 });

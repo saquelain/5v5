@@ -23,6 +23,11 @@ export interface SceneLights {
 export class EventView {
   private base: { hemi: number; hemiColor: THREE.Color; ground: THREE.Color; moon: number; points: { i: number; c: THREE.Color }[]; near: number; far: number; fog: THREE.Color; bg: THREE.Color };
   private readonly doors: { mesh: THREE.Mesh; drop: number; on: boolean }[] = [];
+  /** B12 Vent Purge: an orange haze filling each vent-zone box while it runs. */
+  private readonly vents: THREE.Mesh[] = [];
+  private readonly ventMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  private vent = 0;
+  private ventWant = 0;
   readonly flashlight: THREE.SpotLight;
   private dark = 0; // 0 = normal lights, 1 = full power failure
   /** B16a: the flashlight's strength for the surfaces in use (polished "high" floors reflect far more of it). */
@@ -82,6 +87,28 @@ export class EventView {
       scene.add(mesh);
       this.doors.push({ mesh, drop: 0, on: false });
     }
+    for (const zn of map.zones) {
+      if (!map.ventZone || zn.name !== map.ventZone) continue;
+      // inset from the walls, floor and ceiling (the zone box is the tunnel's shell: faces there hide behind it)
+      const IN = 0.35;
+      const y0 = Math.max(zn.minY, 0) + 0.04;
+      const h = Math.min(zn.maxY, 3) - 0.1 - y0;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(zn.maxX - zn.minX - 2 * IN, h, zn.maxZ - zn.minZ - 2 * IN), this.ventMat);
+      mesh.position.set((zn.minX + zn.maxX) / 2, y0 + h / 2, (zn.minZ + zn.maxZ) / 2);
+      mesh.renderOrder = 2;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.vents.push(mesh);
+    }
+  }
+
+  /** B12: the vent haze is on (for the smoke test). */
+  get ventShown(): boolean {
+    return this.vents.some((m) => m.visible);
+  }
+
+  setVent(on: boolean): void {
+    this.ventWant = on ? 1 : 0;
   }
 
   /** Which doors are sealed (from the snapshot). */
@@ -99,6 +126,10 @@ export class EventView {
 
   update(dt: number): void {
     this.t += dt;
+    // the vent haze rolls in over a second and clears over two, breathing a little while it lasts
+    this.vent = this.ventWant ? Math.min(1, this.vent + dt) : Math.max(0, this.vent - dt / 2);
+    this.ventMat.opacity = this.vent * (0.16 + 0.04 * Math.sin(this.t * 3));
+    for (const m of this.vents) m.visible = this.vent > 0;
     for (const d of this.doors) {
       d.mesh.visible = d.on;
       if (d.drop > 0) d.drop = Math.max(0, d.drop - dt / 0.3);

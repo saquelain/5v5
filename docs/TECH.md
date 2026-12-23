@@ -135,6 +135,12 @@
 - The scope is the client's: a weapon with `zoom` over 2 and ADS past 0.85 shows `.scope` and hides the viewmodel scene.
 - Sources (2026-12-23): compact maps make snipers dominant, so the sniper must be loud, slow and two-shot to the body ([GameSpot: why snipers are usually broken](https://gamespot.com/videos/why-sniper-rifles-are-usually-broken-in-cod-fps-games/2300-6455330/), [PC Gamer: Cold War sniper nerf](https://www.pcgamer.com/call-of-duty-cold-war-sniper-nerf), [PC Gamer: do snipers ruin multiplayer shooters](https://www.pcgamer.com/do-snipers-ruin-multiplayer-shooters)).
 
+## Map events Core Surge and Vent Purge B12
+- A map opts in with `surgeSite` and `ventZone`; `Match` draws only the kinds the map can host. `inVentZone(map, x, feetY + 0.5, z)` is the one zone test (sim damage, bots, the client's banner and hurt feedback).
+- Vent Purge reuses the Lockdown's nav cut (`navBlocked`, `navEpoch`): from the warning, edges from outside into the zone are cut, so paths never enter it while a bot inside can still walk out; when it ends, `setDoors(sealed)` rebuilds the doors' cuts (none outside a Lockdown).
+- Gas damage comes from nobody (`damagePlayer(p, dmg, null, null)`): no hit event, so the client plays the hurt feedback from its own health drop while it stands in the zone.
+- Sources (2026-12-23, on per-match modifiers before they were dropped: announce clearly, keep the active one visible): [Call of Duty Wiki: Havoc](https://callofduty.fandom.com/wiki/Havoc_(gametype)), [Red Eclipse: mutator tips](https://www.redeclipse.net/docs/Mutator-Tips).
+
 ## Sound loudness tiers (hearing radius in metres)
 | Event | Radius |
 |---|---|

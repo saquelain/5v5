@@ -199,7 +199,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .mevent.warn .et { animation: blink 0.6s steps(2) infinite; }
 .mevent.lockdown { border-color: #ffb02e; background: rgba(40, 24, 4, 0.7); }
 .mevent.lockdown .et { color: #ffb02e; }
-.mevent.alert .es { color: #ff3b30; font-weight: 700; }
+.mevent.hot .es { color: #ff3b30; font-weight: 700; }
 .results { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(3, 4, 6, 0.86); pointer-events: auto; }
 .results[hidden] { display: none; }
 .results .rt { font-size: clamp(30px, 5.5vw, 60px); font-weight: 800; font-stretch: 115%; letter-spacing: 0.1em; }
@@ -425,3 +425,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 }
 /* B11a: a screen too short for the menu scrolls it (the top stays reachable) instead of cutting it off */
 .overlay { overflow-y: auto; align-items: safe center; }
+/* B12 map events: Core Surge in teal (an opportunity), Vent Purge in toxic orange */
+.mevent.surge { border-color: var(--teal); background: rgba(4, 34, 32, 0.72); }
+.mevent.surge .et { color: var(--teal); }
+.mevent.vent { border-color: #ff7a1a; background: rgba(44, 18, 2, 0.72); }
+.mevent.vent .et { color: #ff9a3c; }

@@ -275,6 +275,8 @@ export const BLACKSITE: GameMap = {
   spawns,
   coreSites,
   terminals,
+  surgeSite: { x: -6.5, y: 0, z: 0, name: "Reactor Floor West" },
+  ventZone: "Maintenance Tunnels",
   lights,
   doors,
   bounds: aabb(-35, -1, -35, 35, FULL_H + 1, 35),

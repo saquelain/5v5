@@ -95,19 +95,21 @@ Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a senso
 
 ## 7. Map: THE BLACKSITE (MVP)
 - Compact, about 70 × 70 m, on 2 levels. The longest sightline is 45 m.
-- **Zones** (each is a landmark): Security Checkpoint, Laboratory, Server Room, Reactor Chamber (2-level atrium, the map's centre), Medical Bay, Observation Deck (upper level), Maintenance Tunnels (low, loud metal floor, so running there leaves residuals).
+- **Zones** (each is a landmark): Security Checkpoint, Laboratory, Server Room, Reactor Chamber (2-level atrium, the map's centre), Medical Bay, Observation Deck (upper level), Maintenance Tunnels (low, loud metal floor; Vent Purge fills them with gas).
 - 4 squad spawns at the corners. 6 core sites. 3 extraction terminals.
 - Every important room has **3 or more entrances**, one of which is vertical or a tunnel.
 - Materials affect sound: metal grates are loud, carpet in Observation is quiet.
-- **Map events** (MVP, one per match at 3:00, drawn at random):
+- **Map events** (MVP, one per match at 3:00, drawn at random from five):
   - Power Failure: 20 s of emergency red lighting, flashlights auto-on.
   - Lockdown: 2 doors seal for 30 s.
   - Alarm Sweep: for 10 s, anyone *running* is pinged to everyone.
-  - *Built (B6b):* "at 3:00" = 3:00 left on the clock, with a 5 s warning banner. Power Failure: only your own flashlight lights the world; everyone else's shows as a beam (it gives them away); bots see 20 m. Lockdown: 2 of the 12 ground doors (3 per room: to the Reactor and to the two yards) seal; hatches and tunnel mouths never do, so every room stays reachable. Alarm Sweep: "running" = faster than walk speed + 0.3 m/s, checked once a second; a ping shows for 1.5 s. Playtests can force one with `?event=power|lockdown|alarm` (starts about 25 s in).
+  - **Core Surge** (B12): a bonus core appears on the Reactor floor for 30 s. Untouched by then, it fades; taken, it plays like any core (1 point) but nothing replaces it.
+  - **Vent Purge** (B12): hot gas fills the Maintenance Tunnels for 20 s: 15 damage a second to anyone inside. The 5 s warning is the time to get out; bots leave and stay out, and skip cores lying in the tunnels.
+  - *Built (B6b):* "at 3:00" = 3:00 left on the clock, with a 5 s warning banner. Power Failure: only your own flashlight lights the world; everyone else's shows as a beam (it gives them away); bots see 20 m. Lockdown: 2 of the 12 ground doors (3 per room: to the Reactor and to the two yards) seal; hatches and tunnel mouths never do, so every room stays reachable. Alarm Sweep: "running" = faster than walk speed + 0.3 m/s, checked once a second; a ping shows for 1.5 s. Playtests can force one with `?event=power|lockdown|alarm|surge|vent` (starts about 25 s in).
 - LATER maps: DEAD CITY, THE FREQUENCY.
 
-## 8. Mission conditions (LATER, Phase 3)
-One random condition per match: Comms Down (no minimap), Double Core (one core worth 2), Hot Terminal (extraction 2 s, terminals rotate every 45 s), Low Power (dim lighting all match).
+## 8. Mission conditions (removed)
+Removed 2026-12-23 by the user ("keep it simple"): no per-match rule changes. Variety comes from the map events (§7).
 
 ## 9. Gadgets
 Each player carries 1 gadget in MVP and 2 later. A gadget has charges and a cooldown.

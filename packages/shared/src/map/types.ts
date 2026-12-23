@@ -45,6 +45,10 @@ export interface GameMap {
   spawns: MapPoint[][];
   coreSites: MapPoint[];
   terminals: MapPoint[];
+  /** B12 Core Surge: where its bonus core appears (the map's centre). None = the event can't run here. */
+  surgeSite?: MapPoint;
+  /** B12 Vent Purge: the zone name it fills (it hurts anyone inside). */
+  ventZone?: string;
   lights: MapLight[];
   /** Doorways that can be sealed (B6b Lockdown): a box filling the opening, solid only while sealed. */
   doors: MapDoor[];
