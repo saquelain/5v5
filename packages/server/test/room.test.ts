@@ -26,6 +26,75 @@ function room(dev = false): { r: Room; join: (name: string, extra?: Partial<Extr
   };
 }
 
+describe("watch from the menu, then enter (B9a)", () => {
+  it("a watcher holds no seat and nobody can shoot them; their snapshots are a spectator's", () => {
+    const { r, join, step } = room();
+    const w = join("wendy", { watch: true });
+    step(3);
+    const welcome = w.last("welcome")!;
+    expect(welcome).toMatchObject({ id: 0, watching: true });
+    expect(welcome.token).toBeUndefined();
+    const players = [...r.world!.players.values()];
+    expect(players).toHaveLength(8);
+    expect(players.every((p) => p.isBot)).toBe(true); // all [BOT]: the menu reader isn't in the match
+    expect(r.humans).toBe(0);
+    expect(r.seatsFree).toBe(MAX_HUMANS);
+    const snap = w.last("snapshot")!;
+    expect(snap.players.every((p) => !p.own && !p.move)).toBe(true); // nobody's private part, no positions
+    expect(snap.bodies).toHaveLength(8); // every operative as an anonymous body (the menu backdrop)
+  });
+
+  it("enter takes a bot's seat in the same match; the bot count drops by one", () => {
+    const { r, join, step } = room();
+    const w = join("wendy", { watch: true });
+    step(5);
+    const tick = r.world!.tick;
+    r.message(w, { t: "enter" });
+    step();
+    const welcome = w.last("welcome")!;
+    expect(welcome).toMatchObject({ entered: true });
+    expect(welcome.id).toBeGreaterThan(0);
+    expect(typeof welcome.token).toBe("string");
+    expect(r.world!.tick).toBeGreaterThan(tick); // the same match, not a new one
+    const players = [...r.world!.players.values()];
+    expect(players).toHaveLength(8);
+    expect(players.filter((p) => !p.isBot).map((p) => p.name)).toEqual(["wendy"]);
+    expect(w.last("snapshot")!.players.find((p) => p.id === welcome.id)!.own).toBeDefined();
+    r.message(w, { t: "enter" }); // a second enter changes nothing
+    step();
+    expect([...r.world!.players.values()].filter((p) => !p.isBot)).toHaveLength(1);
+  });
+
+  it("watchers keep the room's match alive and get a new one when it ends with nobody seated", () => {
+    const { r, join, step } = room(true);
+    const w = join("wendy", { watch: true });
+    step(2);
+    const first = r.world;
+    r.message(w, { t: "dev", cmd: "holdBots", on: true }); // match-wide hooks work for a watcher (dev server)
+    step();
+    expect(r.world!.holdBots).toBe(true);
+    r.message(w, { t: "dev", cmd: "endMatch" });
+    step(3);
+    expect(r.world).not.toBe(first); // a fresh match, not the results screen
+    expect(r.world!.match!.over).toBe(false);
+    expect(w.got.filter((m) => m.t === "welcome" && m.watching)).toHaveLength(2);
+  });
+
+  it("a seated player's Play again keeps watchers watching", () => {
+    const { r, join, step } = room(true);
+    const a = join("alice");
+    const w = join("wendy", { watch: true });
+    step(2);
+    r.message(a, { t: "dev", cmd: "endMatch" });
+    step(3);
+    expect(r.world!.match!.over).toBe(true); // alice is seated: the results wait for Play again
+    r.message(a, { t: "join", name: "alice" });
+    step();
+    expect([...r.world!.players.values()].filter((p) => !p.isBot).map((p) => p.name)).toEqual(["alice"]);
+    expect(w.last("welcome")).toMatchObject({ id: 0, watching: true });
+  });
+});
+
 describe("online room (B7a)", () => {
   it("the first human starts an 8-player match; humans take bots' places, spread over squads", () => {
     const { r, join, step } = room();

@@ -64,6 +64,7 @@ describe("wire codec (B7a)", () => {
     expect(decodeClient(encode(input))).toEqual(input);
     const join: ClientMsg = { t: "join", name: "Operative" };
     expect(decodeClient(encode(join))).toEqual(join);
+    expect(decodeClient(encode({ t: "enter", extra: 1 } as never))).toEqual({ t: "enter" }); // B9a: the server must hear it
     expect(decodeClient(new Uint8Array([0xc1, 0xff, 0x00]))).toBeNull();
     expect(decodeClient(new Uint8Array([]))).toBeNull();
     expect(decodeClient(encode({ t: "evil" } as unknown as ClientMsg))).toBeNull();

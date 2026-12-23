@@ -24,6 +24,7 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 15000 });
   if (shot) await page.screenshot({ path: shot.replace(".png", "-menu.png") });
   await page.click(".overlay");
+  await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
   const start = await page.evaluate(() => window.__echo.state());
   await page.keyboard.down("KeyW");
   await page.waitForTimeout(1500);
@@ -110,6 +111,7 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 15000 });
   const overlayHard = await page.evaluate(() => document.querySelector(".overlay").textContent.includes("bots on HARD"));
   await page.click(".overlay");
+  await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
   await page.waitForTimeout(500);
   const c0 = await page.evaluate(() => window.__echo.combat());
   const roster = c0.players;

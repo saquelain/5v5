@@ -50,7 +50,9 @@ import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes, type Quality } from "./render/mapMesh";
 import { Atmosphere } from "./render/atmosphere";
 import { Post } from "./render/post";
-import { AutoQuality, initialQuality } from "./render/quality";
+import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
+import { bindingsFor, keyLabel, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
+import { SettingsPanel } from "./ui/settingsPanel";
 import { SHAKE, Shake } from "./render/shake";
 import { menuPose } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
@@ -77,7 +79,8 @@ const app = document.getElementById("app")!;
 const startQuality = initialQuality(new URLSearchParams(location.search));
 let quality: Quality = startQuality.quality;
 /** B16b: render-only screen shake (render/shake.ts); `?shake=0` turns it off. */
-const shake = new Shake(new URLSearchParams(location.search).get("shake") !== "0");
+const shakeOff = new URLSearchParams(location.search).get("shake") === "0"; // tests and screenshots: off whatever the settings say
+const shake = new Shake(!shakeOff);
 // High smooths edges in post (SMAA); the hardware MSAA is only worth it without post
 const renderer = new THREE.WebGLRenderer({ antialias: quality === "low", powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -168,8 +171,9 @@ const lampBase = points.map((p) => p.intensity);
 /** Colours of lamps past the 6 real point lights (no allocation per frame). */
 const lampColor = map.lights.map((l) => new THREE.Color(l.color));
 
-const BASE_FOV = 80;
-const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.05, 200);
+/** Vertical FOV at rest (B9a: from the settings' horizontal FOV at 16:9; 80° until they load). */
+let baseFov = 80;
+const camera = new THREE.PerspectiveCamera(baseFov, window.innerWidth / window.innerHeight, 0.05, 200);
 camera.rotation.order = "YXZ";
 scene.add(camera);
 
@@ -197,6 +201,7 @@ function setQuality(q: Quality): void {
     post = null;
   } else post ??= new Post(renderer, scene, camera, viewmodel.scene, viewmodel.camera);
   lampBase.splice(0, lampBase.length, ...points.map((p) => p.intensity));
+  settingsPanel?.setQuality(q);
 }
 const autoQuality = new AutoQuality(() => setQuality("low"), !startQuality.forced && quality === "high");
 const sfx = new Sfx();
@@ -217,7 +222,16 @@ let active = false;
 let menuCamOn = true;
 let menuT = 0;
 const menuStill = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+/**
+ * B9a: on the menu you only watch: no operative of yours is in the match, so nothing can kill you before you
+ * click. The first click sends `enter` and you take a [BOT]'s seat in your squad, fresh at the squad spawn.
+ */
+let watching = true;
 function enterGame(): void {
+  if (watching) {
+    watching = false;
+    transport.send({ t: "enter" });
+  }
   active = true;
   menuCamOn = false;
   hud.setMenuBackdrop(false, 0);
@@ -232,6 +246,46 @@ const matchHud = new MatchHud(hud.root, () => {
   enterGame();
 });
 const scoreboard = new Scoreboard(hud.root);
+
+// ---------------------------------------------------------------- B9a settings (game/settings.ts), applied live
+const store = ((): Storage | null => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null; // blocked in some embeds: settings still work for this visit
+  }
+})();
+function applySettings(s: Settings): void {
+  input.sensitivity = 0.0022 * s.sens;
+  input.invertY = s.invertY;
+  input.setBindings(bindingsFor(s.keys));
+  baseFov = verticalFov(s.fov);
+  sfx.setVolume(s.volume);
+  shake.enabled = s.shake && !shakeOff;
+  if (!shake.enabled) shake.trauma = 0;
+  hud.setCrosshairStyle(s);
+  hud.setKeyLabels((a) => (s.keys[a] ? keyLabel(s.keys[a]!) : ""));
+}
+let settingsPanel: SettingsPanel | null = null;
+settingsPanel = new SettingsPanel(
+  loadSettings(store),
+  quality,
+  (s) => {
+    applySettings(s);
+    saveSettings(store, s);
+  },
+  (q) => {
+    setQuality(q);
+    try {
+      store?.setItem(QUALITY.storageKey, q); // the same key the automatic drop writes (render/quality.ts)
+    } catch {
+      /* not remembered */
+    }
+  },
+  () => hud.settingsClosed(),
+);
+hud.mountSettings(settingsPanel);
+applySettings(settingsPanel.settings);
 const params = new URLSearchParams(location.search);
 const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
 /**
@@ -264,6 +318,7 @@ function join(): void {
   const token = seatToken();
   transport.send({
     t: "join",
+    ...(watching ? { watch: true } : {}),
     name: playerName,
     mode,
     bots: botLevel,
@@ -314,6 +369,8 @@ transport.onClose((reason) => {
 });
 let me: LocalPlayer | null = null;
 let myId = 0;
+/** A welcome came already: the next one (Play again, a watcher's new match, a resume) starts from a clean slate. */
+let welcomed = false;
 let lastServerTick = 0;
 let targets: TargetSnap[] = [];
 let hitsShown = 0;
@@ -372,7 +429,7 @@ transport.onMessage((msg: ServerMsg) => {
       hud.setRoom(roomPrivate ? `PRIVATE ROOM ${msg.room} · invite: ${invite.href}` : `QUICK PLAY · room ${msg.room}`);
     }
     if (msg.resumed) resumes++;
-    if (myId) {
+    if (welcomed && !msg.entered) {
       // a new match (Play again): forget the old one, the next snapshot sets everything up again
       me = null;
       mySnap = null;
@@ -388,7 +445,9 @@ transport.onMessage((msg: ServerMsg) => {
       killerKey = 0;
     }
     myId = msg.id;
-    if (!msg.resumed) matchesPlayed++;
+    if (myId) watching = false; // seated, or a seat given back on a reload (B8b): the click only resumes
+    welcomed = true;
+    if (!msg.resumed && !msg.watching) matchesPlayed++;
   } else if (msg.t === "pong") {
     const rtt = performance.now() - msg.t0;
     pingMs = pingMs === null ? rtt : pingMs + (rtt - pingMs) * PING.smooth;
@@ -416,7 +475,11 @@ transport.onMessage((msg: ServerMsg) => {
     // B7a check: only my own entry may carry a private part (counted for the online smoke test)
     if (msg.players.some((p) => p.own && p.id !== myId)) othersPrivate++;
     const found = players.find((p) => p.id === myId);
-    if (!found?.own || !found.move) return;
+    if (!found?.own || !found.move) {
+      // B9a watcher (the menu): every operative comes as an anonymous body; the menu camera shows them at work
+      if (!myId) operatives.sync(msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })), 0, -1, msg.tick);
+      return;
+    }
     const snap = found as MySnap;
     // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag; enemies are
     // anonymous bodies under their per-viewer key (B7b), real or not.
@@ -802,7 +865,7 @@ function frame(now: number): void {
   const zoom = 1 + (def.zoom - 1) * ads;
   input.sensScale = 1 / zoom;
   const sprinting = speed > PLAYER.speedRun + 0.5;
-  const targetFov = BASE_FOV / zoom + (sprinting ? 6 : 0);
+  const targetFov = baseFov / zoom + (sprinting ? 6 : 0);
   if (Math.abs(camera.fov - targetFov) > 0.01) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16);
     camera.updateProjectionMatrix();
@@ -815,7 +878,8 @@ function frame(now: number): void {
     camera.rotation.y += o.yaw;
     camera.rotation.z += o.roll;
   }
-  const menuShown = menuCamOn && !photoCam && !peek && hud.overlayShown;
+  // the menu camera also bridges the moment between the click and your operative's first snapshot (B9a)
+  const menuShown = !photoCam && !peek && ((menuCamOn && hud.overlayShown) || (!me && !match?.over));
   if (menuShown) {
     menuT += dt;
     const m = menuPose(menuT, menuStill);
@@ -1002,7 +1066,12 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
 
 // Test/debug hook for the headless smoke test (scripts/smoke.cjs). Read-only except the debug camera.
 (window as unknown as { __echo: unknown }).__echo = {
+  /** The match is on screen (B9a: from the menu too, where you only watch). */
   get ready() {
+    return me !== null || (welcomed && lastServerTick > 0);
+  },
+  /** B9a: you hold a seat and your operative is here (after the first click). */
+  get playing() {
     return me !== null;
   },
   /** B16b: combat effects in flight (tracers, particles, bursts, casings). */
@@ -1095,7 +1164,11 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   devMenuTime: (t: number) => {
     menuT = t;
   },
+  /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
+  settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
   menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
+  /** B9a: who holds a seat: my id (0 while watching from the menu), the humans in the roster and the bodies drawn. */
+  seat: () => ({ myId, watching, humans: players.filter((p) => !p.isBot).length, players: players.length, drawn: operatives.count }),
   devFxTime: (k: number) => {
     fxTimeScale = k;
   },
@@ -1149,7 +1222,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     ...((t: number) => ({ t, drawn: operatives.drawn(t) }))(performance.now()),
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
-  camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x }),
+  camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {
     peek = { x, y, z, yaw, pitch };

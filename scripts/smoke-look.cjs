@@ -19,6 +19,7 @@ const { chromium } = require("playwright");
     await page.goto(`${url}${sep}bots=easy&quality=${q}`);
     await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 60000 });
     await page.click(".overlay");
+    await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
     await page.evaluate(() => {
       window.__echo.devShield();
       window.__echo.devHoldBots(true);

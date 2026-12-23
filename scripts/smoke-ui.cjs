@@ -1,6 +1,6 @@
 // B16c UI smoke: the menu backdrop camera, the HUD's motion hooks and the results screen. Needs `npm run build` and a
 // preview on :4173 (cd packages/client && npx vite preview --port 4173). Runs on Low (headless draws High at ~2 fps).
-// Checks: before the first click the menu camera runs and the HUD hides; after it, the player's camera is back; a shot
+// Checks: B9a: on the menu you hold no seat (all [BOT]s, drawn) and the click seats you alive; before the first click the menu camera runs and the HUD hides; after it, the player's camera is back; a shot
 // kicks the ammo count; damage drops the bar at once while the pale chip waits and then drains to it; the death title
 // is built once (not rebuilt every countdown tick); the results screen shows. Usage: node scripts/smoke-ui.cjs [shot]
 const { chromium } = require("playwright");
@@ -19,11 +19,15 @@ const { chromium } = require("playwright");
   await page.waitForTimeout(600);
   const menu2 = await page.evaluate(() => ({ ...window.__echo.menu(), cam: window.__echo.camera() }));
   if (shot) await page.screenshot({ path: `${shot}-menu.png` });
-  // the player is already in the match behind the menu (noted on B9): keep them alive so their camera can be checked
-  await page.evaluate(() => window.__echo.devHoldBots(true)); // (no shield: it would outlast the damage check)
-  await page.waitForFunction(() => window.__echo.combat().me?.alive, null, { timeout: 20000 }).catch(() => {}); // dead on the menu: wait out the respawn
+  // B9a: on the menu you only watch: the bots fight freely for a while and you hold no seat, so nothing can hit you
+  await page.waitForTimeout(4000);
+  const watch = await page.evaluate(() => window.__echo.seat());
+  await page.evaluate(() => window.__echo.devHoldBots(true)); // keep the first seconds calm for the camera check (no shield: it would outlast the damage check)
   await page.click(".overlay");
+  await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
+  await page.waitForFunction(() => window.__echo.combat().me?.alive, null, { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(800);
+  const seated = await page.evaluate(() => ({ ...window.__echo.seat(), me: window.__echo.combat().me }));
   const played = await page.evaluate(() => ({ ...window.__echo.menu(), hudHidden: document.querySelector(".hud").classList.contains("menu"), cam: window.__echo.camera(), st: window.__echo.state() }));
   const camGap = Math.hypot(played.cam.x - played.st.x, played.cam.z - played.st.z);
   // a shot kicks the count
@@ -84,6 +88,9 @@ const { chromium } = require("playwright");
 
   const moved = (a, c) => Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z);
   const checks = {
+    // B9a: watching = no seat, an all-[BOT] match drawn behind the menu; the click takes a seat in squad 0, alive
+    menuWatch: watch.myId === 0 && watch.watching && watch.humans === 0 && watch.players === 8 && watch.drawn >= 6,
+    enterSeat: seated.myId > 0 && !seated.watching && seated.humans === 1 && seated.players === 8 && !!seated.me?.alive,
     menuCamera: menu.on && menu.hudHidden && moved(menu.cam, menu2.cam) > 5 && menu2.shot === 1,
     playerCamera: !played.on && !played.hudHidden && camGap < 0.3,
     ammoKick: tick.mag < 25 && tick.kicked && parseFloat(tick.fill) < 100,
@@ -92,7 +99,7 @@ const { chromium } = require("playwright");
     results: results.shown && results.cards >= 1 && results.rows === 8,
     noErrors: errors.length === 0,
   };
-  console.log(JSON.stringify({ menu, menu2: { shot: menu2.shot }, played: { on: played.on, hudHidden: played.hudHidden, camGap: +camGap.toFixed(2) }, tick, hit, drained, death, results, errors }, null, 2));
+  console.log(JSON.stringify({ watch, seated: { myId: seated.myId, humans: seated.humans, players: seated.players, alive: seated.me?.alive }, menu, menu2: { shot: menu2.shot }, played: { on: played.on, hudHidden: played.hudHidden, camGap: +camGap.toFixed(2) }, tick, hit, drained, death, results, errors }, null, 2));
   const failed = Object.keys(checks).filter((k) => !checks[k]);
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "UI SMOKE FAIL" : "UI SMOKE OK");

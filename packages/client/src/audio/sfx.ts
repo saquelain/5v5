@@ -58,6 +58,12 @@ export class Sfx {
   volume = 0.8;
   readonly stats: WorldSoundStats = { heard: 0, echoes: 0, culled: 0, capped: 0, occluded: 0, hrtf: 0, voices: 0 };
 
+  /** B9a: master volume from the settings (0..1); before the first click it is kept for unlock. */
+  setVolume(v: number): void {
+    this.volume = v;
+    if (this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
   /** Must be called from a user gesture (browser autoplay rules). */
   unlock(): void {
     if (!this.ctx) {

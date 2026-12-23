@@ -24,7 +24,14 @@ export type ClientMsg =
       room?: string;
       /** B7c lag simulator (?lag=&jitter=&loss=): the worker always takes it, the server only with ECHO_DEV=1. */
       lag?: { lag: number; jitter: number; loss: number };
+      /**
+       * B9a: watch the match from the menu without a seat: no operative of yours is in the World (bots can't
+       * shoot you while you read the menu) and snapshots come as to a spectator. `enter` takes the seat.
+       */
+      watch?: boolean;
     }
+  /** B9a: a watcher takes a seat: in place of a [BOT] in their squad (a dead one first, never a core carrier). */
+  | { t: "enter" }
   | { t: "input"; input: PlayerInput }
   /** B7c: round-trip time. The authority echoes `t0` (the client's clock) at once in a pong. */
   | { t: "ping"; t0: number }
@@ -188,6 +195,10 @@ export type ServerMsg =
       /** B8c (online): the room's code, and whether it is private (quick play never fills it). */
       room?: string;
       private?: boolean;
+      /** B9a: a watcher's welcome: `id` is 0, no seat and no token yet. */
+      watching?: boolean;
+      /** B9a: the watcher took a seat in the match they were watching (not a new match). */
+      entered?: boolean;
     }
   | { t: "pong"; t0: number }
   | {
@@ -315,5 +326,6 @@ export function decodeClient(buf: Uint8Array): ClientMsg | null {
     const t0 = (m as { t0?: unknown }).t0;
     return typeof t0 === "number" && Number.isFinite(t0) ? { t: "ping", t0 } : null; // nothing else rides along
   }
+  if (t === "enter") return { t: "enter" }; // B9a: nothing rides along
   return t === "join" || t === "input" || t === "dev" ? (m as ClientMsg) : null;
 }

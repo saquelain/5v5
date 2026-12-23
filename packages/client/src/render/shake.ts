@@ -20,7 +20,8 @@ export const SHAKE = {
 export class Shake {
   trauma = 0;
   private t = 0;
-  constructor(readonly enabled: boolean) {}
+  /** B9a: the settings turn it off and on at any time. */
+  constructor(public enabled: boolean) {}
 
   add(amount: number): void {
     if (this.enabled) this.trauma = Math.min(1, this.trauma + amount);

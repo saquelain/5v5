@@ -1,6 +1,6 @@
 import { BTN, BTN_ABILITY, BTN_COMBAT, BTN_INTERACT } from "@echo/shared";
 
-/** Default bindings (KeyboardEvent.code). Rebinding UI comes in B9. Ctrl is avoided: Ctrl+W closes the tab. */
+/** Default bindings (KeyboardEvent.code); B9a settings rebind the first key of each. Ctrl is avoided: Ctrl+W closes the tab. */
 export const BINDINGS = {
   forward: ["KeyW", "ArrowUp"],
   back: ["KeyS", "ArrowDown"],
@@ -21,12 +21,17 @@ export const BINDINGS = {
   debug: ["F3"],
 } as const;
 
-type Action = keyof typeof BINDINGS;
+export type Action = keyof typeof BINDINGS;
 
 export class Input {
   yaw = 0;
   pitch = 0;
-  sensitivity = 0.0022; // radians per pixel
+  sensitivity = 0.0022; // radians per pixel (B9a: base × the settings multiplier)
+  /** B9a setting: mouse up looks down. */
+  invertY = false;
+  /** The keys each action answers to (B9a: settings can rebind them). */
+  private binds: Record<Action, readonly string[]> = BINDINGS;
+  private allCodes = new Set<string>(Object.values(BINDINGS).flat());
   /** Multiplier while aiming (set from the zoom each frame), so ADS doesn't feel twitchy. */
   sensScale = 1;
   locked = false;
@@ -46,7 +51,7 @@ export class Input {
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", (e) => {
-      if (isBound(e.code)) e.preventDefault();
+      if (this.allCodes.has(e.code)) e.preventDefault();
       if (!this.down.has(e.code)) {
         this.pressedOnce.add(e.code);
         this.tapLatch.add(e.code);
@@ -64,7 +69,7 @@ export class Input {
       // no human moves >400 px in a single event, so drop it rather than snap the view.
       if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
       this.yaw -= e.movementX * this.sensitivity * this.sensScale;
-      this.pitch -= e.movementY * this.sensitivity * this.sensScale;
+      this.pitch -= (this.invertY ? -1 : 1) * e.movementY * this.sensitivity * this.sensScale;
       this.lookDX += e.movementX;
       this.lookDY += e.movementY;
       const lim = Math.PI / 2 - 0.01;
@@ -112,18 +117,24 @@ export class Input {
     }
   }
 
+  /** B9a: new key bindings (settings); a key held now is let go, so nothing sticks on. */
+  setBindings(b: Record<Action, readonly string[]>): void {
+    this.binds = b;
+    this.allCodes = new Set(Object.values(b).flat());
+    this.down.clear();
+  }
+
   held(a: Action): boolean {
-    return BINDINGS[a].some((c) => this.down.has(c));
+    return this.binds[a].some((c) => this.down.has(c));
   }
 
   private heldOrTapped(a: Action): boolean {
-    return BINDINGS[a].some((c) => this.down.has(c) || this.tapLatch.has(c));
+    return this.binds[a].some((c) => this.down.has(c) || this.tapLatch.has(c));
   }
 
   /** True once per key press. */
   pressed(a: Action): boolean {
-    const hit = BINDINGS[a].some((c) => this.pressedOnce.has(c));
-    return hit;
+    return this.binds[a].some((c) => this.pressedOnce.has(c));
   }
 
   endFrame(): void {
@@ -159,7 +170,3 @@ export class Input {
   }
 }
 
-const ALL_CODES = new Set<string>(Object.values(BINDINGS).flat());
-function isBound(code: string): boolean {
-  return ALL_CODES.has(code);
-}

@@ -84,6 +84,11 @@ function nameTag(text: string, color: number): THREE.Sprite {
  */
 export class OperativeView {
   private readonly ops = new Map<number, Op>();
+
+  /** Bodies drawn now (test hook). */
+  get count(): number {
+    return this.ops.size;
+  }
   /** Power Failure: everyone's flashlight is on. */
   beams = false;
   /** Render tick for a frame time (B7c): set by main.ts from the snapshot clock. */

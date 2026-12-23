@@ -9,6 +9,7 @@ import {
   cleanName,
   fillWithBots,
   handToRosterBot,
+  seatHuman,
   sanitizeInput,
   LagQueue,
   ServerEncoder,
@@ -43,6 +44,8 @@ interface Member {
   lagOut?: LagQueue<Uint8Array>;
   /** B8b: the token this seat can be taken back with (a new one with every welcome). */
   token: string;
+  /** B9a: on the menu: gets spectator snapshots, holds no seat (id 0) until it sends `enter`. */
+  watching: boolean;
 }
 
 /** B8b: a seat whose connection dropped, held for RECONNECT.holdMs. Its operative stands idle in the World. */
@@ -130,6 +133,11 @@ export class Room {
     return [...this.members.values()].filter((m) => m.id).length;
   }
 
+  /** B9a: connections watching from the menu (no seat). They keep the match running. */
+  get watchers(): number {
+    return [...this.members.values()].filter((m) => m.watching).length;
+  }
+
   /** Seats held for a dropped player (B8b). */
   get away(): number {
     return this.held.size;
@@ -142,7 +150,7 @@ export class Room {
       conn.close(4001, "room full");
       return;
     }
-    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "" });
+    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "", watching: false });
   }
 
   disconnect(conn: Conn): void {
@@ -166,7 +174,10 @@ export class Room {
       this.held.delete(token);
       handToRosterBot(w, h.id, this.level);
     }
-    if (this.humans === 0 && this.held.size === 0) this.world = null; // the next join starts a fresh match
+    if (this.humans === 0 && this.held.size === 0) {
+      if (this.watchers === 0) this.world = null; // the next join starts a fresh match
+      else if (w.match?.over) this.start(); // B9a: nobody seated to press Play again: the watchers get a new match
+    }
   }
 
   message(conn: Conn, msg: ClientMsg): void {
@@ -202,11 +213,14 @@ export class Room {
           return;
         }
         m.name = cleanName(msg.name);
+        m.watching = msg.watch === true;
         if (!this.world) {
           // the first human sets the room up (difficulty; a forced event only on a dev server)
           this.level = (["easy", "normal", "hard"] as const).find((l) => l === msg.bots) ?? this.opts.bots;
           this.event = this.opts.dev ? MAP_EVENT_KINDS.find((k) => k === msg.event) : undefined;
-          this.start();
+          this.start(); // seats m, or welcomes it as a watcher
+        } else if (m.watching) {
+          this.watchWelcome(m);
         } else {
           this.place(m);
         }
@@ -215,13 +229,23 @@ export class Room {
       }
       return;
     }
+    if (msg.t === "enter") {
+      if (!m.watching || !this.world) return;
+      if (this.humans + this.held.size >= MAX_HUMANS) {
+        m.conn.close(4001, "room full"); // filled up while they read the menu
+        return;
+      }
+      m.watching = false;
+      this.place(m, undefined, true);
+      return;
+    }
+    if (msg.t === "dev" && this.opts.dev && this.world) this.dev(m.id, msg);
     if (!m.id || !this.world) return;
     if (msg.t === "input") {
       const input = sanitizeInput(msg.input);
       if (input) this.world.queueInput(m.id, input);
       return;
     }
-    if (msg.t === "dev" && this.opts.dev) this.dev(m.id, msg);
   }
 
   /** B8b: a returning player takes their seat back: same operative, a fresh view and codec state, a new token. */
@@ -240,7 +264,7 @@ export class Room {
     return true;
   }
 
-  private welcome(m: Member, resumed: boolean): void {
+  private welcome(m: Member, resumed: boolean, entered = false): void {
     const w = this.world!;
     m.token = randomBytes(16).toString("hex");
     this.sendTo(m, {
@@ -252,6 +276,22 @@ export class Room {
       ...(this.code ? { room: this.code } : {}),
       ...(this.isPrivate ? { private: true } : {}),
       ...(resumed ? { resumed } : {}),
+      ...(entered ? { entered } : {}),
+    });
+  }
+
+  /** B9a: a watcher's welcome (every new match sends one): no seat, so no token; a fresh view of the match. */
+  private watchWelcome(m: Member): void {
+    const w = this.world!;
+    m.view = new ViewState();
+    this.sendTo(m, {
+      t: "welcome",
+      id: 0,
+      tick: w.tick,
+      mapName: w.map.name,
+      watching: true,
+      ...(this.code ? { room: this.code } : {}),
+      ...(this.isPrivate ? { private: true } : {}),
     });
   }
 
@@ -260,35 +300,35 @@ export class Room {
     this.held.clear(); // a dropped player comes back to the new match as a new seat
     const seed = this.opts.seed ? this.opts.seed() : Math.floor(Math.random() * 1e9);
     this.world = new World(BLACKSITE, { match: true, seed, ...(this.event ? { event: this.event } : {}) });
-    const joined = [...this.members.values()].filter((x) => x.name);
+    const joined = [...this.members.values()].filter((x) => x.name && !x.watching);
     for (const x of joined) x.id = 0;
     for (const x of joined) this.place(x, x.squad >= 0 ? x.squad : undefined);
     fillWithBots(this.world, this.level);
+    for (const x of this.members.values()) if (x.watching) this.watchWelcome(x);
     this.acc = 0;
     this.last = -1; // the clock starts at the next pump, in the caller's time base
   }
 
   /** Put a human in: their old squad, or the one with the fewest humans; a bot there makes room. */
-  private place(m: Member, squad?: number): void {
+  private place(m: Member, squad?: number, entered = false): void {
     const w = this.world!;
     const humansIn = (s: number): number =>
       [...this.members.values()].filter((x) => x.id && x.squad === s).length + [...this.held.values()].filter((h) => h.squad === s).length;
     let sq = squad ?? 0;
     if (squad === undefined) for (let s = 1; s < SQUADS; s++) if (humansIn(s) < humansIn(sq)) sq = s;
-    // B8b: take a dead bot's place first, then one that isn't carrying a core (removing a carrier drops it)
-    const bots = [...w.players.values()].filter((p) => p.isBot && p.squad === sq);
-    const rank = (p: (typeof bots)[number]): number => (!p.alive ? 0 : w.match?.carried(p) ? 2 : 1);
-    const bot = bots.sort((a, b) => rank(a) - rank(b))[0];
-    if (bot) w.removePlayer(bot.id);
-    const p = w.addPlayer(m.name, sq);
+    const p = seatHuman(w, m.name, sq); // B8b: a dead bot's place first, never a carrier's if another will do
     m.id = p.id;
     m.view = new ViewState();
     m.squad = sq;
-    this.welcome(m, false);
+    this.welcome(m, false, entered);
   }
 
   private dev(id: number, msg: Extract<ClientMsg, { t: "dev" }>): void {
     const w = this.world!;
+    // match-wide hooks work for a watcher too (B9a: tests hold the bots before entering)
+    if (msg.cmd === "holdBots") w.holdBots = msg.on === true;
+    else if (msg.cmd === "event") w.match?.forceEvent(msg.kind, 1);
+    else if (msg.cmd === "endMatch" && w.match) w.match.timeLeft = 0;
     const p = w.players.get(id);
     if (!p) return;
     if (msg.cmd === "die") {
@@ -296,9 +336,6 @@ export class Room {
       w.damagePlayer(p, 9999, null, null, false);
     } else if (msg.cmd === "teleport") Object.assign(p.move, { x: msg.x, y: msg.y, z: msg.z, vx: 0, vy: 0, vz: 0 });
     else if (msg.cmd === "shield") p.protectT = 600;
-    else if (msg.cmd === "holdBots") w.holdBots = msg.on === true;
-    else if (msg.cmd === "event") w.match?.forceEvent(msg.kind, 1);
-    else if (msg.cmd === "endMatch" && w.match) w.match.timeLeft = 0;
   }
 
   private sendTo(m: Member, msg: ServerMsg): number {
@@ -336,7 +373,8 @@ export class Room {
       }
       w.step();
       const events = w.drainEvents();
-      for (const m of this.members.values()) if (m.id) this.lastSnapshotBytes = this.sendTo(m, snapshotFor(w, m.id, events, m.view)) || this.lastSnapshotBytes;
+      // B9a: watchers get the spectator's view (viewer 0: every operative an anonymous body, no sounds)
+      for (const m of this.members.values()) if (m.id || m.watching) this.lastSnapshotBytes = this.sendTo(m, snapshotFor(w, m.id, events, m.view)) || this.lastSnapshotBytes;
     }
   }
 }

@@ -34,6 +34,19 @@ export function fillWithBots(world: World, level: BotLevel): void {
   }
 }
 
+/**
+ * Seat a human in a squad (B8b rule, shared by the server and, B9a, the offline worker): a [BOT] there makes
+ * room, a dead one first, then one not carrying a core (removing a carrier would drop it). The human starts at
+ * the squad's spawn, protected, like any new operative.
+ */
+export function seatHuman(world: World, name: string, squad: number): SimPlayer {
+  const bots = [...world.players.values()].filter((p) => p.isBot && p.squad === squad);
+  const rank = (p: SimPlayer): number => (!p.alive ? 0 : world.match?.carried(p) ? 2 : 1);
+  const bot = bots.sort((a, b) => rank(a) - rank(b))[0];
+  if (bot) world.removePlayer(bot.id);
+  return world.addPlayer(name, squad);
+}
+
 /** Display names for humans: printable, at most 16 characters, and never posing as a bot. */
 export function cleanName(raw: unknown): string {
   const s = (typeof raw === "string" ? raw : "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/\[\s*bot\s*\]/gi, "").trim().slice(0, 16);

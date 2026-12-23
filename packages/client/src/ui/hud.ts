@@ -1,3 +1,6 @@
+import type { Action } from "../input/input";
+import type { Settings } from "../game/settings";
+import { applyCrosshair } from "./settingsPanel";
 /** Plain-DOM HUD (no framework: small download, fast). */
 export class Hud {
   readonly root: HTMLDivElement;
@@ -48,29 +51,22 @@ export class Hud {
     this.netwarn.hidden = true;
     this.overlay = el("div", "overlay");
     // B16c: a left-hand panel over the live backdrop (render/menuCam.ts); the keys as a two-column card grid
-    const key = (k: string, what: string): string => `<div><b>${k}</b><span>${what}</span></div>`;
     this.overlay.innerHTML = `
       <div class="mfade"></div>
       <div class="panel">
         <div class="kicker">THE BLACKSITE <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
-        <button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button>
-        <div class="keys">
-          <div class="kh">MOVE</div>
-          ${key("WASD", "move")}${key("Shift", "sprint")}${key("Space", "jump")}${key("C", "crouch")}${key("Z", "walk, silent")}${key("Mouse", "look")}
-          <div class="kh">FIGHT</div>
-          ${key("LMB", "fire")}${key("RMB", "aim")}${key("R", "reload")}${key("1 2 / wheel", "switch")}${key("T", "swap primary")}${key("E", "take core")}
-          <div class="kh echo">ECHO</div>
-          ${key("Q", "Phantom: replays your last 6 s")}${key("F", "Scan: reveals echoes and phantoms, 20 m")}
-          <div class="kh">MORE</div>
-          ${key("Tab", "scoreboard")}${key("Esc", "pause")}
-        </div>
+        <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button></div>
+        <div class="keys">${keysHtml(() => "")}</div>
         <div class="room" hidden></div>
         <div class="alert" hidden></div>
         <details class="how"><summary>HOW TO PLAY</summary><div class="build"></div></details>
       </div>`;
-    this.overlay.addEventListener("click", onPlay);
+    // B9a: while the settings are open, a click on the backdrop doesn't start the game
+    this.overlay.addEventListener("click", () => {
+      if (!this.overlay.classList.contains("setopen")) onPlay();
+    });
     // B8c: selecting the invite link must not start the game
     this.overlay.querySelector(".room")!.addEventListener("click", (e) => e.stopPropagation());
     this.overlay.querySelector(".how")!.addEventListener("click", (e) => e.stopPropagation()); // B16c: reading the rules isn't a click to play
@@ -83,6 +79,34 @@ export class Hud {
     this.overlay.hidden = !show;
     this.overlay.classList.toggle("paused", paused);
     this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : "ENTER THE BLACKSITE";
+  }
+
+  /** B9a: the settings panel lives in the overlay; its button opens it in place of the menu panel. */
+  mountSettings(panel: { el: HTMLElement; open: () => void }): void {
+    this.overlay.append(panel.el);
+    this.overlay.querySelector(".setbtn")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.overlay.classList.add("setopen");
+      panel.open();
+    });
+  }
+
+  settingsClosed(): void {
+    this.overlay.classList.remove("setopen");
+  }
+
+  get settingsOpen(): boolean {
+    return this.overlay.classList.contains("setopen");
+  }
+
+  /** B9a: the menu's key card shows the player's own bindings. */
+  setKeyLabels(label: (a: Action) => string): void {
+    this.overlay.querySelector(".keys")!.innerHTML = keysHtml(label);
+  }
+
+  /** B9a: crosshair colour, size and opacity from the settings. */
+  setCrosshairStyle(s: Settings): void {
+    applyCrosshair(this.cross, s);
   }
 
   get overlayShown(): boolean {
@@ -317,6 +341,23 @@ export class Hud {
   setDebug(text: string): void {
     if (this.debugVisible) this.debug.textContent = text;
   }
+}
+
+/** The menu's key card (B16c layout); `label` gives a rebound key's name, "" for the default. */
+function keysHtml(label: (a: Action) => string): string {
+  const key = (k: string, what: string): string => `<div><b>${k}</b><span>${what}</span></div>`;
+  const k = (a: Action, d: string): string => label(a) || d;
+  const move = (["forward", "left", "back", "right"] as const).map((a) => label(a));
+  const wasd = move.every((m) => m === "") ? "WASD" : move.map((m, i) => m || "WASD"[i]).join("");
+  return `
+          <div class="kh">MOVE</div>
+          ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
+          <div class="kh">FIGHT</div>
+          ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary")}${key(k("interact", "E"), "take core")}
+          <div class="kh echo">ECHO</div>
+          ${key(k("phantom", "Q"), "Phantom: replays your last 6 s")}${key(k("scan", "F"), "Scan: reveals echoes and phantoms, 20 m")}
+          <div class="kh">MORE</div>
+          ${key(k("scoreboard", "Tab"), "scoreboard")}${key("Esc", "pause")}`;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLElementTagNameMap[K] {

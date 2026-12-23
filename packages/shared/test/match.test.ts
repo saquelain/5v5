@@ -277,3 +277,27 @@ describe("bots play BLACKSITE (B6a)", () => {
     }
   }, 60000);
 });
+
+describe("seatHuman (B8b rule, B9a shared)", () => {
+  it("takes a dead bot's place first, never a carrier's when another will do", async () => {
+    const { World, BLACKSITE, fillWithBots, seatHuman } = await import("../src/index.js");
+    const w = new World(BLACKSITE, { match: true, seed: 3 });
+    fillWithBots(w, "normal");
+    const [a, b] = [...w.players.values()].filter((p) => p.squad === 1);
+    b!.alive = false;
+    const h = seatHuman(w, "hana", 1);
+    expect(w.players.has(b!.id)).toBe(false);
+    expect(w.players.has(a!.id)).toBe(true);
+    expect(h.isBot).toBe(false);
+    expect(h.squad).toBe(1);
+    expect(w.players.size).toBe(8);
+    // squad 2: one bot carries a core, the other doesn't: the carrier stays
+    const [c, d] = [...w.players.values()].filter((p) => p.squad === 2);
+    const core = w.match!.cores[0]!;
+    core.state = "carried";
+    core.carrier = c!.id;
+    seatHuman(w, "ivo", 2);
+    expect(w.players.has(c!.id)).toBe(true);
+    expect(w.players.has(d!.id)).toBe(false);
+  });
+});
