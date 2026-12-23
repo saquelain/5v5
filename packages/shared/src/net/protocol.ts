@@ -1,5 +1,5 @@
 import { Packr, Unpackr } from "msgpackr";
-import type { BotLevel, BotStyle, MapEventKind } from "../constants.js";
+import { cleanCharacter, type BotLevel, type BotStyle, type CharacterId, type MapEventKind } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
@@ -29,9 +29,13 @@ export type ClientMsg =
        * shoot you while you read the menu) and snapshots come as to a spectator. `enter` takes the seat.
        */
       watch?: boolean;
+      /** B10a: the character to play (untrusted: cleaned to a known id). */
+      character?: CharacterId;
     }
   /** B9a: a watcher takes a seat: in place of a [BOT] in their squad (a dead one first, never a core carrier). */
-  | { t: "enter" }
+  | { t: "enter"; character?: CharacterId }
+  /** B10a: pick a character: from the next life, or at once if still spawn-protected. */
+  | { t: "char"; character: CharacterId }
   | { t: "input"; input: PlayerInput }
   /** B7c: round-trip time. The authority echoes `t0` (the client's clock) at once in a pong. */
   | { t: "ping"; t0: number }
@@ -82,6 +86,10 @@ export interface OwnSnap {
   scanCharges: number;
   scanRecharge: number;
   scanT: number;
+  /** B10a: whose kit (labels the Q and F slots), Silent Run left, and whether Q now peels the Long Phantom. */
+  character: CharacterId;
+  silentT: number;
+  peelable: boolean;
   /** Seconds E has been held on a core (B6a pickup bar), 0 = not picking up. */
   pickupT: number;
   gun: GunState;
@@ -164,6 +172,9 @@ export function snapPlayer(p: SimPlayer, match: Match | null = null, own = false
       scanCharges: p.abil.scanCharges,
       scanRecharge: p.abil.scanRecharge,
       scanT: p.abil.scanT,
+      character: p.abil.character,
+      silentT: p.abil.silentT,
+      peelable: p.abil.peelable !== 0,
       pickupT: match?.pickup.get(p.id)?.t ?? 0,
       gun: p.gun,
     };
@@ -326,6 +337,12 @@ export function decodeClient(buf: Uint8Array): ClientMsg | null {
     const t0 = (m as { t0?: unknown }).t0;
     return typeof t0 === "number" && Number.isFinite(t0) ? { t: "ping", t0 } : null; // nothing else rides along
   }
-  if (t === "enter") return { t: "enter" }; // B9a: nothing rides along
-  return t === "join" || t === "input" || t === "dev" ? (m as ClientMsg) : null;
+  // B10a: a character rides along only if sent, and is always cleaned to a known id
+  const raw = (m as { character?: unknown }).character;
+  const character = cleanCharacter(raw);
+  const withChar = raw === undefined ? {} : { character };
+  if (t === "enter") return { t: "enter", ...withChar }; // B9a: nothing else rides along
+  if (t === "char") return { t: "char", character };
+  if (t === "join") return { ...(m as ClientMsg & { t: "join" }), ...withChar };
+  return t === "input" || t === "dev" ? (m as ClientMsg) : null;
 }

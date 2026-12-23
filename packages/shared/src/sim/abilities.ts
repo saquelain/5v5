@@ -1,4 +1,4 @@
-import { PHANTOM, SCAN, TICK_RATE, type SoundKind, type WeaponId } from "../constants.js";
+import { CHARACTERS, GHOST, PHANTOM, SCAN, SPECTRE, TICK_RATE, WRAITH, type CharacterId, type SoundKind, type WeaponId } from "../constants.js";
 
 /** A sound made during one tick, kept so a phantom can make it again (GDD §4.2: "movement and gunshots"). */
 export interface RecordedSound {
@@ -59,13 +59,20 @@ export const PHANTOM_SAMPLES = PHANTOM.seconds * TICK_RATE;
 
 /** Per-player ability state. */
 export interface Abilities {
+  /** B10a: whose kit this is (the Q and F slots follow from it). */
+  character: CharacterId;
   phantomCharges: number;
   /** Seconds until the next phantom charge (0 when full). */
   phantomRecharge: number;
+  /** The F slot's charges and recharge: Scan Pulse, Wide Scan or (WRAITH) Silent Run. */
   scanCharges: number;
   scanRecharge: number;
   /** Seconds of Scan Pulse left (0 = not scanning). */
   scanT: number;
+  /** B10a WRAITH: seconds of Silent Run left (0 = off). */
+  silentT: number;
+  /** B10a GHOST: the id of your Long Phantom that can still peel away (0 = none). */
+  peelable: number;
   /** Buttons of the last applied input, for press edges. */
   prevButtons: number;
   history: RingBuffer<PoseSample>;
@@ -73,15 +80,34 @@ export interface Abilities {
   tickSounds: RecordedSound[];
 }
 
-export function newAbilities(): Abilities {
+/** Seconds of history a character's phantom replays. */
+export function phantomSeconds(c: CharacterId): number {
+  return CHARACTERS[c].q === "longPhantom" ? GHOST.seconds : PHANTOM.seconds;
+}
+
+/** The F slot's charges and recharge time. */
+export function fSlot(c: CharacterId): { charges: number; recharge: number } {
+  return CHARACTERS[c].f === "silentRun" ? WRAITH : SCAN;
+}
+
+/** Scan Pulse radius for a character (SPECTRE's is wider; WRAITH has none). */
+export function scanRadius(c: CharacterId): number {
+  const f = CHARACTERS[c].f;
+  return f === "wideScan" ? SPECTRE.radius : f === "scan" ? SCAN.radius : 0;
+}
+
+export function newAbilities(character: CharacterId = "operative"): Abilities {
   return {
+    character,
     phantomCharges: PHANTOM.charges,
     phantomRecharge: 0,
-    scanCharges: SCAN.charges,
+    scanCharges: fSlot(character).charges,
     scanRecharge: 0,
     scanT: 0,
+    silentT: 0,
+    peelable: 0,
     prevButtons: 0,
-    history: new RingBuffer<PoseSample>(PHANTOM_SAMPLES),
+    history: new RingBuffer<PoseSample>(phantomSeconds(character) * TICK_RATE),
     tickSounds: [],
   };
 }
@@ -99,8 +125,10 @@ function refill(charges: number, recharge: number, max: number, time: number, dt
 
 export function stepAbilities(a: Abilities, dt: number): void {
   [a.phantomCharges, a.phantomRecharge] = refill(a.phantomCharges, a.phantomRecharge, PHANTOM.charges, PHANTOM.recharge, dt);
-  [a.scanCharges, a.scanRecharge] = refill(a.scanCharges, a.scanRecharge, SCAN.charges, SCAN.recharge, dt);
+  const f = fSlot(a.character);
+  [a.scanCharges, a.scanRecharge] = refill(a.scanCharges, a.scanRecharge, f.charges, f.recharge, dt);
   a.scanT = Math.max(0, a.scanT - dt);
+  a.silentT = Math.max(0, a.silentT - dt);
 }
 
 /** Spend a phantom charge; the recharge timer starts if it wasn't running. */
@@ -111,11 +139,14 @@ export function usePhantomCharge(a: Abilities): boolean {
   return true;
 }
 
+/** Spend the F slot: a Scan Pulse (SCAN.duration) or, for WRAITH, Silent Run (WRAITH.duration). */
 export function useScanCharge(a: Abilities): boolean {
   if (a.scanCharges <= 0) return false;
-  if (a.scanCharges === SCAN.charges) a.scanRecharge = SCAN.recharge;
+  const f = fSlot(a.character);
+  if (a.scanCharges === f.charges) a.scanRecharge = f.recharge;
   a.scanCharges--;
-  a.scanT = SCAN.duration;
+  if (CHARACTERS[a.character].f === "silentRun") a.silentT = WRAITH.duration;
+  else a.scanT = SCAN.duration;
   return true;
 }
 
@@ -130,6 +161,11 @@ export interface Phantom {
   samples: PoseSample[];
   /** Index of the sample shown this tick. */
   i: number;
+  /**
+   * B10a GHOST: peeled away from the recorded path: from here on it is driven by the movement code, walking
+   * straight on (steps and all) until its samples would have run out. Never sent: enemies can't tell.
+   */
+  peel?: { move: import("./movement.js").MoveState; steps: import("./sound.js").StepTracker; seq: number };
   alive: true;
   move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean };
 }

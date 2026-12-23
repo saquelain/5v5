@@ -61,7 +61,7 @@ const { chromium } = require("playwright");
   const closed = await page.evaluate(() => ({ shown: !document.querySelector(".settings").hidden, panel: getComputedStyle(document.querySelector(".overlay .panel")).display !== "none" }));
 
   // play: the FOV and the rebound key in the game
-  await page.click(".overlay");
+  await page.click(".overlay", { position: { x: 1100, y: 400 } });
   await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate(() => window.__echo.devHoldBots(true));
   await page.waitForTimeout(2500); // spawn protection fades, the camera settles at its FOV

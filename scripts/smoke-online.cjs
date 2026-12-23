@@ -54,9 +54,9 @@ const path = require("node:path");
     };
     const A = await open("Alice");
     const B = await open("Bob");
-    await A.page.click(".overlay");
+    await A.page.click(".play");
     await A.page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
-    await B.page.click(".overlay");
+    await B.page.click(".play");
     await B.page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
     await B.page.waitForTimeout(800);
     const netA = await A.page.evaluate(() => window.__echo.net());
@@ -307,7 +307,7 @@ const path = require("node:path");
     const roomOn = (pg) =>
       pg
         .waitForFunction(() => window.__echo.net().room !== "", null, { timeout: 15000 })
-        .then(() => pg.click(".overlay"))
+        .then(() => pg.click(".play"))
         .then(() => pg.waitForFunction(() => window.__echo.net().myId > 0, null, { timeout: 15000 }))
         .then(() => pg.evaluate(() => window.__echo.net()))
         .catch(() => null);

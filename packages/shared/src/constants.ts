@@ -303,6 +303,44 @@ export const SCAN = {
   mergeDist: 1,
 };
 
+// ---------------------------------------------------------------- B10a characters (GDD §6)
+/**
+ * Each character keeps one shared tool and puts its signature in the other slot (the user's choice, 2026-12-23).
+ * OPERATIVE is the standard kit (Phantom + Scan Pulse): the default, and what training uses.
+ */
+export type CharacterId = "operative" | "ghost" | "spectre" | "wraith";
+export const CHARACTER_IDS: readonly CharacterId[] = ["operative", "ghost", "spectre", "wraith"];
+export type QAbility = "phantom" | "longPhantom";
+export type FAbility = "scan" | "wideScan" | "silentRun";
+export const CHARACTERS: Record<CharacterId, { name: string; role: string; q: QAbility; f: FAbility; blurb: string }> = {
+  operative: { name: "OPERATIVE", role: "standard", q: "phantom", f: "scan", blurb: "Phantom and Scan Pulse." },
+  ghost: { name: "GHOST", role: "deceiver", q: "longPhantom", f: "scan", blurb: "Long Phantom: 9 s, and Q again makes it peel away from your path." },
+  spectre: { name: "SPECTRE", role: "tracker", q: "phantom", f: "wideScan", blurb: "Wide Scan: 30 m, and its echo marks stay until each echo plays." },
+  wraith: { name: "WRAITH", role: "infiltrator", q: "phantom", f: "silentRun", blurb: "Silent Run: 5 s of running with no footsteps and no echoes. No Scan." },
+};
+export const GHOST = {
+  seconds: 9, // Long Phantom: history replayed (270 samples)
+};
+export const SPECTRE = {
+  radius: 30, // m (Scan Pulse: 20)
+};
+export const WRAITH = {
+  duration: 5, // s of silent running
+  charges: 1,
+  recharge: 35, // s
+};
+/**
+ * A bot's character follows its personality (B10a): the chaotic one deceives, the patient one tracks, the
+ * opportunist flanks. The rest keep the standard kit, so every match still shows plain Phantom and Scan too.
+ */
+export function botCharacter(style: BotStyle): CharacterId {
+  return style === "chaotic" ? "ghost" : style === "patient" ? "spectre" : style === "opportunist" ? "wraith" : "operative";
+}
+/** Clean an untrusted character id (join messages, URL): anything else is the standard kit. */
+export function cleanCharacter(v: unknown): CharacterId {
+  return CHARACTER_IDS.find((c) => c === v) ?? "operative";
+}
+
 // ---------------------------------------------------------------- B6a BLACKSITE mode (GDD §2, §3)
 /**
  * Match score and awards (B6c, GDD §3). One score per player: it sorts the Tab scoreboard and picks the MVP.

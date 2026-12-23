@@ -374,3 +374,25 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .play { flex: none; }
 .play .pl { white-space: nowrap; }
 .setbtn, .trainbtn { padding: 0 14px; letter-spacing: 0.22em; min-height: 48px; }
+/* B10a: character select (menu and pause). Text cards until the operative models come (B10b). */
+.chars { margin: 18px 0 6px; max-width: 620px; }
+.hud.training .chars { display: none; }
+.chd { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; letter-spacing: 0.3em; color: var(--dim, #8a97a8); margin-bottom: 8px; }
+.chd em { font-style: normal; color: #ffc35a; letter-spacing: 0.16em; }
+.chl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ch { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; min-height: 92px; text-align: left; cursor: pointer;
+  background: rgba(10, 14, 20, 0.72); border: 1px solid rgba(140, 160, 190, 0.22); color: #c9d3df; font: inherit; transition: border-color .15s, background .15s, transform .15s; }
+.ch:hover { border-color: rgba(64, 240, 220, 0.55); transform: translateY(-1px); }
+.ch.on { border-color: #40f0dc; background: rgba(64, 240, 220, 0.1); box-shadow: inset 0 -2px 0 #40f0dc; }
+.ch .cn { font-weight: 800; font-size: 15px; letter-spacing: 0.14em; color: #eef3f8; }
+.ch .cr { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; color: #8a97a8; margin-bottom: 4px; }
+.ch span b { display: inline-block; min-width: 14px; font-size: 10px; color: #8a97a8; }
+.ch span { font-size: 11px; letter-spacing: 0.08em; }
+.ch .sig { color: #40f0dc; }
+.chb { margin-top: 8px; font-size: 13px; color: #aeb9c6; min-height: 1.3em; }
+/* B10a: the menu sits above the match HUD's world markers (they come later in the same root) */
+.overlay { z-index: 20; }
+.kd > summary { list-style: none; cursor: pointer; font-size: 11px; letter-spacing: 0.3em; color: #8a97a8; margin: 10px 0 6px; }
+.kd > summary::-webkit-details-marker { display: none; }
+.kd > summary::before { content: "+ "; color: #40f0dc; }
+.kd[open] > summary { display: none; }

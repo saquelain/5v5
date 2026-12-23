@@ -26,7 +26,7 @@ const { chromium } = require("playwright");
   await page.waitForURL(/mode=tutorial/, { timeout: 10000 });
   await ready();
   const menu = await page.evaluate(() => ({ url: location.search, kicker: document.querySelector(".kicker").textContent, pl: document.querySelector(".pl").textContent, train: document.querySelector(".trainbtn").textContent, tut: window.__echo.tutorial() }));
-  await page.click(".overlay");
+  await page.click(".overlay", { position: { x: 1100, y: 400 } });
   await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(500);
   const inTraining = await page.evaluate(() => window.__echo.combat().players.map((p) => p.name));
@@ -95,7 +95,7 @@ const { chromium } = require("playwright");
   // a second run: SKIP STEP from the pause screen, then LEAVE TRAINING
   await page.goto(base + "?quality=low&mode=tutorial");
   await ready();
-  await page.click(".overlay");
+  await page.click(".overlay", { position: { x: 1100, y: 400 } });
   await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {});
   await page.evaluate(() => document.exitPointerLock());
   await page.waitForFunction(() => !document.querySelector(".overlay").hidden, null, { timeout: 5000 }).catch(() => {});

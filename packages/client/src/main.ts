@@ -28,6 +28,9 @@ import {
   type MoveState,
   PHANTOM,
   SCAN,
+  cleanCharacter,
+  fSlot,
+  type CharacterId,
   type PhantomSnap,
   type OwnSnap,
   type PlayerSnap,
@@ -233,7 +236,7 @@ let watching = true;
 function enterGame(): void {
   if (watching) {
     watching = false;
-    transport.send({ t: "enter" });
+    transport.send({ t: "enter", character: picked });
   }
   active = true;
   menuCamOn = false;
@@ -243,6 +246,15 @@ function enterGame(): void {
   input.requestLock();
 }
 const hud = new Hud(document.body, enterGame);
+/** B10a: the character picked on the menu (this browser remembers it). Training always uses the standard kit. */
+const CHAR_KEY = "echo.character";
+let picked: CharacterId = cleanCharacter(localStorage.getItem(CHAR_KEY));
+hud.mountCharacters(picked, (c) => {
+  picked = c;
+  localStorage.setItem(CHAR_KEY, c);
+  transport.send({ t: "char", character: c });
+  hud.setCharacter(picked, mySnap?.own?.character ?? null);
+});
 /** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
 const matchHud = new MatchHud(hud.root, () => {
   join();
@@ -326,6 +338,7 @@ function join(): void {
     name: playerName,
     mode,
     bots: botLevel,
+    character: picked,
     ...(forcedEvent ? { event: forcedEvent } : {}),
     ...(lagged ? { lag: lagSim } : {}),
     ...(token ? { token } : {}),
@@ -389,6 +402,8 @@ type MySnap = Player & { own: OwnSnap; move: MoveState };
 type MatchState = MatchSnap & { stats: NonNullable<MatchSnap["stats"]> };
 const roster = new Map<number, RosterEntry>();
 let mySnap: MySnap | null = null;
+/** B10a: the kit last shown on the picker (it changes at a respawn after a pick). */
+let shownChar: CharacterId | null = null;
 const names = new Map<number, string>();
 /** Bot personalities by id (B5b), for the death screen. */
 const styles = new Map<number, string>();
@@ -579,7 +594,7 @@ transport.onMessage((msg: ServerMsg) => {
         sfx.scan();
       } else if (ev.e === "scanMark" && ev.owner === myId) {
         scanMarks++;
-        echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : SCAN.duration);
+        echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : (ev.ttl ?? SCAN.duration));
       } else if (ev.e === "core" || ev.e === "terminal") {
         coreEvents[ev.action] = (coreEvents[ev.action] ?? 0) + 1;
         if (ev.e === "core" && ev.action === "extract" && ev.player === myId) tutFacts.extractions++;
@@ -960,7 +975,13 @@ function frame(now: number): void {
   echoFx.update(dt, camera, (id) => operatives.view(id, now));
   objectiveView.update(dt);
   eventView.update(dt);
-  if (mySnap) hud.setAbilities(mySnap.own, PHANTOM.charges, SCAN.charges);
+  if (mySnap) {
+    hud.setAbilities(mySnap.own, PHANTOM.charges, fSlot(mySnap.own.character).charges);
+    if (mySnap.own.character !== shownChar) {
+      shownChar = mySnap.own.character;
+      hud.setCharacter(picked, shownChar);
+    }
+  }
   if (match && mySnap) updateMatchHud(match, mySnap, s, now);
   updateTutorial(now, dt, speed, sprinting);
 
@@ -1215,6 +1236,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     menuT = t;
   },
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
+  /** B10a: the pick, and the kit the sim says you have now. */
+  character: () => ({ picked, own: mySnap?.own.character ?? null, silentT: mySnap?.own.silentT ?? 0, peelable: mySnap?.own.peelable ?? false, scanCharges: mySnap?.own.scanCharges ?? 0 }),
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
   menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
   /** B9b: the training's progress (null outside training). */

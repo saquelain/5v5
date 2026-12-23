@@ -6,6 +6,7 @@ import {
   SQUADS,
   TICK_DT,
   World,
+  cleanCharacter,
   cleanName,
   fillWithBots,
   handToRosterBot,
@@ -17,6 +18,7 @@ import {
   cleanLag,
   snapshotFor,
   type BotLevel,
+  type CharacterId,
   type ClientMsg,
   type MapEventKind,
   type ServerMsg,
@@ -46,6 +48,8 @@ interface Member {
   token: string;
   /** B9a: on the menu: gets spectator snapshots, holds no seat (id 0) until it sends `enter`. */
   watching: boolean;
+  /** B10a: the character this member plays (kept across matches). */
+  character: CharacterId;
 }
 
 /** B8b: a seat whose connection dropped, held for RECONNECT.holdMs. Its operative stands idle in the World. */
@@ -150,7 +154,7 @@ export class Room {
       conn.close(4001, "room full");
       return;
     }
-    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "", watching: false });
+    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "", watching: false, character: "operative" });
   }
 
   disconnect(conn: Conn): void {
@@ -214,6 +218,7 @@ export class Room {
         }
         m.name = cleanName(msg.name);
         m.watching = msg.watch === true;
+        m.character = cleanCharacter(msg.character);
         if (!this.world) {
           // the first human sets the room up (difficulty; a forced event only on a dev server)
           this.level = (["easy", "normal", "hard"] as const).find((l) => l === msg.bots) ?? this.opts.bots;
@@ -236,7 +241,13 @@ export class Room {
         return;
       }
       m.watching = false;
+      if (msg.character) m.character = cleanCharacter(msg.character);
       this.place(m, undefined, true);
+      return;
+    }
+    if (msg.t === "char") {
+      m.character = cleanCharacter(msg.character);
+      if (m.id && this.world) this.world.setCharacter(m.id, m.character);
       return;
     }
     if (msg.t === "dev" && this.opts.dev && this.world) this.dev(m.id, msg);
@@ -316,7 +327,7 @@ export class Room {
       [...this.members.values()].filter((x) => x.id && x.squad === s).length + [...this.held.values()].filter((h) => h.squad === s).length;
     let sq = squad ?? 0;
     if (squad === undefined) for (let s = 1; s < SQUADS; s++) if (humansIn(s) < humansIn(sq)) sq = s;
-    const p = seatHuman(w, m.name, sq); // B8b: a dead bot's place first, never a carrier's if another will do
+    const p = seatHuman(w, m.name, sq, m.character); // B8b: a dead bot's place first, never a carrier's if another will do
     m.id = p.id;
     m.view = new ViewState();
     m.squad = sq;

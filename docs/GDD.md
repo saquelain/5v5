@@ -82,12 +82,13 @@ TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (sn
 
 ## 6. Characters
 MVP has one default operative and no ability, so the core loop can be proven. Then add 3, then 3 more. Each character gets one ability with a cooldown; none can guarantee kills.
+*B10a (the user's choice):* everyone has two slots, Q and F. The standard OPERATIVE keeps Phantom and Scan Pulse; each character keeps one of them and puts its signature in the other, so a pick is a trade. Bots play characters by personality. A pick mid-match takes effect at your next life (at once in the first 2 s after a spawn).
 
 | Name | Role | Ability | Phase |
 |---|---|---|---|
-| **GHOST** | deceiver | Phantom lasts 9 s and can branch off once | 3 |
-| **SPECTRE** | tracker | Scan Pulse radius 30 m, and it also marks enemy residuals on the minimap | 3 |
-| **WRAITH** | infiltrator | 5 s of silent running (leaves no residuals) | 3 |
+| **GHOST** | deceiver | Q: Long Phantom, 9 s; Q again while it plays peels it away from your path (it runs straight on, steps and all), once and free. F: Scan Pulse | B10a |
+| **SPECTRE** | tracker | F: Wide Scan, 30 m; its echo marks stay until each echo plays (no minimap yet, so the marks are in the world). Q: Phantom | B10a |
+| **WRAITH** | infiltrator | F: Silent Run, 5 s of running with no footsteps or landings (no residuals), 1 charge, 35 s; no Scan. Q: Phantom | B10a |
 | **VEX** | brawler | Jams echoes and phantoms within 8 m (destroys them) | LATER |
 | **BRICK** | anchor | Deployable waist-high barricade, 300 HP | LATER |
 | **ZERO** | tinkerer | Delays or speeds up nearby residual timings ±3 s | LATER |

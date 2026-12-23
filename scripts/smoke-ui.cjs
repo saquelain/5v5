@@ -23,7 +23,7 @@ const { chromium } = require("playwright");
   await page.waitForTimeout(4000);
   const watch = await page.evaluate(() => window.__echo.seat());
   await page.evaluate(() => window.__echo.devHoldBots(true)); // keep the first seconds calm for the camera check (no shield: it would outlast the damage check)
-  await page.click(".overlay");
+  await page.click(".overlay", { position: { x: 1100, y: 400 } });
   await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
   await page.waitForFunction(() => window.__echo.combat().me?.alive, null, { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(800);

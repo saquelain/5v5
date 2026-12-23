@@ -26,6 +26,35 @@ function room(dev = false): { r: Room; join: (name: string, extra?: Partial<Extr
   };
 }
 
+describe("characters (B10a)", () => {
+  it("join and enter carry the pick, char changes it from the next life, junk is the standard kit, and a new match keeps it", () => {
+    const { r, join, step } = room(true);
+    const a = join("alice", { character: "ghost" });
+    const w = join("wendy", { watch: true });
+    step(2);
+    const me = (c: ReturnType<typeof join>) => r.world!.players.get(c.last("welcome")!.id)!;
+    expect(me(a).abil.character).toBe("ghost");
+    r.message(w, { t: "enter", character: "spectre" });
+    step();
+    expect(me(w).abil.character).toBe("spectre");
+    me(a).protectT = 0;
+    r.message(a, { t: "char", character: "wraith" });
+    step();
+    expect(me(a).abil.character).toBe("ghost"); // mid-life: from the next one
+    r.message(a, { t: "dev", cmd: "die" });
+    step(30 * 6);
+    expect(me(a).abil.character).toBe("wraith");
+    r.message(w, { t: "char", character: "root" as never });
+    step();
+    expect(me(w).pick).toBe("operative");
+    r.message(a, { t: "dev", cmd: "endMatch" });
+    step(3);
+    r.message(a, { t: "join", name: "alice" }); // Play again
+    step(2);
+    expect(me(a).abil.character).toBe("wraith");
+  });
+});
+
 describe("watch from the menu, then enter (B9a)", () => {
   it("a watcher holds no seat and nobody can shoot them; their snapshots are a spectator's", () => {
     const { r, join, step } = room();

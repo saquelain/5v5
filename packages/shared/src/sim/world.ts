@@ -2,6 +2,9 @@ import {
   BOT,
   BTN_ABILITY,
   CALM_FOR_TEAM_SPAWN,
+  CHARACTERS,
+  botCharacter,
+  type CharacterId,
   DUMMY_RESPAWN,
   FRIENDLY_FIRE,
   LAGCOMP,
@@ -27,6 +30,7 @@ import { BoxGrid, type AABB } from "../math/aabb.js";
 import { rayAABB } from "../math/ray.js";
 import {
   newAbilities,
+  scanRadius,
   stepAbilities,
   usePhantomCharge,
   useScanCharge,
@@ -55,6 +59,8 @@ export interface SimPlayer {
   isBot: boolean;
   /** Bot personality (B5b); undefined for humans. */
   style?: BotStyle;
+  /** B10a: the character picked for the next life (applied on respawn, or now if just spawned). */
+  pick?: CharacterId;
   move: MoveState;
   gun: GunState;
   hp: number;
@@ -124,7 +130,17 @@ export type SoundEvent = Extract<SimEvent, { e: "sound" }>;
 export type AbilityEvent =
   | { e: "ripple"; shooter: number; phantom: number; x: number; y: number; z: number }
   | { e: "scan"; owner: number; x: number; y: number; z: number }
-  | { e: "scanMark"; owner: number; kind: "echo" | "phantom" | "step"; id: number; x: number; y: number; z: number };
+  | {
+      e: "scanMark";
+      owner: number;
+      kind: "echo" | "phantom" | "step";
+      id: number;
+      x: number;
+      y: number;
+      z: number;
+      /** B10a SPECTRE: seconds the mark stays (an echo's until it plays); absent = the scan's 2 s. */
+      ttl?: number;
+    };
 
 /** Movement + weapon step for one player. The client predicts with exactly this. */
 export function stepPlayer(move: MoveState, gun: GunState, input: PlayerInput, grid: BoxGrid, playerId: number): Shot[] {
@@ -193,7 +209,7 @@ export class World implements MatchHost {
     }
   }
 
-  addPlayer(name: string, squad: number, isBot = false): SimPlayer {
+  addPlayer(name: string, squad: number, isBot = false, character: CharacterId = "operative"): SimPlayer {
     const id = this.nextId++;
     const squadSpawns = this.map.spawns[squad % this.map.spawns.length]!;
     const sp = squadSpawns[(id - 1) % squadSpawns.length]!;
@@ -213,7 +229,7 @@ export class World implements MatchHost {
       deaths: 0,
       killedBy: 0,
       steps: newStepTracker(),
-      abil: newAbilities(),
+      abil: newAbilities(character),
       lastGround: { x: sp.x, y: sp.y, z: sp.z },
       lastSeq: 0,
       inputs: [],
@@ -222,10 +238,26 @@ export class World implements MatchHost {
     return p;
   }
 
+  /**
+   * B10a: pick a character. It takes effect at the next respawn, or at once if the player has just spawned
+   * (still spawn-protected), so a pick on the menu or right after entering isn't a life late.
+   */
+  setCharacter(id: number, c: CharacterId): void {
+    const p = this.players.get(id);
+    if (!p || p.isBot) return;
+    p.pick = c;
+    if (p.alive && p.protectT > 0 && p.abil.character !== c) {
+      const prev = p.abil.prevButtons;
+      p.abil = newAbilities(c);
+      p.abil.prevButtons = prev;
+    }
+  }
+
   /** A `[BOT]` player driven by the bot brain. The name always carries the tag (CLAUDE.md hard rule). */
   addBot(name: string, squad: number, level: BotLevel = "normal", style?: BotStyle): SimPlayer {
     const p = this.addPlayer(`[BOT] ${name}`, squad, true);
     p.style = style ?? defaultStyle(p.id);
+    p.abil = newAbilities(botCharacter(p.style));
     this.brains.set(p.id, newBrain(level, p.style));
     return p;
   }
@@ -431,9 +463,11 @@ export class World implements MatchHost {
         const m = p.move;
         const rec = p.abil.tickSounds;
         const step = footstep(p.steps, { x: bx, z: bz }, m);
-        if (step) this.sound(p.id, "step", m.x, m.y, m.z, step === "quiet", null, rec);
+        // B10a WRAITH Silent Run: no footsteps or landings at all (so no residuals, and the phantom is silent too)
+        const silent = p.abil.silentT > 0;
+        if (step && !silent) this.sound(p.id, "step", m.x, m.y, m.z, step === "quiet", null, rec);
         // fall speed before this tick's gravity is a slight underestimate: fine for a threshold
-        if (!wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p.id, "land", m.x, m.y, m.z, false, null, rec);
+        if (!silent && !wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p.id, "land", m.x, m.y, m.z, false, null, rec);
         if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p.id, "reload", m.x, m.y, m.z, false, null, rec);
         for (const s of shots) this.sound(p.id, "shot", s.ox, s.oy, s.oz, false, s.weapon, rec, [s.dirs[0]!, s.dirs[1]!, s.dirs[2]!]);
         for (const s of shots) this.resolveShot(p, s, input.view);
@@ -445,8 +479,14 @@ export class World implements MatchHost {
       if (m.onGround) Object.assign(p.lastGround, { x: m.x, y: m.y, z: m.z });
       p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: m.carrying, sounds: p.abil.tickSounds });
       p.abil.tickSounds = [];
-      if (pressed & BTN_ABILITY.PHANTOM && usePhantomCharge(p.abil)) this.spawnPhantom(p);
-      if (pressed & BTN_ABILITY.SCAN && useScanCharge(p.abil)) this.scanPulse(p);
+      if (pressed & BTN_ABILITY.PHANTOM) {
+        // B10a GHOST: Q while the Long Phantom plays peels it away from your path (free); otherwise Q spends a charge
+        const ph = p.abil.peelable ? this.phantoms.find((x) => x.id === p.abil.peelable && !x.peel) : undefined;
+        if (ph) this.peelPhantom(ph);
+        else if (usePhantomCharge(p.abil)) this.spawnPhantom(p);
+      }
+      // B10a: F is the character's: a scan (Scan Pulse, Wide Scan) or WRAITH's Silent Run (useScanCharge starts it)
+      if (pressed & BTN_ABILITY.SCAN && useScanCharge(p.abil) && scanRadius(p.abil.character) > 0) this.scanPulse(p);
     }
     this.match?.step(this);
     this.stepAlarm();
@@ -484,8 +524,10 @@ export class World implements MatchHost {
   private spawnPhantom(p: SimPlayer): void {
     const samples = p.abil.history.toArray();
     const first = samples[0]!;
+    const id = this.nextPhantomId++;
+    p.abil.peelable = CHARACTERS[p.abil.character].q === "longPhantom" ? id : 0;
     this.phantoms.push({
-      id: this.nextPhantomId++,
+      id,
       owner: p.id,
       squad: p.squad,
       samples,
@@ -495,11 +537,36 @@ export class World implements MatchHost {
     });
   }
 
+  /**
+   * B10a GHOST: from now on the phantom leaves the recorded path and runs straight on (where it faces), with the
+   * movement code and loud steps, for the time its recording had left. Nothing on the wire changes.
+   */
+  private peelPhantom(ph: Phantom): void {
+    const m = ph.move;
+    const move = newMoveState(m.x, m.y, m.z, m.yaw);
+    move.onGround = true;
+    move.carrying = m.carrying;
+    ph.peel = { move, steps: newStepTracker(), seq: 0 };
+    const owner = this.players.get(ph.owner);
+    if (owner) owner.abil.peelable = 0;
+  }
+
   /** Advance every phantom one sample, making the sounds (and tracers) its owner made then. */
   private stepPhantoms(): void {
     let keep = 0;
     for (const ph of this.phantoms) {
       ph.i++;
+      if (ph.peel) {
+        if (ph.i >= ph.samples.length) continue; // its time is up: gone
+        const pm = ph.peel.move;
+        const before = { x: pm.x, z: pm.z };
+        stepMovement(pm, { seq: ++ph.peel.seq, moveX: 0, moveZ: 1, yaw: pm.yaw, pitch: 0, buttons: 0, slot: 0 }, this.grid, TICK_DT);
+        Object.assign(ph.move, { x: pm.x, y: pm.y, z: pm.z, yaw: pm.yaw, pitch: 0, crouched: false });
+        const step = footstep(ph.peel.steps, before, pm);
+        if (step) this.sound(ph.owner, "step", pm.x, pm.y, pm.z, step === "quiet", null, null, null, true);
+        this.phantoms[keep++] = ph;
+        continue;
+      }
       const s = ph.samples[ph.i];
       if (!s) continue; // played out: gone
       Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched, carrying: s.carrying });
@@ -520,14 +587,18 @@ export class World implements MatchHost {
   private scanPulse(p: SimPlayer): void {
     const { x, y, z } = p.move;
     this.events.push({ e: "scan", owner: p.id, x, y, z });
-    const near = (ax: number, ay: number, az: number): boolean => Math.hypot(ax - x, ay - y, az - z) <= SCAN.radius;
+    const radius = scanRadius(p.abil.character);
+    // B10a SPECTRE: echo marks stay until the echo plays (a trail to follow), not just the scan's 2 s
+    const wide = CHARACTERS[p.abil.character].f === "wideScan";
+    const near = (ax: number, ay: number, az: number): boolean => Math.hypot(ax - x, ay - y, az - z) <= radius;
     const marked: { x: number; y: number; z: number }[] = [];
     for (const r of this.residuals) {
       const ev = r.ev;
       if (!near(ev.x, ev.y, ev.z)) continue;
       if (marked.some((m) => Math.hypot(m.x - ev.x, m.y - ev.y, m.z - ev.z) < SCAN.mergeDist)) continue;
       marked.push(ev);
-      this.mark({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z });
+      const ttl = wide ? Math.max(SCAN.duration, (r.at - this.tick) * TICK_DT) : undefined;
+      this.mark({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z, ...(ttl ? { ttl } : {}) });
     }
     for (const ph of this.phantoms) {
       if (near(ph.move.x, ph.move.y, ph.move.z)) this.mark({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z });
@@ -597,7 +668,7 @@ export class World implements MatchHost {
     if (kind === "step" && !quiet && !fromPhantom) {
       for (const s of this.players.values()) {
         if (s.id === owner || !s.alive || s.abil.scanT <= 0) continue;
-        if (Math.hypot(x - s.move.x, y - s.move.y, z - s.move.z) <= SCAN.radius) this.mark({ e: "scanMark", owner: s.id, kind: "step", id: owner, x, y, z });
+        if (Math.hypot(x - s.move.x, y - s.move.y, z - s.move.z) <= scanRadius(s.abil.character)) this.mark({ e: "scanMark", owner: s.id, kind: "step", id: owner, x, y, z });
       }
     }
   }
@@ -639,6 +710,7 @@ export class World implements MatchHost {
     p.move = newMoveState(x, y, z, yaw);
     p.gun = newGun();
     p.steps = newStepTracker();
+    if (p.pick && p.pick !== p.abil.character) p.abil = newAbilities(p.pick); // B10a: the new pick from this life on
     p.abil.history.clear(); // no phantom of a life you no longer have
     p.abil.tickSounds = [];
     p.hp = MAX_HP;

@@ -9,7 +9,6 @@ import {
   MAP_EVENT,
   MATCH,
   PHANTOM,
-  SCAN,
   TICK_DT,
   WEAPONS,
   type BotLevel,
@@ -19,6 +18,7 @@ import {
 import type { AABB, BoxGrid } from "../../math/aabb.js";
 import { hash01 } from "../../math/ray.js";
 import type { GameMap } from "../../map/types.js";
+import { scanRadius } from "../abilities.js";
 import { trace } from "../combat.js";
 import { eyeHeight, type PlayerInput } from "../movement.js";
 import { soundRadius } from "../sound.js";
@@ -610,7 +610,9 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   } else if (b.state === "investigate") {
     dir = follow(p, b, v);
     const toGoal = Math.hypot(b.goalX - m.x, b.goalZ - m.z);
-    if (b.scanArmed && toGoal < SCAN.radius - 2) {
+    // B10a: a SPECTRE scans from further out; a WRAITH's F is Silent Run, used for the last 12 m of the approach
+    const reach = scanRadius(p.abil.character) || 14;
+    if (b.scanArmed && toGoal < reach - 2) {
       buttons |= BTN_ABILITY.SCAN;
       b.scanArmed = false;
       b.stats.scans++;
@@ -655,6 +657,9 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     buttons |= BTN_ABILITY.PHANTOM;
     b.stats.phantoms++;
   }
+
+  // B10a: a GHOST's Long Phantom peels away now and then (about once in 2 s of its life)
+  if (p.abil.peelable && hash01(p.id, tick, 46) < 0.5 * TICK_DT) buttons |= BTN_ABILITY.PHANTOM;
 
   // ---- stuck check (every second): re-plan, then jump, then give up on the goal
   const moving = dir !== null || strafe !== 0 || forward !== 0;
