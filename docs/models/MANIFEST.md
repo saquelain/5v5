@@ -4,7 +4,7 @@ Checked 24 December 2026. Every file is free, in GLB format, from Sketchfab, und
 
 | File | Model title | Page URL | Author | Licence | Triangles | Format | Rigged? Animations? | Notes |
 |---|---|---|---|---|---|---|---|---|
-| operative.glb | low poly soldier | https://sketchfab.com/3d-models/daf5de38902e458aa57ff5ba9460ca02 | Kolos Studios | CC Attribution (CC-BY-4.0) | 3,092 | GLB | Rigged, 71 joints; Standing | Helmet and goggles. No textures, flat materials |
+| operative.glb | Low Poly Soldier -Free (replaced "low poly soldier" by Kolos Studios, whose rig came broken from Sketchfab, 2026-12-23) | https://sketchfab.com/3d-models/739772a9b0f14feeb4a4f1b45dadf4e3 | manoeldarochadeoliveira | CC Attribution (CC-BY-4.0) | 1,420 | GLB | Rigged, 41 joints; idle, walk, run, air (jump), knife_action | No helmet. Holds a knife. 1.83 m tall, feet at 0. A stray box removed |
 | ghost.glb | Cultist armed | https://sketchfab.com/3d-models/63af0c04ad5d4d6180c15dd0c09d6a3a | DJMaesen (bumstrum) | CC Attribution (CC-BY-4.0) | 9,648 | GLB | Rigged, 65 joints; idle | Hood, robe-like coat, gas mask, holds a gun. Over 8,000 but under 15,000. 11.4 MB, nine 1024 px textures. More realistic than the rest |
 | spectre.glb | Futuristic soldier (lowpoly) | https://sketchfab.com/3d-models/5ebade1ccbff4adb91ddd3a4d1fcd541 | SlagPerch 3D | CC Attribution (CC-BY-4.0) | 2,004 | GLB | Rigged, 35 joints; Idle, Walk, Run, Crouch, Rifle_stand, Rifle_run, Rifle_crouch | Glowing visor and two antennas. 1024 px textures |
 | wraith.glb | Sci-fi Warrior | https://sketchfab.com/3d-models/9f24ee45683e40358c0392501ba681be | po (ChocoCookie) | CC Attribution (CC-BY-4.0) | 3,676 | GLB | Rigged, 42 joints; run | Hood and mask, NO scarf. 512 px texture |

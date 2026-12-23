@@ -1,11 +1,11 @@
 # Model credits
 
 Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (https://creativecommons.org/licenses/by/4.0/).
-**Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed. Shapes are unchanged. In the game the guns use our own names.
+**Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed; operative.glb also lost a stray 12-triangle box that sat under its feet. Shapes are otherwise unchanged. In the game the guns use our own names.
 
 | File | Title | Author | Source |
 |---|---|---|---|
-| operative.glb | low poly soldier | Kolos Studios | https://sketchfab.com/3d-models/daf5de38902e458aa57ff5ba9460ca02 |
+| operative.glb | Low Poly Soldier -Free | manoeldarochadeoliveira | https://sketchfab.com/3d-models/739772a9b0f14feeb4a4f1b45dadf4e3 |
 | ghost.glb | Cultist armed | DJMaesen (bumstrum) | https://sketchfab.com/3d-models/63af0c04ad5d4d6180c15dd0c09d6a3a |
 | spectre.glb | Futuristic soldier (lowpoly) | SlagPerch 3D | https://sketchfab.com/3d-models/5ebade1ccbff4adb91ddd3a4d1fcd541 |
 | wraith.glb | Sci-fi Warrior | po (ChocoCookie) | https://sketchfab.com/3d-models/9f24ee45683e40358c0392501ba681be |
