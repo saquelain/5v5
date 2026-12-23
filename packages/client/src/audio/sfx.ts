@@ -1,9 +1,9 @@
-import { ECHO_VOLUME, soundRadius, type SoundEvent, type WeaponId } from "@echo/shared";
+import { soundRadius, type SoundEvent, type WeaponId } from "@echo/shared";
 
 /**
  * Synthesized sounds (TECH.md: no audio downloads in the MVP).
  * Every voice plays through a "route": straight to the mix (your own sounds), or through a 3D panner
- * (other players), optionally muffled by walls, optionally as a residual echo with the tell (GDD §4.1).
+ * (other players), optionally muffled by walls (GDD §4.1).
  */
 interface GunVoice {
   lp: number; // body lowpass cutoff (Hz)
@@ -19,18 +19,13 @@ const VOICES: Record<WeaponId, GunVoice> = {
   wasp: { lp: 3900, thump: 150, decay: 0.085, vol: 0.38, tail: 0.18, crack: 0.25 },
   breacher: { lp: 1400, thump: 68, decay: 0.3, vol: 0.85, tail: 0.55, crack: 0.3 },
   sidewinder: { lp: 3100, thump: 125, decay: 0.12, vol: 0.5, tail: 0.25, crack: 0.45 },
-  // B11a: a deep boom with a long rolling tail (GDD §5: "loud with long echo")
+  // B11a: a deep boom with a long rolling tail
   longline: { lp: 2000, thump: 58, decay: 0.34, vol: 0.95, tail: 1.4, crack: 0.6 },
 };
 
 /** HRTF costs ~10x equal-power (TECH.md Sources): HRTF for the first few voices, equal-power beyond. */
 const MAX_HRTF = 12;
 const MAX_WORLD_VOICES = 32;
-/** The echo tell: a short comb filter, a slight detune, and a reversed-reverb swell before the sound. */
-const ECHO_COMB_S = 0.009;
-const ECHO_COMB_FB = 0.55;
-const ECHO_DETUNE = 0.985;
-const ECHO_SWELL_S = 0.18;
 
 interface Route {
   out: AudioNode;
@@ -40,7 +35,6 @@ interface Route {
 
 export interface WorldSoundStats {
   heard: number;
-  echoes: number;
   /** Out of hearing range (TECH.md tiers). */
   culled: number;
   /** Dropped because too many voices were playing. */
@@ -58,7 +52,7 @@ export class Sfx {
   private hrtfActive = 0;
   private voicesActive = 0;
   volume = 0.8;
-  readonly stats: WorldSoundStats = { heard: 0, echoes: 0, culled: 0, capped: 0, occluded: 0, hrtf: 0, voices: 0 };
+  readonly stats: WorldSoundStats = { heard: 0, culled: 0, capped: 0, occluded: 0, hrtf: 0, voices: 0 };
 
   /** B9a: master volume from the settings (0..1); before the first click it is kept for unlock. */
   setVolume(v: number): void {
@@ -130,12 +124,12 @@ export class Sfx {
   }
 
   /** Hearing radius of a sound event (TECH.md loudness tiers). */
-  static radius(ev: Pick<SoundEvent, "kind" | "echo" | "quiet">): number {
+  static radius(ev: Pick<SoundEvent, "kind" | "quiet" | "weapon">): number {
     return soundRadius(ev);
   }
 
   /**
-   * Another player's sound, or any echo, at its world position. `dist` from the listener,
+   * Another player's sound at its world position. `dist` from the listener,
    * `occluded` = a wall between. Returns false if it was out of range or the voice cap was hit.
    */
   world(ev: SoundEvent, dist: number, occluded: boolean): boolean {
@@ -150,7 +144,6 @@ export class Sfx {
       return false;
     }
     this.stats.heard++;
-    if (ev.echo) this.stats.echoes++;
     if (occluded) this.stats.occluded++;
     if (!this.ready) return true;
     const c = this.ctx!;
@@ -176,37 +169,11 @@ export class Sfx {
       head = lp;
       nodes.push(lp, g);
     }
-    if (ev.echo) {
-      // comb: dry + a 9 ms delay line fed back into itself (the metallic "phase shimmer")
-      const inp = c.createGain();
-      const dl = c.createDelay(0.05);
-      dl.delayTime.value = ECHO_COMB_S;
-      const fb = c.createGain();
-      fb.gain.value = ECHO_COMB_FB;
-      inp.connect(head);
-      inp.connect(dl).connect(fb).connect(dl);
-      fb.connect(head);
-      head = inp;
-      nodes.push(inp, dl, fb);
-      // reversed-reverb pre-swell, then the sound itself
-      const sw = this.noiseSrc(0.7);
-      const swEnv = c.createGain();
-      swEnv.gain.setValueAtTime(0.0001, t);
-      swEnv.gain.exponentialRampToValueAtTime(0.22 * ECHO_VOLUME, t + ECHO_SWELL_S);
-      swEnv.gain.setValueAtTime(0.0001, t + ECHO_SWELL_S + 0.005);
-      sw.connect(this.filtered("bandpass", 1300, 0.9)).connect(swEnv).connect(head);
-      sw.start(t, Math.random() * 0.5, ECHO_SWELL_S + 0.02);
-      const vol = c.createGain();
-      vol.gain.value = ECHO_VOLUME;
-      vol.connect(head);
-      head = vol;
-      nodes.push(vol);
-    }
     this.voicesActive++;
     if (hrtf) this.hrtfActive++;
     this.stats.voices = this.voicesActive;
     this.stats.hrtf = this.hrtfActive;
-    this.route = { out: head, delay: ev.echo ? ECHO_SWELL_S : 0, rate: ev.echo ? ECHO_DETUNE : 1 };
+    this.route = { out: head, delay: 0, rate: 1 };
     try {
       if (ev.kind === "shot") this.gunshot(ev.weapon ?? "carbine");
       else if (ev.kind === "step") this.step(ev.quiet);
@@ -216,8 +183,8 @@ export class Sfx {
     } finally {
       this.route = null;
     }
-    // longest voice: breacher tail 0.6 s, + the echo swell 0.18 s and comb ring-out
-    const life = (ev.kind === "shot" ? Math.max(0.9, VOICES[ev.weapon ?? "carbine"].tail + 0.4) : ev.kind === "hum" ? 0.7 : 0.4) + (ev.echo ? 0.3 : 0);
+    // longest voice: the weapon's tail
+    const life = ev.kind === "shot" ? Math.max(0.9, VOICES[ev.weapon ?? "carbine"].tail + 0.4) : ev.kind === "hum" ? 0.7 : 0.4;
     setTimeout(() => {
       for (const n of nodes) n.disconnect();
       this.voicesActive--;
@@ -375,7 +342,7 @@ export class Sfx {
     this.tone(660, 0.3, 0.08, "sine", 0.05, 990);
   }
 
-  /** Data Core hum (B6a): a low two-tone drone, only ever heard as a residual echo of a carrier's trail. */
+  /** Data Core hum (B6a): a low two-tone drone around a carrier, every 2 s. */
   hum(): void {
     if (!this.ready) return;
     this.tone(98, 0.55, 0.3, "sine", 0, 104);

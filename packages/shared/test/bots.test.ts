@@ -188,38 +188,11 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
     }
   });
 
-  it("is fooled by residual echoes more often on easy than on hard", () => {
-    const world = new World(BLACKSITE);
-    const bot = world.addBot("Ear", 1);
-    place(bot, 20, 0, 20, 0);
-    const echo: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, echo: true, quiet: false, weapon: "carbine" };
-    const fooled = (level: BotLevel): number => {
-      let n = 0;
-      for (let t = 0; t < 400; t++) {
-        const b = newBrain(level);
-        const view: BotView = { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [echo], marks: [], squadOf: () => 0, match: null };
-        botThink(bot, b, view);
-        expect(b.stats.fooled + b.stats.discerned).toBe(1);
-        // a believed echo sends the bot to the spot; a recognised one changes nothing
-        expect(b.state).toBe(b.stats.fooled ? "investigate" : "roam");
-        n += b.stats.fooled;
-      }
-      return n / 400;
-    };
-    const easy = fooled("easy");
-    const normal = fooled("normal");
-    const hard = fooled("hard");
-    expect(easy).toBeGreaterThan(0.8); // discern 0.1
-    expect(normal).toBeGreaterThan(0.45);
-    expect(normal).toBeLessThan(0.65); // discern 0.45
-    expect(hard).toBeLessThan(0.3); // discern 0.8
-  });
-
-  it("a real shot is never written off as an echo", () => {
+  it("a heard shot always sends the bot to it, on every level", () => {
     const world = new World(BLACKSITE);
     const bot = world.addBot("Ear", 1, "hard");
     place(bot, 20, 0, 20, 0);
-    const real: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, echo: false, quiet: false, weapon: "carbine" };
+    const real: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, quiet: false, weapon: "carbine" };
     for (let t = 0; t < 100; t++) {
       const b = newBrain("hard");
       botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], marks: [], squadOf: () => 0, match: null });
@@ -242,7 +215,7 @@ describe("bot investigating", () => {
       for (let i = 0; i < s(30) && (i < 2 || b.state === "investigate"); i++) {
         world.step();
         for (const e of world.drainEvents()) {
-          if (e.e !== "sound" || e.kind !== "step" || e.owner !== bot.id || e.echo) continue;
+          if (e.e !== "sound" || e.kind !== "step" || e.owner !== bot.id) continue;
           const d = Math.hypot(e.x - b.goalX, e.z - b.goalZ);
           if (!e.quiet) (d > 13 ? loudFar : d < 11 ? loudNear : []).push(d);
         }
@@ -459,31 +432,25 @@ describe("bots use Phantom and Scan Pulse (B5b)", () => {
     expect(world.phantoms.length).toBe(0);
   }));
 
-  it("scan marks: pending echoes become known fakes, phantoms are ignored, real steps are chased", () => {
+  it("scan marks: phantoms become known fakes, real steps are chased", () => {
     const world = new World(BLACKSITE);
     const bot = world.addBot("Ear", 1, "easy", "patient");
     place(bot, 20, 0, 20, 0);
     const view = (tick: number, sounds: SoundEvent[], marks: ScanMark[]): BotView => ({ map: BLACKSITE, grid: world.grid, nav: world.nav, tick, bodies: [], sounds, marks, squadOf: () => 0, match: null });
     const b = newBrain("easy", "patient");
     botThink(bot, b, view(0, [], [
-      { e: "scanMark", owner: bot.id, kind: "echo", id: 0, x: 10, y: 0, z: 20 },
       { e: "scanMark", owner: bot.id, kind: "phantom", id: 77, x: 12, y: 0, z: 20 },
       { e: "scanMark", owner: 999, kind: "phantom", id: 78, x: 12, y: 0, z: 20 }, // someone else's scan: not ours to know
     ]));
     expect(b.fakes.has(77)).toBe(true);
     expect(b.fakes.has(78)).toBe(false);
-    // easy bots almost never see through an echo on their own, but this one was scanned
-    const echo: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10.3, y: 0, z: 20, echo: true, quiet: false, weapon: "carbine" };
-    for (let t = 1; t <= 40; t++) botThink(bot, b, view(t, [echo], []));
-    expect(b.stats.scanSaved).toBe(40);
-    expect(b.stats.fooled).toBe(0);
     expect(b.state).toBe("roam");
     botThink(bot, b, view(41, [], [{ e: "scanMark", owner: bot.id, kind: "step", id: 5, x: 14, y: 0, z: 26 }]));
     expect(b.state).toBe("investigate");
     expect([b.goalX, b.goalZ]).toEqual([14, 26]);
   });
 
-  it("a bot scans on its way to a gunshot, and then isn't fooled by that shot's echo", () => withStyle("patient", "scan", 1, () => {
+  it("a bot scans once on its way to a gunshot", () => withStyle("patient", "scan", 1, () => {
     const world = new World(BLACKSITE);
     const shooter = world.addPlayer("gun", 0);
     const bot = world.addBot("Ear", 1, "easy", "patient");
@@ -500,7 +467,5 @@ describe("bots use Phantom and Scan Pulse (B5b)", () => {
     }
     expect(scans).toBe(1);
     expect(b.stats.scans).toBe(1);
-    expect(b.stats.scanSaved).toBeGreaterThanOrEqual(1); // the echo 5–8 s later was known
-    expect(b.stats.fooled).toBe(0);
   }));
 });

@@ -43,7 +43,7 @@ export interface BotView {
   nav: NavGraph;
   tick: number;
   bodies: readonly Body[];
-  /** Sounds since the bot last thought (real ones, residual echoes and phantom replays, unlabelled except `echo`). */
+  /** Sounds since the bot last thought (real ones and phantom replays, unlabelled). */
   sounds: readonly SoundEvent[];
   /** Scan Pulse marks since last tick (each is only for its `owner`, like on a player's screen). */
   marks: readonly ScanMark[];
@@ -129,8 +129,6 @@ export interface BotBrain {
   threatZ: number;
   // abilities (B5b)
   scanArmed: boolean;
-  /** Pending echoes a scan showed: an echo heard here later is known for what it is. */
-  echoSpots: { x: number; y: number; z: number; until: number }[];
   // objective (B6a)
   role: BotRole | null;
   /** Ticks until the objective is re-evaluated. */
@@ -146,7 +144,7 @@ export interface BotBrain {
   /** Phantom ids this bot has seen ripple or scanned: ignored from then on. */
   fakes: Set<number>;
   /** Lifetime counters for tests and tuning. */
-  stats: { heard: number; fooled: number; discerned: number; retreats: number; covers: number; phantoms: number; scans: number; scanSaved: number; pings: number };
+  stats: { heard: number; retreats: number; covers: number; phantoms: number; scans: number; pings: number };
   /** The World's navEpoch this bot last planned with: when doors change, it re-plans (B6b). */
   navEpoch: number;
 }
@@ -165,9 +163,9 @@ export function newBrain(level: BotLevel = "normal", style: BotStyle = "opportun
     coverWanted: false, coverSearched: false, coverNode: -1, coverFromX: 0, coverFromZ: 0, duckT: 0,
     soundPri: 0, soundAt: -1, lookT: 0, lookYaw: 0, alertAt: -1, alertX: 0, alertY: 0, alertZ: 0,
     retreated: false, holdT: 0, threatX: 0, threatY: 0, threatZ: 0,
-    scanArmed: false, echoSpots: [], role: null, roleIn: 0, ambushNode: -1, ambushFor: -1,
+    scanArmed: false, role: null, roleIn: 0, ambushNode: -1, ambushFor: -1,
     stuckT: 0, stuckX: 0, stuckZ: 0, stuckN: 0,
-    fakes: new Set(), stats: { heard: 0, fooled: 0, discerned: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, scanSaved: 0, pings: 0 },
+    fakes: new Set(), stats: { heard: 0, retreats: 0, covers: 0, phantoms: 0, scans: 0, pings: 0 },
     navEpoch: 0,
   };
 }
@@ -248,7 +246,7 @@ function investigate(p: SimPlayer, b: BotBrain, v: BotView, x: number, y: number
   b.soundAt = v.tick;
   b.lookT = 0;
   goTo(p, b, v, x, y, z);
-  // Scan Pulse on the way to a sound: it shows pending echoes (known fakes from then on), phantoms and real steps
+  // Scan Pulse on the way to a sound: it shows phantoms (known fakes from then on) and real steps
   if (fresh && rank <= SOUND_RANK.shot + BOT_STYLE[b.style].shotRank && p.abil.scanCharges > 0 && hash01(p.id, v.tick, 41) < BOT_STYLE[b.style].scan) b.scanArmed = true;
 }
 
@@ -382,15 +380,13 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
   let strafe = 0;
   let forward = 0;
 
-  // ---- scan marks (only this bot's): pending echoes become known fakes, phantoms are ignored, steps are real
+  // ---- scan marks (only this bot's): phantoms are known fakes from then on, steps are real
   let stepMark: ScanMark | null = null;
   for (const mk of v.marks) {
     if (mk.owner !== p.id) continue;
-    if (mk.kind === "echo") b.echoSpots.push({ x: mk.x, y: mk.y, z: mk.z, until: tick + Math.round(10 / TICK_DT) });
-    else if (mk.kind === "phantom") b.fakes.add(mk.id);
+    if (mk.kind === "phantom") b.fakes.add(mk.id);
     else stepMark = mk;
   }
-  if (b.echoSpots.length) b.echoSpots = b.echoSpots.filter((e) => e.until > tick);
 
   // ---- sight, every 3rd tick, staggered by id
   let target: Body | null = null;
@@ -434,7 +430,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     b.lastZ = target.move.z;
   }
 
-  // ---- hearing: enemy sounds in range. Echoes are believed unless the bot sees through them (difficulty) or scanned them.
+  // ---- hearing: enemy sounds in range (a phantom's replayed sounds sound real: only a scan tells)
   let heard: SoundEvent | null = null;
   let heardRank = 0;
   let heardD = Infinity;
@@ -445,18 +441,6 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     const d = Math.hypot(s.x - m.x, s.y - m.y, s.z - m.z);
     if (d > radius) continue;
     b.stats.heard++;
-    if (s.echo && s.kind !== "hum") { // a hum is always a residual: it marks a carrier's trail, not a fake
-      if (b.echoSpots.some((e) => Math.hypot(e.x - s.x, e.y - s.y, e.z - s.z) < 1.5)) {
-        b.stats.discerned++;
-        b.stats.scanSaved++;
-        continue;
-      }
-      if (hash01(p.id, tick, 31 + i) < L.discern) {
-        b.stats.discerned++;
-        continue;
-      }
-      b.stats.fooled++;
-    }
     const rank = SOUND_RANK[s.kind] + (s.kind === "shot" ? S.shotRank : 0);
     if (rank > heardRank || (rank === heardRank && d < heardD)) {
       heard = s;
@@ -472,7 +456,7 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     if (d > MAP_EVENT.pingChase) continue;
     b.stats.pings++;
     if (SOUND_RANK.shot >= heardRank && d < heardD) {
-      heard = { e: "sound", kind: "step", owner: pg.id, x: pg.x, y: pg.y, z: pg.z, echo: false, quiet: false, weapon: null };
+      heard = { e: "sound", kind: "step", owner: pg.id, x: pg.x, y: pg.y, z: pg.z, quiet: false, weapon: null };
       heardRank = SOUND_RANK.shot;
       heardD = d;
       heardPing = true;

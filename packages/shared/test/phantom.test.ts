@@ -94,7 +94,7 @@ describe("Phantom (GDD §4.2)", () => {
     place(b, -18, -18); // 5 m ahead of a's aim: a's real burst hits b
     const realShots: [number, number, number][] = [];
     for (let i = 0; i < s(1); i++) {
-      for (const e of tick(world, a, { pitch: PITCH_CHEST, buttons: i < 10 ? FIRE : 0 })) if (e.e === "sound" && e.kind === "shot" && !e.echo) realShots.push([e.x, e.y, e.z]);
+      for (const e of tick(world, a, { pitch: PITCH_CHEST, buttons: i < 10 ? FIRE : 0 })) if (e.e === "sound" && e.kind === "shot") realShots.push([e.x, e.y, e.z]);
     }
     expect(realShots.length).toBe(4);
     expect(b.hp).toBeLessThan(MAX_HP);
@@ -102,7 +102,7 @@ describe("Phantom (GDD §4.2)", () => {
     tick(world, a, { buttons: Q });
     const replay: SimEvent[] = [];
     for (let i = 0; i < s(1.2); i++) replay.push(...tick(world, a));
-    const shotSounds = replay.filter((e) => e.e === "sound" && e.kind === "shot" && !e.echo);
+    const shotSounds = replay.filter((e) => e.e === "sound" && e.kind === "shot");
     expect(shotSounds.map((e) => (e.e === "sound" ? [e.x, e.y, e.z] : null))).toEqual(realShots);
     for (const e of shotSounds) if (e.e === "sound") expect(e.owner).toBe(a.id);
     expect(replay.filter((e) => e.e === "shot")).toHaveLength(4); // tracers
@@ -176,7 +176,7 @@ describe("Phantom (GDD §4.2)", () => {
 });
 
 describe("Scan Pulse (GDD §4.3)", () => {
-  it("marks pending echoes and phantoms within 20 m, not beyond; real loud steps while active; 1 charge, 40 s", () => {
+  it("marks phantoms within 20 m, not beyond; real loud steps while active; 1 charge, 40 s", () => {
     const world = new World(BLACKSITE);
     const a = world.addPlayer("a", 0); // scanner
     const e1 = world.addPlayer("near", 1);
@@ -184,20 +184,17 @@ describe("Scan Pulse (GDD §4.3)", () => {
     place(a, -20, -20);
     place(e1, -20, -12); // 8 m away
     place(e2, 20, 20); // ~57 m away
-    // both enemies fire once (residuals pending), e1 records a phantom of standing there
-    for (let i = 0; i < 3; i++) {
-      tick(world, e1, { buttons: i === 0 ? FIRE : 0 });
-      tick(world, e2, { buttons: i === 0 ? FIRE : 0 });
-    }
+    // both enemies drop a phantom of standing there
+    for (let i = 0; i < 3; i++) tick(world, null);
     tick(world, e1, { buttons: Q });
+    tick(world, e2, { buttons: Q });
     tick(world, null);
+    expect(world.phantoms).toHaveLength(2);
     const ev = tick(world, a, { buttons: F });
     const marks = ev.filter((e) => e.e === "scanMark");
     expect(ev.some((e) => e.e === "scan" && e.owner === a.id)).toBe(true);
-    const echoMarks = marks.filter((e) => e.e === "scanMark" && e.kind === "echo");
-    expect(echoMarks).toHaveLength(1); // e1's shot residual; e2's is too far
     const phMarks = marks.filter((e) => e.e === "scanMark" && e.kind === "phantom");
-    expect(phMarks).toHaveLength(1);
+    expect(phMarks).toHaveLength(1); // e1's; e2's is too far
     for (const m of marks) if (m.e === "scanMark") expect(m.owner).toBe(a.id);
     // while active (2 s): e1 runs, its real steps are marked; after it ends, they aren't
     const during: SimEvent[] = [];

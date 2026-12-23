@@ -26,7 +26,7 @@ describe("training (B9b)", () => {
     expect(t.step!.id).toBe("shoot");
     for (const [id, o] of [
       ["shoot", { dummyHits: 1 }],
-      ["echo", { ownEchoes: 1 }],
+      ["quiet", { quiet: 4 }],
       ["phantom", { phantoms: 1 }],
       ["scan", { scans: 1 }],
     ] as const) {

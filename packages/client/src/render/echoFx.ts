@@ -24,7 +24,7 @@ void main() {
   gl_FragColor = vec4(color * (0.06 + rim) * opacity, 1.0);
 }`;
 
-/** Canvas sprite texture for scan marks: a red X (echo/phantom) or a white ring (real footstep). */
+/** Canvas sprite texture for scan marks: a red X (phantom) or a white ring (real footstep). */
 function markTexture(kind: "x" | "ring"): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
@@ -60,7 +60,7 @@ function markTexture(kind: "x" | "ring"): THREE.CanvasTexture {
 /**
  * Echo-system visuals (B4b), placeholder art:
  * - ripple: a teal ring where a bullet passed through a phantom (GDD §4.2 tell), seen by everyone;
- * - scan: an expanding pulse shell, red X marks on echoes/phantoms, white rings on real footsteps.
+ * - scan: an expanding pulse shell, red X marks on phantoms, white rings on real footsteps.
  * Scan marks are visible through walls (that is the point of the gadget) for 2 s.
  */
 export class EchoFx {
@@ -120,7 +120,7 @@ export class EchoFx {
   }
 
   /** `follow`: a phantom id to stick to (its X moves with it), else 0. */
-  mark(kind: "echo" | "phantom" | "step", x: number, y: number, z: number, follow: number, life: number): void {
+  mark(kind: "phantom" | "step", x: number, y: number, z: number, follow: number, life: number): void {
     const sprite = new THREE.Sprite((kind === "step" ? this.ringMat : this.xMat).clone()); // own material: each mark fades on its own
     sprite.position.set(x, y + (kind === "step" ? 0.15 : 1.0), z);
     sprite.scale.setScalar(kind === "step" ? 0.45 : 0.55);

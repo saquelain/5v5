@@ -46,8 +46,8 @@ const { chromium } = require("playwright");
     if (c.shotsFired >= 4 && c.hitsShown >= 1) break;
   }
   await page.mouse.up();
-  // B4a: strafe right, away from where we fired: our own residual gunshots must replay 5–8 s
-  // after the burst, on our LEFT, as hollow ring markers.
+  // B4a: strafe right, away from where we fired
+  // after the burst.
   await page.keyboard.down("KeyD");
   await page.waitForTimeout(1000);
   await page.keyboard.up("KeyD");
@@ -58,20 +58,14 @@ const { chromium } = require("playwright");
   // full magazine, not a fixed time (LESSONS 27; a fixed 4 s failed once in B7c).
   await page.waitForFunction(() => window.__echo.gun().mag[0] === 25, null, { timeout: 12000 }).catch(() => {});
   const gunAfter = await page.evaluate(() => window.__echo.gun());
-  // B4a (range, no bots, deterministic): wait for our own echo (5–8 s after the burst).
-  let echoRange = null;
-  for (let t = 0; t < 40; t++) {
-    echoRange = await page.evaluate(() => window.__echo.audio());
-    if (echoRange.ringEchoPings >= 1) break;
-    await page.waitForTimeout(250);
-  }
-  if (shot) await page.screenshot({ path: shot.replace(".png", "-echo.png") });
-  // left = negative angle; allow ±50° (we drift a little while strafing)
-  const echoLeft = echoRange.lastEchoAngle !== null && Math.abs(echoRange.lastEchoAngle + Math.PI / 2) < 0.87;
-  const echoOk = echoRange.ctx === "running" && echoRange.echoes >= 1 && echoRange.ringEchoPings >= 1 && echoLeft;
+  // Sounds play once (2026-12-23: the 5–8 s echo replays were removed): standing still on the range (no bots),
+  // nothing more arrives in the 6.5 s after the burst and reload.
+  const audio0 = await page.evaluate(() => window.__echo.audio());
   // B4b (range): stand still, strafe away, turn back, Q: the phantom appears where we stood 6 s ago.
-  // Shooting it must ripple (bullets pass through); F then marks it (and our pending echoes).
+  // Shooting it must ripple (bullets pass through); F then marks it.
   await page.waitForTimeout(6500);
+  const echoRange = await page.evaluate(() => window.__echo.audio());
+  const echoOk = echoRange.ctx === "running" && echoRange.soundEvents === audio0.soundEvents;
   const p0 = await page.evaluate(() => window.__echo.state());
   await page.keyboard.down("KeyD");
   await page.waitForTimeout(1000);
@@ -360,7 +354,7 @@ const { chromium } = require("playwright");
     ldAfter.doorsShown === 0 && ldAfter.solids === solidsBase && blocksAfter.every((b) => !b);
   const events = { power, alarm, lockdown, feedRows: ldAfter.feedRows };
   const eventsOk = powerOk && alarmOk && lockdownOk;
-  const result = { parts: { combatOk, skirmishOk, matchOk, eventsOk }, events, eventsOk: { powerOk, alarmOk, lockdownOk }, match: matchRes, abilities, echoRange: { echoes: echoRange.echoes, ringEchoPings: echoRange.ringEchoPings, heard: echoRange.heard, lastEchoAngleDeg: echoRange.lastEchoAngle === null ? null : Math.round((echoRange.lastEchoAngle * 180) / Math.PI) }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  const result = { parts: { combatOk, skirmishOk, matchOk, eventsOk }, events, eventsOk: { powerOk, alarmOk, lockdownOk }, match: matchRes, abilities, noReplay: { before: audio0.soundEvents, after: echoRange.soundEvents, ctx: echoRange.ctx }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
   const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk && matchOk && eventsOk;

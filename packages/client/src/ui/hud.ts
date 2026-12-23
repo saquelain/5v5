@@ -387,11 +387,9 @@ export class Hud {
 
   /**
    * Sound ring marker (GDD §4.1 accessibility). `angle` 0 = ahead, + = right. `strength` 0..1 from distance.
-   * Echoes get the same marker with a hollow centre.
    */
-  ringPing(angle: number, echo: boolean, strength: number): void {
+  ringPing(angle: number, strength: number): void {
     const i = document.createElement("i");
-    if (echo) i.className = "echo";
     i.style.setProperty("--a", `${angle}rad`);
     i.style.setProperty("--s", (0.55 + 0.45 * strength).toFixed(2));
     i.addEventListener("animationend", () => i.remove());
@@ -482,8 +480,8 @@ function keysHtml(label: (a: Action) => string): string {
           ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
           <div class="kh">FIGHT</div>
           ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary (range)")}${key(k("interact", "E"), "take core")}
-          <div class="kh echo">ECHO</div>
-          ${key(k("phantom", "Q"), "Phantom: replays your last 6 s")}${key(k("scan", "F"), "Scan: reveals echoes and phantoms, 20 m")}
+          <div class="kh echo">ABILITIES</div>
+          ${key(k("phantom", "Q"), "Phantom: replays your last 6 s")}${key(k("scan", "F"), "Scan: reveals phantoms and footsteps, 20 m")}
           <div class="kh">MORE</div>
           ${key(k("scoreboard", "Tab"), "scoreboard")}${key("Esc", "pause")}`;
 }

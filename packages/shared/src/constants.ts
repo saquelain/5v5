@@ -10,7 +10,7 @@ export const PLAYER = {
   eyeStand: 1.62,
   eyeCrouch: 1.02,
 
-  speedRun: 5.0, // default movement: fast but noisy (leaves residual echoes from B4)
+  speedRun: 5.0, // default movement: fast but noisy (loud footsteps)
   speedSprint: 7.0, // forward only, not while crouched
   speedWalk: 2.6, // silent
   speedCrouch: 2.3, // silent
@@ -126,8 +126,8 @@ export interface WeaponDef {
   recoil: [number, number][];
   recoilRecover: number; // per second, exponential
   range: number;
-  /** B11a: how far this weapon's shot (and its echo) carries, if not the usual `SOUND.shot`. */
-  loud?: { real: number; echo: number };
+  /** B11a: how far this weapon's shot carries (m), if not the usual `SOUND.shot`. */
+  loud?: number;
   /** One line for the loadout card. */
   role: string;
 }
@@ -165,14 +165,14 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
   },
   /**
    * B11a (GDD §5): bolt sniper. One shot to the head (55 × 2.5), two to the body at any range on this map
-   * (never below 50), loud: heard across the whole map, its echo 75 m. Hip fire is wild and the spread only
+   * (never below 50), loud: heard across the whole map. Hip fire is wild and the spread only
    * closes as the scope comes up (0.35 s), so a quick-scope is a gamble; moving while scoped widens it again.
    */
   longline: {
     name: "LONGLINE", auto: false, interval: 1.3, damage: 55, falloffStart: 30, falloffEnd: 60, minDamage: 50, headMult: 2.5,
     pellets: 1, mag: 5, reserve: 20, reload: 3.0, shellReload: false, draw: 0.7, adsTime: 0.35, zoom: 3.4,
     spreadHip: 0.1, spreadAds: 0.0008, spreadMove: 0.08, spreadAir: 0.15,
-    recoil: [r(70, 0)], recoilRecover: 5, range: 160, loud: { real: 100, echo: 75 }, role: "one-shot head",
+    recoil: [r(70, 0)], recoilRecover: 5, range: 160, loud: 100, role: "one-shot head",
   },
 };
 
@@ -267,40 +267,31 @@ export const BOT_STYLE: Record<BotStyle, BotStyleDef> = {
 };
 /**
  * Difficulty (GDD §10): reaction 200–450 ms across the levels, aim error, and how often a bot
- * recognises a residual echo for what it is (`discern`); a fooled bot goes to investigate a sound
- * that happened 5–8 s ago.
+ * and how fast its aim settles.
  */
-export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimErrorStart: number; aimErrorMin: number; aimSettle: number; discern: number }> = {
-  easy: { reaction: [0.36, 0.45], aimErrorStart: 0.16, aimErrorMin: 0.045, aimSettle: 1.6, discern: 0.1 },
-  normal: { reaction: [0.28, 0.38], aimErrorStart: 0.11, aimErrorMin: 0.025, aimSettle: 1.2, discern: 0.45 },
-  hard: { reaction: [0.2, 0.28], aimErrorStart: 0.07, aimErrorMin: 0.015, aimSettle: 0.8, discern: 0.8 },
+export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimErrorStart: number; aimErrorMin: number; aimSettle: number }> = {
+  easy: { reaction: [0.36, 0.45], aimErrorStart: 0.16, aimErrorMin: 0.045, aimSettle: 1.6 },
+  normal: { reaction: [0.28, 0.38], aimErrorStart: 0.11, aimErrorMin: 0.025, aimSettle: 1.2 },
+  hard: { reaction: [0.2, 0.28], aimErrorStart: 0.07, aimErrorMin: 0.015, aimSettle: 0.8 },
 };
 
-// ---------------------------------------------------------------- B4a sound + residual echoes (GDD §4.1, TECH.md tiers)
+// ---------------------------------------------------------------- B4a sound (GDD §4.1, TECH.md tiers)
 export type SoundKind = "shot" | "step" | "land" | "reload" | "hum";
-/** Hearing radius (m) of the real sound and of its residual echo. */
-export const SOUND: Record<SoundKind, { real: number; echo: number }> = {
-  shot: { real: 60, echo: 45 },
-  step: { real: 18, echo: 13 },
-  land: { real: 15, echo: 11 },
-  reload: { real: 8, echo: 6 },
-  hum: { real: 22, echo: 22 }, // the core hum only ever plays as a residual (TECH.md tiers)
+/** Hearing radius (m) of each sound. 2026-12-23: sounds play once (the delayed echo replays were removed). */
+export const SOUND: Record<SoundKind, number> = {
+  shot: 60,
+  step: 18,
+  land: 15,
+  reload: 8,
+  hum: 22, // a carried core, every MATCH.humEvery s
 };
-/** Walking (Z) and crouching: a 4 m step, no residual. */
+/** Walking (Z) and crouching: a 4 m step. */
 export const QUIET_STEP_RADIUS = 4;
 /**
- * B8b anti-cheat: a client is only sent another player's sound (or any echo) within its hearing radius plus this
+ * B8b anti-cheat: a client is only sent another player's sound within its hearing radius plus this
  * margin of where it listens. The margin covers the client's predicted ears being ahead of the server's.
  */
 export const HEAR_MARGIN = 4;
-/** A residual replays once, this many seconds later. */
-export const ECHO_DELAY: [number, number] = [5, 8];
-/**
- * Sounds of one owner and kind inside the same window share one delay, so a burst replays as a burst
- * and a run as a run (a separate delay per step would scramble them into noise).
- */
-export const ECHO_GROUP_TIME = 2;
-export const ECHO_VOLUME = 0.7;
 /** Metres per footstep. */
 export const STRIDE = { run: 2.0, sprint: 2.4, quiet: 1.4 };
 /** Moving faster than this (m/s, on the ground) makes a loud step: between walk (2.6) and ADS-run (3.25). */
@@ -319,8 +310,6 @@ export const SCAN = {
   duration: 2, // s
   charges: 1,
   recharge: 40, // s
-  /** Pending echoes closer together than this are shown as one mark. */
-  mergeDist: 1,
 };
 
 // ---------------------------------------------------------------- B10a characters (GDD §6)
@@ -335,14 +324,15 @@ export type FAbility = "scan" | "wideScan" | "silentRun";
 export const CHARACTERS: Record<CharacterId, { name: string; role: string; q: QAbility; f: FAbility; blurb: string }> = {
   operative: { name: "OPERATIVE", role: "standard", q: "phantom", f: "scan", blurb: "Phantom and Scan Pulse." },
   ghost: { name: "GHOST", role: "deceiver", q: "longPhantom", f: "scan", blurb: "Long Phantom: 9 s, and Q again makes it peel away from your path." },
-  spectre: { name: "SPECTRE", role: "tracker", q: "phantom", f: "wideScan", blurb: "Wide Scan: 30 m, and its echo marks stay until each echo plays." },
-  wraith: { name: "WRAITH", role: "infiltrator", q: "phantom", f: "silentRun", blurb: "Silent Run: 5 s of running with no footsteps and no echoes. No Scan." },
+  spectre: { name: "SPECTRE", role: "tracker", q: "phantom", f: "wideScan", blurb: "Wide Scan: 30 m, and the phantoms it finds stay marked for 5 s." },
+  wraith: { name: "WRAITH", role: "infiltrator", q: "phantom", f: "silentRun", blurb: "Silent Run: 5 s of running with no footsteps. No Scan." },
 };
 export const GHOST = {
   seconds: 9, // Long Phantom: history replayed (270 samples)
 };
 export const SPECTRE = {
   radius: 30, // m (Scan Pulse: 20)
+  markTime: 5, // s a Wide Scan phantom mark stays (Scan Pulse: SCAN.duration)
 };
 export const WRAITH = {
   duration: 5, // s of silent running
@@ -381,7 +371,7 @@ export const MATCH = {
   pickupTime: 1.5, // s holding E
   pickupRadius: 2, // m
   carrierSpeed: 0.85, // × run speed, and no sprint
-  humEvery: 2, // s between core-hum residuals
+  humEvery: 2, // s between core hums
   terminalEvery: 90, // s before the active terminal moves
   terminalWarn: 15, // s of warning before it moves
   uploadTime: 4, // s standing at the terminal

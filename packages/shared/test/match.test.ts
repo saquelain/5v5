@@ -111,24 +111,15 @@ describe("BLACKSITE match (B6a)", () => {
     expect(speed(true, BTN.SPRINT)).toBeCloseTo(PLAYER.speedRun * MATCH.carrierSpeed, 1);
   });
 
-  it("the core hums every 2 s as a residual only: no live hum, the echoes replay later where the carrier was", () => {
+  it("the core hums live every 2 s where the carrier is", () => {
     const { world, p } = setup();
-    grab(world, p);
-    const live: SimEvent[] = [];
-    const echoes: SimEvent[] = [];
+    grab(world, p); // the first hum comes on the pickup tick (inside grab)
+    const hums: SimEvent[] = [];
     for (let i = 0; i < s(14); i++) {
-      for (const e of tick(world)) {
-        if (e.e === "sound" && e.kind === "hum") (e.echo ? echoes : live).push(e);
-      }
+      for (const e of tick(world)) if (e.e === "sound" && e.kind === "hum") hums.push(e);
     }
-    expect(live).toHaveLength(0);
-    // 8 hums in 14 s, of which those older than the 5–8 s echo delay have replayed
-    expect(echoes.length).toBeGreaterThanOrEqual(4);
-    expect(echoes.length).toBeLessThanOrEqual(6);
-    for (const e of echoes) if (e.e === "sound") expect(Math.hypot(e.x - p.move.x, e.z - p.move.z)).toBeLessThan(0.5);
-    const queued = world.residuals.filter((r) => r.ev.kind === "hum").length;
-    // the first hum comes on the pickup tick (inside grab), then one every 2 s
-    expect(queued + echoes.length).toBe(1 + Math.floor(14 / MATCH.humEvery));
+    expect(hums).toHaveLength(Math.floor(14 / MATCH.humEvery));
+    for (const e of hums) if (e.e === "sound") expect(Math.hypot(e.x - p.move.x, e.z - p.move.z)).toBeLessThan(0.5);
   });
 
   it("killing the carrier drops the core where they last stood; the killer is credited; anyone can take it", () => {

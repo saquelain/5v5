@@ -16,8 +16,8 @@ import {
   MAP_EVENT,
   PLAYER,
   RESPAWN_TIME,
-  SCAN,
   SPAWN_PROTECT,
+  SPECTRE,
   TICK_DT,
   TICK_RATE,
   WEAPONS,
@@ -43,7 +43,7 @@ import type { GameMap } from "../map/types.js";
 import { hitboxes, trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
 import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
-import { echoTick, footstep, newStepTracker, type StepTracker } from "./sound.js";
+import { footstep, newStepTracker, type StepTracker } from "./sound.js";
 import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanMark } from "./bots/brain.js";
 import { navFor, type NavGraph } from "./bots/nav.js";
 import { damageAt, newGun, stepGun, type GunState, type Shot } from "./weapons.js";
@@ -116,10 +116,10 @@ export type SimEvent =
   | { e: "kill"; killer: number; victim: number; weapon: WeaponId | null; head: boolean }
   | { e: "spawn"; id: number; x: number; y: number; z: number; onTeammate: boolean }
   /**
-   * A sound (GDD §4.1). `echo` = the residual replay of an earlier sound, at the ORIGINAL position.
-   * `quiet` = a walking/crouching step (4 m, no residual). Hearing radius per kind: SOUND in constants.
+   * A sound (GDD §4.1), heard once where it happened. `quiet` = a walking/crouching step (4 m).
+   * Hearing radius per kind: SOUND in constants.
    */
-  | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; echo: boolean; quiet: boolean; weapon: WeaponId | null }
+  | { e: "sound"; kind: SoundKind; owner: number; x: number; y: number; z: number; quiet: boolean; weapon: WeaponId | null }
   | AbilityEvent
   | MatchEvent
   | AlarmPing;
@@ -136,12 +136,12 @@ export type AbilityEvent =
   | {
       e: "scanMark";
       owner: number;
-      kind: "echo" | "phantom" | "step";
+      kind: "phantom" | "step";
       id: number;
       x: number;
       y: number;
       z: number;
-      /** B10a SPECTRE: seconds the mark stays (an echo's until it plays); absent = the scan's 2 s. */
+      /** B10a SPECTRE: seconds the mark stays (Wide Scan: SPECTRE.markTime); absent = the scan's 2 s. */
       ttl?: number;
     };
 
@@ -174,12 +174,10 @@ export class World implements MatchHost {
   readonly dummies: Dummy[] = [];
   /** Bot brains (B5a), by player id. */
   readonly brains = new Map<number, BotBrain>();
-  /** Sounds since the bots last thought: what they hear next tick (real, echoes, phantom replays). */
+  /** Sounds since the bots last thought: what they hear next tick (real ones and phantom replays). */
   private audible: SoundEvent[] = [];
   /** Scan marks since the bots last thought (each bot reads only its own). */
   private marks: ScanMark[] = [];
-  /** Residual echoes waiting to replay (GDD §4.1), in emission order. */
-  readonly residuals: { at: number; ev: SoundEvent }[] = [];
   /** Active phantoms (B4b). */
   readonly phantoms: Phantom[] = [];
   private nextPhantomId = 5000;
@@ -395,7 +393,7 @@ export class World implements MatchHost {
     this.events.push(ev);
   }
 
-  /** MatchHost: a core-hum residual where the carrier is (recorded, so the carrier's phantom hums too). */
+  /** MatchHost: a core hum where the carrier is (recorded, so the carrier's phantom hums too). */
   hum(p: SimPlayer): void {
     this.sound(p.id, "hum", p.move.x, p.move.y, p.move.z, false, null, p.abil.tickSounds);
   }
@@ -411,7 +409,6 @@ export class World implements MatchHost {
       return;
     }
     this.stepDummies();
-    this.replayResiduals();
     this.stepPhantoms();
     if (this.brains.size) {
       const view = {
@@ -483,7 +480,7 @@ export class World implements MatchHost {
         const m = p.move;
         const rec = p.abil.tickSounds;
         const step = footstep(p.steps, { x: bx, z: bz }, m);
-        // B10a WRAITH Silent Run: no footsteps or landings at all (so no residuals, and the phantom is silent too)
+        // B10a WRAITH Silent Run: no footsteps or landings at all (and the phantom is silent too)
         const silent = p.abil.silentT > 0;
         if (step && !silent) this.sound(p.id, "step", m.x, m.y, m.z, step === "quiet", null, rec);
         // fall speed before this tick's gravity is a slight underestimate: fine for a threshold
@@ -603,25 +600,16 @@ export class World implements MatchHost {
     this.phantoms.length = keep;
   }
 
-  /** GDD §4.3: pending echoes and phantoms within 20 m now; real loud footsteps while it lasts (see sound()). */
+  /** GDD §4.3: phantoms within 20 m now; real loud footsteps while it lasts (see sound()). */
   private scanPulse(p: SimPlayer): void {
     const { x, y, z } = p.move;
     this.events.push({ e: "scan", owner: p.id, x, y, z });
     const radius = scanRadius(p.abil.character);
-    // B10a SPECTRE: echo marks stay until the echo plays (a trail to follow), not just the scan's 2 s
+    // B10a SPECTRE: Wide Scan's phantom marks stay longer than the scan's 2 s
     const wide = CHARACTERS[p.abil.character].f === "wideScan";
     const near = (ax: number, ay: number, az: number): boolean => Math.hypot(ax - x, ay - y, az - z) <= radius;
-    const marked: { x: number; y: number; z: number }[] = [];
-    for (const r of this.residuals) {
-      const ev = r.ev;
-      if (!near(ev.x, ev.y, ev.z)) continue;
-      if (marked.some((m) => Math.hypot(m.x - ev.x, m.y - ev.y, m.z - ev.z) < SCAN.mergeDist)) continue;
-      marked.push(ev);
-      const ttl = wide ? Math.max(SCAN.duration, (r.at - this.tick) * TICK_DT) : undefined;
-      this.mark({ e: "scanMark", owner: p.id, kind: "echo", id: 0, x: ev.x, y: ev.y, z: ev.z, ...(ttl ? { ttl } : {}) });
-    }
     for (const ph of this.phantoms) {
-      if (near(ph.move.x, ph.move.y, ph.move.z)) this.mark({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z });
+      if (near(ph.move.x, ph.move.y, ph.move.z)) this.mark({ e: "scanMark", owner: p.id, kind: "phantom", id: ph.id, x: ph.move.x, y: ph.move.y, z: ph.move.z, ...(wide ? { ttl: SPECTRE.markTime } : {}) });
     }
   }
 
@@ -661,7 +649,7 @@ export class World implements MatchHost {
   }
 
   /**
-   * Emit a sound now and (unless quiet) queue its residual echo. `rec` records it for the owner's
+   * Emit a sound now, heard once. `rec` records it for the owner's
    * phantom. Phantom sounds look exactly like real ones on the wire (same owner): only Scan Pulse tells.
    */
   private sound(
@@ -676,13 +664,9 @@ export class World implements MatchHost {
     dir: [number, number, number] | null = null,
     fromPhantom = false,
   ): void {
-    const ev: SoundEvent = { e: "sound", kind, owner, x, y, z, echo: false, quiet, weapon };
-    // the core hum is only ever heard as its residual (a trail), never live (TECH.md tiers)
-    if (kind !== "hum") {
-      this.events.push(ev);
-      this.audible.push(ev);
-    }
-    if (!quiet) this.residuals.push({ at: echoTick(owner, kind, this.tick), ev: { ...ev, echo: true } });
+    const ev: SoundEvent = { e: "sound", kind, owner, x, y, z, quiet, weapon };
+    this.events.push(ev);
+    this.audible.push(ev);
     rec?.push({ kind, x, y, z, quiet, weapon, dir });
     // Scan Pulse: real, audible footsteps of other players near an active scanner get a white outline
     if (kind === "step" && !quiet && !fromPhantom) {
@@ -697,19 +681,6 @@ export class World implements MatchHost {
   private mark(m: ScanMark): void {
     this.events.push(m);
     this.marks.push(m);
-  }
-
-  /** Residuals due this tick replay once, then are gone (owner moved, dead or left: it doesn't matter). */
-  private replayResiduals(): void {
-    let keep = 0;
-    for (const r of this.residuals) {
-      if (r.at <= this.tick) {
-        this.events.push(r.ev);
-        this.audible.push(r.ev);
-      }
-      else this.residuals[keep++] = r;
-    }
-    this.residuals.length = keep;
   }
 
   /** GDD §2: at a living teammate who has been out of combat for CALM_FOR_TEAM_SPAWN s, else at the squad spawn. */

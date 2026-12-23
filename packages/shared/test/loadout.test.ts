@@ -94,13 +94,11 @@ describe("Longline (GDD §5)", () => {
     expect(currentSpread(g, a.move)).toBeGreaterThan(0.03); // moving while scoped
   });
 
-  it("is loud: its shot is heard across the map, its echo at 75 m; other guns keep the usual radius", () => {
-    const shot = (weapon: "longline" | "carbine", echo: boolean): number => soundRadius({ kind: "shot", echo, quiet: false, weapon });
-    expect(shot("longline", false)).toBe(100);
-    expect(shot("longline", true)).toBe(75);
-    expect(shot("carbine", false)).toBe(SOUND.shot.real);
-    expect(shot("carbine", true)).toBe(SOUND.shot.echo);
-    expect(soundRadius({ kind: "step", echo: false, quiet: false, weapon: "longline" })).toBe(SOUND.step.real);
+  it("is loud: its shot is heard across the map; other guns keep the usual radius", () => {
+    const shot = (weapon: "longline" | "carbine"): number => soundRadius({ kind: "shot", quiet: false, weapon });
+    expect(shot("longline")).toBe(100);
+    expect(shot("carbine")).toBe(SOUND.shot);
+    expect(soundRadius({ kind: "step", quiet: false, weapon: "longline" })).toBe(SOUND.step);
   });
 });
 

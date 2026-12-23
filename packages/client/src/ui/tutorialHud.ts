@@ -39,7 +39,7 @@ export class TutorialHud {
       this.end.hidden = false;
       const secs = Math.round((t.finishedAt - t.startedAt) / 1000);
       const skipped = t.skipped.size;
-      this.end.querySelector(".tsum")!.textContent = `${STEPS.length - skipped} of ${STEPS.length} done in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}${skipped ? ` · ${skipped} skipped` : ""}. Bots hear everything you just did: in a match, every echo is a clue.`;
+      this.end.querySelector(".tsum")!.textContent = `${STEPS.length - skipped} of ${STEPS.length} done in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}${skipped ? ` · ${skipped} skipped` : ""}. Bots hear everything you just did: in a match, every sound is a clue.`;
       return;
     }
     const s = t.step!;

@@ -9,6 +9,8 @@ export const TUTORIAL = {
   /** Metres walked that finish the first step, part of it sprinting. */
   moveM: 10,
   sprintM: 3,
+  /** Metres walked quietly (walk key or crouched) that finish the QUIET step. */
+  quietM: 4,
   /** A finished step shows its tick this long before the next one. */
   tickMs: 900,
   storageKey: "echo.tutorial",
@@ -19,8 +21,8 @@ export interface TutFacts {
   walked: number;
   sprinted: number;
   dummyHits: number;
-  /** Your own echoes heard (your steps or shots played back 5–8 s later). */
-  ownEchoes: number;
+  /** Metres moved quietly (walking or crouched: footsteps heard only 4 m away). */
+  quiet: number;
   phantoms: number;
   scans: number;
   carrying: boolean;
@@ -28,7 +30,7 @@ export interface TutFacts {
 }
 
 export interface TutStep {
-  id: "move" | "shoot" | "echo" | "phantom" | "scan" | "core";
+  id: "move" | "shoot" | "quiet" | "phantom" | "scan" | "core";
   title: string;
   /** The instruction; `{key}` names the player's own binding. */
   text: (key: (a: Action) => string) => string;
@@ -52,10 +54,10 @@ export const STEPS: readonly TutStep[] = [
     done: (n, s) => n.dummyHits > s.dummyHits,
   },
   {
-    id: "echo",
-    title: "ECHOES",
-    text: (k) => `Sprint or shoot, then stop and listen: 5 to 8 s later it echoes back where it happened, and anyone near hears it. ${k("walk")} (walk) or ${k("crouch")} moves silently.`,
-    done: (n, s) => n.ownEchoes > s.ownEchoes,
+    id: "quiet",
+    title: "MOVE QUIETLY",
+    text: (k) => `Running footsteps carry 18 m: enemies hear you coming. Hold ${k("walk")} (walk) or ${k("crouch")} and move: quiet steps carry only 4 m.`,
+    done: (n, s) => n.quiet - s.quiet >= TUTORIAL.quietM,
   },
   {
     id: "phantom",
@@ -66,7 +68,7 @@ export const STEPS: readonly TutStep[] = [
   {
     id: "scan",
     title: "SCAN PULSE",
-    text: (k) => `Press ${k("scan")}: a Scan Pulse shows echoes and phantoms within 20 m, so you can see through a fake.`,
+    text: (k) => `Press ${k("scan")}: a Scan Pulse marks phantoms and real running footsteps within 20 m, so you can see through a fake.`,
     done: (n, s) => n.scans > s.scans,
   },
   {
@@ -78,7 +80,7 @@ export const STEPS: readonly TutStep[] = [
   },
 ];
 
-export const ZERO_FACTS: TutFacts = { walked: 0, sprinted: 0, dummyHits: 0, ownEchoes: 0, phantoms: 0, scans: 0, carrying: false, extractions: 0 };
+export const ZERO_FACTS: TutFacts = { walked: 0, sprinted: 0, dummyHits: 0, quiet: 0, phantoms: 0, scans: 0, carrying: false, extractions: 0 };
 
 /** The training's progress. `update` once per frame with the latest facts. */
 export class Tutorial {

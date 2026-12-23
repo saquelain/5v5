@@ -20,12 +20,12 @@
   src/constants.ts       tuning numbers (weapons, speeds, timers): balance lives here
   src/math/              vec3, aabb, ray, rng (seeded)
   src/map/               map data (boxes, zones, spawns, sites, nav graph) + loader
-  src/sim/               World, entities, movement, weapons, damage, echoes, objectives, events
+  src/sim/               World, entities, movement, weapons, damage, sound, phantoms, objectives, events
   src/sim/bots/          nav graph (nav.ts) + bot brain (brain.ts) -> produces PlayerInput like a human
   src/net/protocol.ts    message types + encode/decode
 /packages/client/        Vite + Three.js
   src/render/            scene, map mesh builder, player models, viewmodel, fx
-  src/audio/             synth sounds, echo variants, spatial mixer
+  src/audio/             synth sounds, spatial mixer
   src/input/             pointer lock, keybinds
   src/net/               transport: LocalTransport (Worker) | SocketTransport (WS)
   src/ui/                HUD, menus (plain DOM + CSS, no framework)
@@ -48,19 +48,18 @@
 - **Inputs, not positions:** the client sends `{seq, dt, moveX, moveZ, yaw, pitch, buttons}`. The server never trusts positions from the client.
 - RNG: one seeded RNG per World, so matches can be replayed for debugging.
 
-## Echo system implementation
-- `SoundEvent {id, kind, pos, t, ownerId, loudness, isEcho}` is emitted by the sim.
-- Each noisy event is added to `World.residuals` with `replayAt = t + rand(5..8)s` (the condition can modify this). When the time is reached, the sim emits the same event with `isEcho=true`.
+## Sound and phantom implementation
+- `SoundEvent {kind, owner, x, y, z, quiet, weapon}` is emitted by the sim once, where it happens. 2026-12-23 (the user's call): the residual echo replays (`World.residuals`, `echoTick`, the `echo` flag, the client's comb/swell tell, bot echo discernment) were removed; the core hum, once heard only as a residual, now plays live every 2 s.
 - **Phantom:** each player keeps a ring buffer of the last 6 s of `{pos, yaw, pitch, crouch, firedThisTick}` (180 samples at 30 Hz). Activating spawns a `Phantom` entity that plays the buffer back. Bullets ray-test it separately and return `phantomHit` (ripple FX), never damage.
 - **B4b as built:** `sim/abilities.ts` (RingBuffer of `PoseSample {pose, sounds made that tick}`, charges). A phantom re-emits the recorded sounds with the owner's id (so they're indistinguishable on the wire) and fake map-only tracers. `resolveShot` ray-tests phantom hitboxes up to the real hit distance and emits `ripple`. Scan emits `scan` + `scanMark {owner, kind, id}`.
 - **B7 notes:** (1) DONE B7a: `scan`/`scanMark` only to their `owner`; (2) DONE B7b: enemy clients get phantoms and players as ONE anonymous `bodies` list; (3) DONE B7a: ability charges, health, gun and input ack only in the owner's `PlayerSnap.own`.
-- **Bots perceive only SoundEvents and line of sight,** never the true positions of unseen players. Echo deception therefore works on bots too.
-- **Bots as built (B5a):** `World.step` hands each brain a `BotView`: bodies (players + phantoms, indistinguishable), the sounds since last tick (`World.audible`: real, echoes, phantom replays) and squad lookup. Sight is checked every 3rd tick (120° cone, 42 m, ray to the chest). Hearing uses the tier radii above; an echo is seen through with probability `BOT_LEVELS[level].discern`. A hit sets `alert*` on the victim's brain (like a player's damage arc). Retreat picks the nearest node by BFS that the threat can't see (≤80 rays). 8 bots: 0.11–0.17 ms per tick.
+- **Bots perceive only SoundEvents and line of sight,** never the true positions of unseen players. Phantom deception therefore works on bots too.
+- **Bots as built (B5a):** `World.step` hands each brain a `BotView`: bodies (players + phantoms, indistinguishable), the sounds since last tick (`World.audible`: real sounds and phantom replays) and squad lookup. Sight is checked every 3rd tick (120° cone, 42 m, ray to the chest). Hearing uses the tier radii below. A hit sets `alert*` on the victim's brain (like a player's damage arc). Retreat picks the nearest node by BFS that the threat can't see (≤80 rays). 8 bots: 0.11–0.17 ms per tick.
 - **Nav graph (B5a):** one node per walkable surface per 1 m column (stair heights settle the way movement would), an edge to each of the 8 neighbouring columns when the walk works: flat = sampled body sweep + ground check, height change = `stepMovement` itself; then only the strongly connected part with the first spawn is kept (crate tops you can't climb drop out). Built on first use per map and cached (~100 ms on BLACKSITE, 4,504 nodes, ~30k edges). A grid, not a navmesh: more nodes, but it is checked by the real movement code and needs no offline tool; string pulling hides the zig-zag. Revisit (navmesh or precomputed JSON) if a bigger map takes > 300 ms.
 - **Bots B5b:** nodes carry `coverLow`/`coverHigh` bitmasks (8 directions, rays at 0.9 m and 1.7 m within 1.2 m; 306 half-cover nodes on BLACKSITE). `findCover` looks ≤ 8 steps away for a node whose low cover faces the enemy and high side is open, then confirms with 2 rays (crouched hidden, standing can shoot). The retreat search checks every node in path order (≤ 400 rays, once per retreat, ~2 ms) because the nearest hidden spots are often inside doorways with no cover bits. `nearestNode(…, grid)` returns a node the bot can walk straight to (a map-wide 0.3 m sample test proves it). Bots press Q/F through normal inputs; scan marks reach them via `BotView.marks` (owner only). Personality lives in `SimPlayer.style` and `PlayerSnap.style`. 8 bots: 0.12–0.19 ms per tick on average, 3–5 ms worst tick (first run ~17 ms: JIT warm-up).
-- **Audio tells:** every synth voice plays through a route: direct (own sounds), or a `PannerNode` (others), muffled by a lowpass when a ray from the ears to the source hits the map, and for echoes through a 9 ms comb (feedback 0.55) + 1.5 % detune + a 0.18 s bandpassed pre-swell, at 70 % volume. Built live per sound (cheap at our counts), not cached buffers.
+- **Audio tells:** every synth voice plays through a route: direct (own sounds), or a `PannerNode` (others), muffled by a lowpass when a ray from the ears to the source hits the map. Built live per sound (cheap at our counts), not cached buffers.
 - **HRTF budget:** HRTF for up to 12 voices at once, equal-power beyond; 32 world voices max, and footsteps may only use 60 % of them so gunshots are never dropped for steps. F3/`__echo.audio()` counts heard, culled (out of range), capped, occluded.
-- Footsteps and landings use one shared detector (`sim/sound.ts`): the client plays its own instantly, the authority emits the same ones for everyone else. Measured with 8 bots fighting: 0.06 ms per tick, at most 158 queued residuals.
+- Footsteps and landings use one shared detector (`sim/sound.ts`): the client plays its own instantly, the authority emits the same ones for everyone else. Measured with 8 bots fighting: 0.06 ms per tick.
 - **B8 anti-cheat note (DONE B8b):** `snapshotFor` sends a sound only within `soundRadius(ev) + HEAR_MARGIN` (4 m) of where the viewer listens (their head; plus every living squadmate's while dead, for the spectator view), offline and online alike. Not yet filtered: `shot` tracers and `hit` events (no ids, but `hit.sx/sz` is a shooter position).
 
 - **Match B6a:** `Match` (sim/match.ts) is pure sim, seeded: `hash01(seed, roll, 91)` picks core sites and terminals, so a seed replays a match. The World implements `MatchHost` (emit events, make the hum) and calls `match.step` after the player loop; pickup reads `abil.prevButtons & BTN_INTERACT` (E is held, not latched, on the client). `MoveState.carrying` is part of the predicted state (85 % speed, no sprint). The hum is a residual-only SoundEvent (kind `hum`, radius 22: see the tiers below). Snapshots carry `MatchSnap` and `PlayerSnap.pickupT`; B7 must send an enemy carrier's core position only when the carrier is visible. Dev hooks in the offline worker only: `teleport`, `shield`, `endMatch`. 8 bots in a match: 0.08–0.10 ms per tick on average, 2–5 ms worst.
@@ -125,7 +124,7 @@
 ## Characters B10a (`constants.ts` CHARACTERS, `sim/abilities.ts`, World)
 - A character is data: its Q (`phantom` | `longPhantom`) and F (`scan` | `wideScan` | `silentRun`). `Abilities.character` drives the history length (`phantomSeconds`), the F slot's charges (`fSlot`) and the scan radius (`scanRadius`, 0 = no scan). New kit = an entry plus the code for a new ability id.
 - GHOST's peel: `Phantom.peel` holds a MoveState the World steps with `stepMovement` (forward, its own yaw) and a step tracker; it is never sent, so enemies can't tell a peeled phantom from a recorded one. It ends at the tick the recording would have.
-- WRAITH's Silent Run is checked where steps and landings become sounds: nothing is emitted, so nothing is recorded or queued (no residual, no phantom sound, no bot hearing).
+- WRAITH's Silent Run is checked where steps and landings become sounds: nothing is emitted, so nothing is recorded (no phantom sound, no bot hearing).
 - The pick: `character` on join/enter, `{t:"char"}` any time, cleaned by `cleanCharacter` in `decodeClient` (server) and in the worker. `World.setCharacter` swaps the kit at once only while spawn-protected; otherwise `SimPlayer.pick` is applied in `respawn`. The server room keeps it per member across matches.
 - Sources (2026-12-23): one signature ability per character on a shared baseline, easy to balance and each with counter-play ([Seele: distinct characters and loadouts](https://www.seeles.ai/resources/blogs/how-to-add-distinct-playable-characters-and-loadouts-to-your-tactical-shooter-with-ai), [GameSpot: balancing hero shooters](https://www.gamespot.com/articles/balancing-hero-shooters-is-a-science-that-requires-live-test-subjects/1100-6498352/)); silhouettes first for readability, for B10b ([Medium: readability in TF2 and Overwatch](https://medium.com/@xavierck/character-readability-in-team-fortress-2-and-overwatch-68c41d454465), [PC Gamer: Valorant's characters](https://www.pcgamer.com/uk/valorants-boring-characters-are-a-feature-not-a-bug)).
 
@@ -137,16 +136,16 @@
 - Sources (2026-12-23): compact maps make snipers dominant, so the sniper must be loud, slow and two-shot to the body ([GameSpot: why snipers are usually broken](https://gamespot.com/videos/why-sniper-rifles-are-usually-broken-in-cod-fps-games/2300-6455330/), [PC Gamer: Cold War sniper nerf](https://www.pcgamer.com/call-of-duty-cold-war-sniper-nerf), [PC Gamer: do snipers ruin multiplayer shooters](https://www.pcgamer.com/do-snipers-ruin-multiplayer-shooters)).
 
 ## Sound loudness tiers (hearing radius in metres)
-| Event | Real | Echo |
-|---|---|---|
-| Gunshot (unsuppressed) | 60 | 45 |
-| Explosion / gadget | 45 | 35 |
-| Door / glass | 25 | 18 |
-| Running step (metal floor ×1.5) | 18 | 13 |
-| Landing | 15 | 11 |
-| Reload | 8 | 6 |
-| Core hum | 22 | 22 (it *is* an echo) |
-Walking and crouching make no residual and a 4 m real sound.
+| Event | Radius |
+|---|---|
+| Gunshot (unsuppressed) | 60 (Longline 100) |
+| Explosion / gadget | 45 |
+| Door / glass | 25 |
+| Running step (metal floor ×1.5) | 18 |
+| Landing | 15 |
+| Reload | 8 |
+| Core hum (every 2 s while carried) | 22 |
+Walking and crouching make a 4 m step.
 
 ## Coding conventions
 - `shared` must never import DOM or Node modules. It is pure and testable.

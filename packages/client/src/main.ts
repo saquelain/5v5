@@ -9,6 +9,7 @@ import {
   SnapClock,
   MAP_EVENT,
   MAP_EVENT_KINDS,
+  LOUD_STEP_SPEED,
   PLAYER,
   TICK_DT,
   WEAPONS,
@@ -361,10 +362,10 @@ function join(): void {
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
   (mode === "tutorial"
-    ? "Training: six short steps, each finished by doing it: move, shoot a dummy, hear your own echo, drop a Phantom, Scan Pulse, then take a Data Core to the amber terminal. Nobody shoots back. Esc pauses: skip a step or leave from there."
+    ? "Training: six short steps, each finished by doing it: move, shoot a dummy, move quietly, drop a Phantom, Scan Pulse, then take a Data Core to the amber terminal. Nobody shoots back. Esc pauses: skip a step or leave from there."
     : mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`),
+    : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums every 2 s, so others hear you) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots and running steps draw them in. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Walk (Z) or crouch to move quietly (4 m footsteps instead of 18 m). Practice range: add ?mode=range to the URL.`),
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -680,6 +681,7 @@ function updateTutorial(now: number, dt: number, speed: number, sprinting: boole
   if (active && mySnap.alive) {
     tutFacts.walked += speed * dt;
     if (sprinting) tutFacts.sprinted += speed * dt;
+    if (speed > 0.5 && speed <= LOUD_STEP_SPEED) tutFacts.quiet += speed * dt; // walk or crouch: 4 m steps
   }
   tutFacts.phantoms = phantomsUsed;
   tutFacts.carrying = !!match?.cores.some((c) => c.state === "carried" && c.carrier === myId);
@@ -777,18 +779,14 @@ function eventBanner(ev: MapEvent, now: number): void {
   matchHud.setEvent({ kind: ev.kind, title, sub, warn, alert: pinged });
 }
 
-// ---------------------------------------------------------------- world sounds + echoes (B4a, GDD §4.1)
+// ---------------------------------------------------------------- world sounds (B4a, GDD §4.1)
 let soundEvents = 0;
-let echoEvents = 0;
 let ringPings = 0;
-let ringEchoPings = 0;
-let lastEchoAngle: number | null = null;
+let lastRingAngle: number | null = null;
 
 function playWorldSound(ev: SoundEvent): void {
   soundEvents++;
-  if (ev.echo) echoEvents++;
-  if (ev.echo && ev.owner === myId) tutFacts.ownEchoes++; // B9b: you heard your own echo
-  if (ev.owner === myId && !ev.echo) return; // own real sounds were already played locally (predicted)
+  if (ev.owner === myId) return; // own sounds were already played locally (predicted)
   const l = camera.position;
   const dx = ev.x - l.x;
   const dy = ev.y + 1.0 - l.y;
@@ -807,12 +805,9 @@ function playWorldSound(ev: SoundEvent): void {
     let a = camera.rotation.y - Math.atan2(-dx, -dz);
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
-    hud.ringPing(a, ev.echo, 1 - dist / radius);
+    hud.ringPing(a, 1 - dist / radius);
     ringPings++;
-    if (ev.echo) {
-      ringEchoPings++;
-      lastEchoAngle = a;
-    }
+    lastRingAngle = a;
   }
 }
 
@@ -1125,7 +1120,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   matchHud.setPrompt(nearCore && snap.own.pickupT === 0 && !m.over ? "HOLD TO PICK UP THE CORE" : "");
 
   // markers: cores on the floor, the active terminal (and the next one once announced), a teammate carrying.
-  // An ENEMY carrier gets no marker: the core hum's echo trail is how you track them (GDD §3).
+  // An ENEMY carrier gets no marker: the core hum is how you track them (GDD §3).
   const eye = camera.position;
   const list: MarkerIn[] = [];
   const add = (kind: MarkerIn["kind"], label: string, x: number, y: number, z: number): void => {
@@ -1326,7 +1321,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     framesHeld: operatives.framesHeld,
     ...((t: number) => ({ t, drawn: operatives.drawn(t) }))(performance.now()),
   }),
-  audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, echoEvents, ringPings, ringEchoPings, lastEchoAngle, ringVisible: hud.ringCount }),
+  audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {

@@ -37,7 +37,7 @@ function tick(world: World, p: SimPlayer | null, input: Partial<PlayerInput> = {
   return world.drainEvents();
 }
 
-const steps = (ev: SimEvent[], owner: number): number => ev.filter((e) => e.e === "sound" && e.kind === "step" && e.owner === owner && !e.echo).length;
+const steps = (ev: SimEvent[], owner: number): number => ev.filter((e) => e.e === "sound" && e.kind === "step" && e.owner === owner).length;
 
 describe("GHOST: Long Phantom (GDD §6)", () => {
   it("replays 9 s, not 6, and starts where you were 9 s ago", () => {
@@ -120,7 +120,7 @@ describe("GHOST: Long Phantom (GDD §6)", () => {
 });
 
 describe("WRAITH: Silent Run", () => {
-  it("F gives 5 s of running with no footsteps and no echoes; no scan; 1 charge, 35 s", () => {
+  it("F gives 5 s of running with no footsteps; no scan; 1 charge, 35 s", () => {
     const world = new World(BLACKSITE);
     const w = world.addPlayer("w", 0, false, "wraith");
     place(w, 10, 10, 0); // an open lane north (yaw 0) from here
@@ -135,14 +135,12 @@ describe("WRAITH: Silent Run", () => {
       return ev;
     };
     expect(steps(run(s(1), 0), w.id)).toBeGreaterThan(0); // running is loud
-    idle(s(9)); // its echoes play out first
+    idle(s(2));
     // Silent Run: 2 s north, 3 s back south (the lane is ~20 m)
     const silent = [...run(s(2), 0, F), ...run(s(WRAITH.duration - 2) - 2, Math.PI)];
     expect(silent.some((e) => e.e === "scan")).toBe(false);
     expect(steps(silent, w.id)).toBe(0);
-    // and no residuals queued from it: nothing of it echoes 5–8 s later
-    const later = idle(s(9));
-    expect(later.filter((e) => e.e === "sound" && e.echo && e.owner === w.id)).toHaveLength(0);
+    idle(s(9));
     expect(steps(run(s(1), 0), w.id)).toBeGreaterThan(0); // over: loud again
     expect(w.abil.scanCharges).toBe(0);
     idle(s(WRAITH.recharge - 15) - 8); // about 15 s have passed since F
@@ -153,17 +151,19 @@ describe("WRAITH: Silent Run", () => {
 });
 
 describe("SPECTRE: Wide Scan", () => {
-  it("reaches 30 m, and its echo marks stay until each echo plays", () => {
+  it("reaches 30 m, and the phantoms it finds stay marked for 5 s", () => {
     for (const c of ["operative", "spectre"] as const) {
       const world = new World(BLACKSITE);
       const a = world.addPlayer("a", 0, false, c);
       const e = world.addPlayer("e", 1);
       place(a, -20, -20);
       place(e, -20, 5); // 25 m away
-      tick(world, e, { buttons: FIRE });
+      for (let i = 0; i < s(1); i++) tick(world, e); // 1 s of history for the phantom to replay
+      tick(world, e, { buttons: Q }); // a phantom 25 m away
       tick(world, e);
+      expect(world.phantoms).toHaveLength(1);
       const ev = tick(world, a, { buttons: F });
-      const marks = ev.filter((x) => x.e === "scanMark" && x.kind === "echo");
+      const marks = ev.filter((x) => x.e === "scanMark" && x.kind === "phantom");
       if (c === "operative") {
         expect(SCAN.radius).toBeLessThan(25);
         expect(marks).toHaveLength(0);
@@ -171,9 +171,8 @@ describe("SPECTRE: Wide Scan", () => {
         expect(SPECTRE.radius).toBeGreaterThanOrEqual(25);
         expect(marks).toHaveLength(1);
         const m = marks[0]!;
-        // the echo plays 5–8 s after the shot: the mark lasts about that long, never less than the scan
-        expect(m.e === "scanMark" && m.ttl).toBeGreaterThan(4.5);
-        expect(m.e === "scanMark" && m.ttl).toBeLessThanOrEqual(8);
+        expect(m.e === "scanMark" && m.ttl).toBe(SPECTRE.markTime);
+        expect(SPECTRE.markTime).toBeGreaterThan(SCAN.duration);
       }
     }
   });

@@ -1,5 +1,5 @@
 // B9b training smoke: a first visit offers TRAINING; the run plays all six steps by doing them (move and sprint,
-// shoot a dummy, hear your own echo, Phantom, Scan Pulse, a core taken to the terminal); the finish card shows and
+// shoot a dummy, move quietly, Phantom, Scan Pulse, a core taken to the terminal); the finish card shows and
 // the browser remembers it; PLAY A MATCH goes back to a match; a second run checks SKIP STEP and LEAVE TRAINING.
 // Needs `npm run build` and a preview on :4173 (cd packages/client && npx vite preview --port 4173). Runs on Low.
 // Usage: node scripts/smoke-tutorial.cjs [shot]
@@ -54,12 +54,13 @@ const { chromium } = require("playwright");
   passed.shoot = await waitOk(8000);
   await page.mouse.up();
 
-  // 3 echo: the shots echo 5–8 s later (sim time: slow headless frames stretch it)
-  await waitStep("echo", 5000);
-  await page.mouse.down();
-  await page.waitForTimeout(300);
-  await page.mouse.up();
-  passed.echo = await waitOk(25000);
+  // 3 quiet: walk (Z held) 4 m
+  await waitStep("quiet", 5000);
+  await page.keyboard.down("KeyZ");
+  await page.keyboard.down("KeyS");
+  passed.quiet = await waitOk(20000);
+  await page.keyboard.up("KeyS");
+  await page.keyboard.up("KeyZ");
 
   // 4 Phantom, 5 Scan Pulse
   await waitStep("phantom", 5000);

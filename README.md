@@ -2,7 +2,7 @@
 
 > Every action leaves a trace. Every trace can kill you.
 
-An original browser tactical FPS. Every noise you make replays a few seconds later as an "echo", and you can turn your own recent past into a phantom to deceive opponents. Built for CrazyGames.
+An original browser tactical FPS. Every noise you make can be heard, and you can turn your own recent past into a phantom to deceive opponents. Built for CrazyGames.
 
 - Design: [`docs/GDD.md`](docs/GDD.md)
 - Architecture: [`docs/TECH.md`](docs/TECH.md)

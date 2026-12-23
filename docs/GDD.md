@@ -9,10 +9,10 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 ---
 
 ## 1. Pillars (LOCKED)
-1. **Information is a weapon.** Sound tells you where people *were*. Echoes can make it lie.
+1. **Information is a weapon.** Sound tells you where people are. Phantoms can make it lie. *(2026-12-23, the user: the delayed echo replays were removed.)*
 2. **Short, dense, decisive.** Matches last 7 minutes, respawn takes 4–6 s, and there's always something to fight over.
 3. **Aim matters, but brains can beat aim.** Low TTK keeps both true: a well-placed ambush beats a better aimer.
-4. **Readable.** Enemies are always clearly visible. Every echo has a learnable tell.
+4. **Readable.** Enemies are always clearly visible. Every phantom has a learnable tell.
 
 ## 2. Match format (LOCKED for MVP)
 - **8 players in 4 squads of 2 (Duos).** Up to 8 humans; empty slots are filled with bots tagged `[BOT]`.
@@ -25,44 +25,41 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 - **Data Cores** spawn at 2 of 6 core sites (picked randomly each match). New cores appear 20 s after one is extracted.
 - Pick up a core by holding **E for 1.5 s**. The carrier:
   - moves at 85 % speed and can't sprint,
-  - **emits a residual echo every 2 s** (a "core hum"), so they leave a trail,
+  - **hums every 2 s** (a "core hum", heard 22 m away, live since 2026-12-23), so they can be tracked,
   - drops the core on death. Anyone can pick it up.
 - **Extraction terminals:** 1 of 3 terminals is active at a time and rotates every 90 s. A HUD warning appears 15 s before it moves.
 - Extracting = standing at the active terminal for **4 s** while carrying a core. The upload can be contested: it pauses while an enemy is within 4 m.
 - **Scoring:** extraction = 1 point. Kills score 0 points but give XP. This stops it turning into a deathmatch.
-- *B6a (built): the core hums from the moment it's picked up, then every 2 s; a dropped core lies where the carrier last stood on the ground; "within 4 m" for contesting is horizontal, within 2.5 m height. HUD markers show cores on the floor, the active terminal, the announced next one and your carrying teammate, but never an enemy carrier: the hum trail is how you hunt them. The results table shows kills, deaths, cores taken, extractions and carriers stopped.*
+- *B6a (built): the core hums from the moment it's picked up, then every 2 s; a dropped core lies where the carrier last stood on the ground; "within 4 m" for contesting is horizontal, within 2.5 m height. HUD markers show cores on the floor, the active terminal, the announced next one and your carrying teammate, but never an enemy carrier: the hum is how you hunt them. The results table shows kills, deaths, cores taken, extractions and carriers stopped.*
 - **Match-end awards** (shown as fun cards): MVP, Sharpshooter (accuracy), **Ghost Story** (most enemies who shot or investigated your phantoms), Courier (cores carried), Closer (extractions), Spoilsport (carriers stopped).
 - *B6c (built): a personal **match score** (kill 100, core pickup 100, extraction 300, carrier stopped +100 on the kill, phantom victim 50) sorts the hold-Tab scoreboard and picks the MVP. It never touches the squad score, which stays extractions only. Sharpshooter = hits ÷ trigger pulls, 15 pulls minimum. Ghost Story counts each enemy once per phantom that shot it, or (a bot) locked onto it; a human walking up to a phantom without shooting can't be measured, so it doesn't count. An award with no qualifier says "nobody". The Tab board shows kills and deaths: the killfeed already shows every death, so it leaks nothing.*
 
-## 4. The Echo System (the signature mechanic)
+## 4. Sound and deception (the signature mechanic)
 
-### 4.1 Residual Echoes (MVP, passive, everyone)
-- Every **noisy action** records a residual at its world position: footsteps (running only; walking or crouching is silent), gunshots, reloads, doors, landings, and the core hum.
-- Each residual **replays once, 5–8 s later**, at the original spot, at about 70 % volume. The delay is random per *burst or run*: sounds of one player and kind within the same 2 s window share a delay, so a burst echoes as a burst and a run as a run (B4a; a delay per single sound scrambled them into noise).
+### 4.1 Sound (MVP, everyone)
+- **Removed 2026-12-23 (the user's call):** the residual echoes, where every noisy action replayed once 5–8 s later at the same spot. Every sound now plays **once, live, where it happens**.
+- Noisy actions: running footsteps (18 m), gunshots (60 m; the Longline 100 m), landings (15 m), reloads (8 m), and the core hum (22 m). Walking or crouching makes 4 m steps.
 - Landings count when you fall faster than 5.5 m/s (every jump, or a drop from about 0.8 m); walking down stairs is silent.
-- **The tell:** echo audio has a faint metallic "phase shimmer" (a short comb filter plus a slight detune) and a reversed-reverb pre-swell. A careful listener can tell an echo apart; a panicked one can't.
-- **What it does:** sound is now unreliable. Chasing a gunshot may lead you to where someone *was* 6 s ago, which can be a trap. Shooting twice gives away your position twice.
-- **Accessibility:** the HUD shows a **sound ring** marking loud sounds (gunshots, explosions, core hum) in your direction. It shows echoes too, with the *same* icon but a hollow centre, so the tell can be read visually as well. Hearing the tell is just faster.
+- **What it does:** sound tells you where people *are*, so moving quietly matters. The Phantom (§4.2) is now the one thing that makes sound lie.
+- **Accessibility:** the HUD shows a **sound ring** marking loud sounds (gunshots, core hum) in your direction.
 
 ### 4.2 Phantom (MVP, active, everyone: key `Q`, 2 charges, 25 s recharge)
 - Replays **your last 6 s of movement and gunshots** as a full-visibility phantom body, starting from where you were 6 s ago.
 - It looks like a real player at a glance.
 - **Tell:** shoot it and bullets pass through with a ripple and no hit marker. You've spent ammo and made noise.
 - Phantoms deal no damage and can't carry cores.
-- *B4b details:* the phantom re-makes your footsteps and gunshots (tracers included) exactly as the real ones sounded, residual echoes too, so sound alone never gives it away. Any bullet through any phantom ripples, your own included. Teammates see a "PHANTOM" name tag on yours; enemies see a normal operative. Holding Q while dead does nothing on respawn, and a phantom never contains anything from before your last death.
+- *B4b details:* the phantom re-makes your footsteps and gunshots (tracers included) exactly as the real ones sounded, so sound alone never gives it away. Any bullet through any phantom ripples, your own included. Teammates see a "PHANTOM" name tag on yours; enemies see a normal operative. Holding Q while dead does nothing on respawn, and a phantom never contains anything from before your last death.
 - **The skill expression:** plan your last 6 s *before* you press Q. Example: run toward the server room, stop, go the other way, then press Q. The enemy sees "you" run to the server room.
 
 ### 4.3 Counter-play
-- **Scan Pulse** (MVP gadget, 1 charge, 40 s): for 2 s, shows every echo and phantom within 20 m with a red X tag, and nearby real footsteps with a white outline.
-  - *B4b details:* "every echo" = every residual still waiting to replay within 20 m when you press F (where the fakes *will* sound). Footstep outlines are only for loud (running) steps of other real players during the 2 s: walking/crouching stays hidden, so stealth still beats scan. Placeholder bots can be fooled by phantoms until they see their own bullet ripple.
-- Experienced players learn the audio tells, the 5–8 s delay, and phantom pathing (phantoms never react).
+- **Scan Pulse** (MVP gadget, 1 charge, 40 s): for 2 s, shows every phantom within 20 m with a red X tag, and nearby real footsteps with a white outline.
+  - *B4b details:* Footstep outlines are only for loud (running) steps of other real players during the 2 s: walking/crouching stays hidden, so stealth still beats scan. Placeholder bots can be fooled by phantoms until they see their own bullet ripple.
+- Experienced players learn phantom pathing (phantoms never react).
 
-### 4.4 Later echo mechanics (LATER, add one at a time, playtest each)
-- Distortion field (scrambles echo tells in an area)
-- Echo trap (a remote-triggered residual of a recorded sound)
-- Overlapping echoes
-- Echo-reveal weapon (Tracer rifle)
+### 4.4 Later deception mechanics (LATER, add one at a time, playtest each)
+- Sound decoy (a remote-triggered recording of your gunshots)
 - Per-character variants (§6)
+- *Removed 2026-12-23 with the echoes: distortion field, echo trap, overlapping echoes, the Tracer rifle.*
 
 ## 5. Weapons
 TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (snipers ×2.5). The client fires instantly with no wait for the server; hits are confirmed by the server with lag compensation.
@@ -73,8 +70,8 @@ TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (sn
 | **Wasp** (SMG) | primary | close range, fast fire, sprint-to-fire faster | MVP |
 | **Breacher** (shotgun) | primary | 8 pellets, fixed spread pattern (not random) | MVP |
 | **Sidewinder** (pistol) | secondary | accurate first shot | MVP |
-| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud with long echo. *B11a:* bolt 1.3 s, 5 rounds, 3.4× scope; heard across the map (echo 75 m) | B11a |
-| **Tracer** (experimental) | primary | marks enemy residuals it hits for 4 s | LATER |
+| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud. *B11a:* bolt 1.3 s, 5 rounds, 3.4× scope; heard across the map (100 m) | B11a |
+| ~~Tracer~~ | primary | dropped 2026-12-23: it marked echoes, which were removed | n/a |
 
 - Recoil uses **fixed patterns** plus a small random spread (no heavy random deviation).
 - ADS: right mouse. Reload: R. Switch: 1/2/mouse wheel. Melee: V (LATER).
@@ -88,11 +85,11 @@ MVP has one default operative and no ability, so the core loop can be proven. Th
 | Name | Role | Ability | Phase |
 |---|---|---|---|
 | **GHOST** | deceiver | Q: Long Phantom, 9 s; Q again while it plays peels it away from your path (it runs straight on, steps and all), once and free. F: Scan Pulse | B10a |
-| **SPECTRE** | tracker | F: Wide Scan, 30 m; its echo marks stay until each echo plays (no minimap yet, so the marks are in the world). Q: Phantom | B10a |
-| **WRAITH** | infiltrator | F: Silent Run, 5 s of running with no footsteps or landings (no residuals), 1 charge, 35 s; no Scan. Q: Phantom | B10a |
-| **VEX** | brawler | Jams echoes and phantoms within 8 m (destroys them) | LATER |
+| **SPECTRE** | tracker | F: Wide Scan, 30 m; the phantoms it finds stay marked 5 s (no minimap yet, so the marks are in the world). Q: Phantom | B10a |
+| **WRAITH** | infiltrator | F: Silent Run, 5 s of running with no footsteps or landings, 1 charge, 35 s; no Scan. Q: Phantom | B10a |
+| **VEX** | brawler | Jams phantoms within 8 m (destroys them) | LATER |
 | **BRICK** | anchor | Deployable waist-high barricade, 300 HP | LATER |
-| **ZERO** | tinkerer | Delays or speeds up nearby residual timings ±3 s | LATER |
+| **ZERO** | tinkerer | Rewinds or speeds up nearby phantoms ±3 s | LATER |
 
 Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a sensor visor with an antenna, WRAITH a slim build with a scarf, VEX is broad with shoulder plates, BRICK is bulky with a backpack shield, and ZERO has a mechanical arm and a halo ring. Lore and voice lines come in Phase 4.
 
@@ -110,19 +107,19 @@ Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a senso
 - LATER maps: DEAD CITY, THE FREQUENCY.
 
 ## 8. Mission conditions (LATER, Phase 3)
-One random condition per match: Long Echoes (replay 8–12 s), Silent Running (only gunshot residuals), Comms Down (no minimap), Double Core (one core worth 2), Hot Terminal (extraction 2 s, terminals rotate every 45 s), Low Power (dim lighting all match).
+One random condition per match: Comms Down (no minimap), Double Core (one core worth 2), Hot Terminal (extraction 2 s, terminals rotate every 45 s), Low Power (dim lighting all match).
 
 ## 9. Gadgets
 Each player carries 1 gadget in MVP and 2 later. A gadget has charges and a cooldown.
 - MVP: **Scan Pulse**, **Smoke**.
-- LATER: Flash, Door Sensor, Barricade, Remote Echo Trigger, EMP (kills phantoms and gadgets in a radius).
+- LATER: Flash, Door Sensor, Barricade, EMP (kills phantoms and gadgets in a radius).
 
 ## 10. Bots (MVP)
-*B5a (built): nav graph, roam / investigate / fight / retreat, hearing through the same SoundEvents players get, difficulty easy/normal/hard (`?bots=`; echo discernment 10/45/80 %: a fooled bot walks to where the sound was 5–8 s ago). B5b (built): the five personalities are one number table (`BOT_STYLE` in constants.ts: push distance, cover chance, hold/look time, quiet, fake-retreat and scan chance, objective share, third-party and backstab bias, jumpiness); half cover in fights; Phantom as a fake retreat (chaotic bots also at random); Scan Pulse on the way to a sound, and scanned echoes, phantoms and steps change what they believe. B6a (built): an objective state with roles, re-chosen every second like CTF team AI: carry to the terminal, escort a carrying teammate, fetch the nearest free core, or ambush the terminal enemy carriers need (the next one if it moves within 8 s). A free bot plays the objective at least half the time, plus its personality's share. In a match a bot chases only sounds within 15 m and drops an investigation after 8 s; a fetching bot within 6 m of its core shoots back from where it is and keeps holding E.*
+*B5a (built): nav graph, roam / investigate / fight / retreat, hearing through the same SoundEvents players get, difficulty easy/normal/hard (`?bots=`; reaction and aim; their echo discernment went with the echoes, 2026-12-23). B5b (built): the five personalities are one number table (`BOT_STYLE` in constants.ts: push distance, cover chance, hold/look time, quiet, fake-retreat and scan chance, objective share, third-party and backstab bias, jumpiness); half cover in fights; Phantom as a fake retreat (chaotic bots also at random); Scan Pulse on the way to a sound, and scanned phantoms and steps change what they believe. B6a (built): an objective state with roles, re-chosen every second like CTF team AI: carry to the terminal, escort a carrying teammate, fetch the nearest free core, or ambush the terminal enemy carriers need (the next one if it moves within 8 s). A free bot plays the objective at least half the time, plus its personality's share. In a match a bot chases only sounds within 15 m and drops an investigation after 8 s; a fetching bot within 6 m of its core shoots back from where it is and keeps holding E.*
 
 They run on the same sim as players and use the same inputs (no cheating aim). Each bot has a personality: Aggressive, Defensive, Patient, Opportunist, Chaotic. Behaviour:
 - Wants cores, escorts its carrier teammate, ambushes terminals.
-- **Hearing uses the same residual system.** Bots investigate sounds, are fooled by echoes with probability that depends on difficulty, and sometimes run Scan Pulse.
+- **Hearing uses the same sounds players get.** Bots investigate sounds (a phantom's sounds fool them), and sometimes run Scan Pulse.
 - Use cover points, retreat when below 35 HP, and reaction time of 200–450 ms with aim error by difficulty.
 - They use Phantom sometimes (a scripted "fake retreat").
 
@@ -137,8 +134,8 @@ They run on the same sim as players and use the same inputs (no cheating aim). E
 Private rooms with an invite link (CrazyGames invite API), party queue, leaderboards (weekly extractions), and match history.
 
 ## 13. Audio & visual identity
-- **Look:** grounded industrial sci-fi, dark concrete and steel, with sodium and cold-white lights and **teal echo accents**. Enemies get a subtle rim light so they're readable in the dark. Low-poly. **The user supplies all final models** (glTF, see docs/ASSETS.md); shapes built in code are placeholders until those arrive.
-- **Audio:** WebAudio with HRTF panning. All MVP sounds are synthesized in code (small download, consistent, easy to make echo variants). Real samples can replace them in Phase 4.
+- **Look:** grounded industrial sci-fi, dark concrete and steel, with sodium and cold-white lights and **teal accents**. Enemies get a subtle rim light so they're readable in the dark. Low-poly. **The user supplies all final models** (glTF, see docs/ASSETS.md); shapes built in code are placeholders until those arrive.
+- **Audio:** WebAudio with HRTF panning. All MVP sounds are synthesized in code (small download, consistent). Real samples can replace them in Phase 4.
 - Loudness tiers (shown in TECH.md): gunshot > explosion > door > running step > reload > core hum.
 
 ## 14. Controls (defaults, all rebindable later)

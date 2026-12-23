@@ -3,12 +3,9 @@ import {
   BLACKSITE,
   BTN,
   BTN_COMBAT,
-  ECHO_DELAY,
-  ECHO_GROUP_TIME,
   STRIDE,
   TICK_RATE,
   World,
-  echoTick,
   type PlayerInput,
   type SimPlayer,
   type SoundEvent,
@@ -43,10 +40,10 @@ function runner(): { world: World; p: SimPlayer } {
 
 const s = (n: number): number => Math.round(n * TICK_RATE);
 
-describe("sound events and residual echoes (B4a)", () => {
-  it("running makes loud steps at the stride; each replays once as an echo 5–8 s later at the same spot", () => {
+describe("sound events (B4a; heard once since 2026-12-23)", () => {
+  it("running makes loud steps at the stride, and none of them plays again later", () => {
     const { world, p } = runner();
-    const real = run(world, p, s(1.5), () => inp(0, 1)).filter((e) => !e.echo);
+    const real = run(world, p, s(1.5), () => inp(0, 1));
     const steps = real.filter((e) => e.kind === "step");
     // ~5 m/s (after a short accel) for 1.5 s ≈ 7 m: 3–4 steps of 2 m
     expect(steps.length).toBeGreaterThanOrEqual(3);
@@ -54,68 +51,35 @@ describe("sound events and residual echoes (B4a)", () => {
     for (const e of steps) expect(e.quiet).toBe(false);
     const gap = Math.hypot(steps[1]!.x - steps[0]!.x, steps[1]!.z - steps[0]!.z);
     expect(gap).toBeCloseTo(STRIDE.run, 0);
-    // stand still and wait for the echoes
-    const later = run(world, p, s(ECHO_DELAY[1] + 1), () => inp(0, 0));
-    const echoes = later.filter((e) => e.echo && e.kind === "step");
-    expect(echoes).toHaveLength(steps.length);
-    echoes.forEach((e, i) => {
-      const orig = steps[i]!;
-      expect([e.x, e.y, e.z]).toEqual([orig.x, orig.y, orig.z]);
-      const delay = (e.tick - orig.tick) / TICK_RATE;
-      expect(delay).toBeGreaterThanOrEqual(ECHO_DELAY[0]);
-      expect(delay).toBeLessThanOrEqual(ECHO_DELAY[1]);
-    });
-    expect(world.residuals).toHaveLength(0); // replayed once, then gone
+    // stand still for 10 s: no replay of the earlier steps (the old 5–8 s echo is gone)
+    const later = run(world, p, s(10), () => inp(0, 0));
+    expect(later).toHaveLength(0);
+    expect(Object.keys(world)).not.toContain("residuals");
   });
 
-  it("walking (Z) and crouching make quiet steps with no residual", () => {
+  it("walking (Z) and crouching make quiet steps", () => {
     for (const btn of [BTN.WALK, BTN.CROUCH]) {
       const { world, p } = runner();
       const ev = run(world, p, s(2), () => inp(0, 1, btn));
       const steps = ev.filter((e) => e.kind === "step");
       expect(steps.length).toBeGreaterThanOrEqual(2);
       for (const e of steps) expect(e.quiet).toBe(true);
-      expect(world.residuals).toHaveLength(0);
-      const later = run(world, p, s(ECHO_DELAY[1] + 1), () => inp(0, 0));
-      expect(later.filter((e) => e.echo)).toHaveLength(0);
     }
   });
 
-  it("a burst replays as a burst: same rhythm, one shared delay, at the shooter's old position", () => {
+  it("a burst is heard once, shot by shot, at the shooter, and never again", () => {
     const { world, p } = runner();
     const fire = run(world, p, 12, () => inp(0, 0, BTN_COMBAT.FIRE)).filter((e) => e.kind === "shot");
     expect(fire.length).toBe(4); // carbine 10/s over 12 ticks: ticks 0, 3, 6, 9
-    // move away, then listen
-    const later = run(world, p, s(ECHO_DELAY[1] + 1), (i) => inp(0, i < 60 ? 1 : 0));
-    const echoes = later.filter((e) => e.echo && e.kind === "shot");
-    expect(echoes).toHaveLength(4);
-    const d0 = echoes[0]!.tick - fire[0]!.tick;
-    echoes.forEach((e, i) => {
-      expect(e.tick - fire[i]!.tick).toBe(d0);
-      expect([e.x, e.z]).toEqual([fire[i]!.x, fire[i]!.z]);
-      expect(e.weapon).toBe("carbine");
-    });
-  });
-
-  it("delays are deterministic, in 5–8 s, and differ between owners and between windows", () => {
-    const seen = new Set<number>();
-    for (let owner = 1; owner <= 8; owner++) {
-      for (let w = 0; w < 20; w++) {
-        const tick = w * ECHO_GROUP_TIME * TICK_RATE;
-        const d = (echoTick(owner, "shot", tick) - tick) / TICK_RATE;
-        expect(d).toBeGreaterThanOrEqual(ECHO_DELAY[0]);
-        expect(d).toBeLessThanOrEqual(ECHO_DELAY[1]);
-        expect(echoTick(owner, "shot", tick)).toBe(echoTick(owner, "shot", tick)); // pure
-        seen.add(Math.round(d * 10));
-      }
-    }
-    expect(seen.size).toBeGreaterThan(15); // spread over the range, not one value
+    for (const e of fire) expect(e.weapon).toBe("carbine");
+    const later = run(world, p, s(10), (i) => inp(0, i < 60 ? 1 : 0));
+    expect(later.filter((e) => e.kind === "shot")).toHaveLength(0);
   });
 
   it("jumping makes a landing sound; walking down a 0.3 m stair step does not", () => {
     const { world, p } = runner();
     const jump = run(world, p, 40, (i) => inp(0, 0, i === 0 ? BTN.JUMP : 0));
-    expect(jump.filter((e) => e.kind === "land" && !e.echo)).toHaveLength(1);
+    expect(jump.filter((e) => e.kind === "land")).toHaveLength(1);
     // atrium stair: x -9 (top, catwalk height) down to x -2.7 (floor), on z -9..-7. Walk down it toward +x.
     const w2 = new World(BLACKSITE);
     const q = w2.addPlayer("q", 0);
@@ -131,20 +95,10 @@ describe("sound events and residual echoes (B4a)", () => {
     expect(down.filter((e) => e.kind === "step").length).toBeGreaterThanOrEqual(3);
   });
 
-  it("starting a reload makes a reload sound with a residual", () => {
+  it("starting a reload makes one reload sound", () => {
     const { world, p } = runner();
     p.gun.mag[0] = 10;
     const ev = run(world, p, 2, (i) => inp(0, 0, i === 0 ? BTN_COMBAT.RELOAD : 0));
-    expect(ev.filter((e) => e.kind === "reload" && !e.echo)).toHaveLength(1);
-    expect(world.residuals.filter((r) => r.ev.kind === "reload")).toHaveLength(1);
-  });
-
-  it("echoes of a dead player still replay (sound is unreliable)", () => {
-    const { world, p } = runner();
-    run(world, p, 12, () => inp(0, 0, BTN_COMBAT.FIRE));
-    p.protectT = 0;
-    world.damagePlayer(p, 999, null, null, false);
-    const later = run(world, p, s(ECHO_DELAY[1] + 1), () => inp(0, 0));
-    expect(later.filter((e) => e.echo && e.kind === "shot")).toHaveLength(4);
+    expect(ev.filter((e) => e.kind === "reload")).toHaveLength(1);
   });
 });
