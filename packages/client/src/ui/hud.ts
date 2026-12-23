@@ -68,6 +68,7 @@ export class Hud {
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
         <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button><button class="trainbtn"><span class="tl">TRAINING</span><span class="new" hidden>NEW HERE? 90 s</span></button><button class="skipbtn" hidden>SKIP STEP</button></div>
+        <div class="lvl"><span class="ln"></span><i><b></b></i><span class="lx"></span></div>
         <div class="chars"></div>
         <div class="chars loads"></div>
         <details class="kd"><summary>KEYS</summary><div class="keys">${keysHtml(() => "")}</div></details>
@@ -138,7 +139,7 @@ export class Hud {
           `<button class="ch" data-c="${id}"><span class="cn">${c.name}</span><span class="cr">${c.role}</span>` +
           slot("Q", ABILITY_NAMES[c.q], c.q !== "phantom") +
           slot("F", ABILITY_NAMES[c.f], c.f !== "scan") +
-          `</button>`
+          `<span class="lk" hidden></span></button>`
         );
       }).join("") +
       `</div><div class="chb"></div>`;
@@ -176,6 +177,33 @@ export class Hud {
     const box = this.overlay.querySelector<HTMLElement>(".loads")!;
     for (const b of box.querySelectorAll<HTMLElement>(".ch")) b.classList.toggle("on", b.dataset.w === picked);
     box.querySelector(".chd em")!.textContent = playing && playing !== picked ? `${WEAPONS[picked].name} FROM YOUR NEXT LIFE` : "";
+  }
+
+  /** B13a: the menu's level chip, and which character cards are still locked (`lockedAt` > 0: the level they open at). */
+  setProgress(level: number, into: number, need: number, lockedAt: (c: CharacterId) => number): void {
+    const lv = this.overlay.querySelector<HTMLElement>(".lvl")!;
+    lv.querySelector(".ln")!.textContent = `LEVEL ${level}`;
+    lv.querySelector(".lx")!.textContent = `${into} / ${need} XP`;
+    lv.querySelector<HTMLElement>("i b")!.style.width = `${Math.round((100 * into) / need)}%`;
+    for (const b of this.overlay.querySelectorAll<HTMLElement>(".chars:not(.loads) .ch")) {
+      const at = lockedAt(b.dataset.c as CharacterId);
+      b.classList.toggle("lock", at > 0);
+      const lk = b.querySelector<HTMLElement>(".lk")!;
+      lk.hidden = at <= 0;
+      lk.textContent = at > 0 ? `LEVEL ${at}` : "";
+    }
+  }
+
+  /** B13a: a click on a locked card says how to open it (the pick doesn't change). */
+  showLocked(c: CharacterId, at: number): void {
+    this.overlay.querySelector(".chars:not(.loads) .chb")!.textContent = `${CHARACTERS[c].name} unlocks at level ${at}. Play matches to earn XP: cores count most.`;
+    // the blurb is hidden on short screens: the card itself shakes and its lock label flashes
+    const b = this.overlay.querySelector<HTMLElement>(`.chars:not(.loads) .ch[data-c="${c}"]`);
+    if (b) {
+      b.classList.remove("nope");
+      void b.offsetWidth;
+      b.classList.add("nope");
+    }
   }
 
   /** B10a: `picked` is the choice; `playing` is the kit you have now (they differ until your next life). */

@@ -86,6 +86,7 @@ const { chromium } = require("playwright");
   const done = await tut();
   const card = await page.evaluate(() => ({ text: document.querySelector(".tutend").textContent, seen: localStorage.getItem("echo.tutorial"), overlay: !document.querySelector(".overlay").hidden }));
   if (shot) await page.screenshot({ path: `${shot}-done.png` });
+  const prog = await page.evaluate(() => window.__echo.progress()); // B13a: the first finish gives 250 XP, once
   // an unfinished run has no card to click: go back by hand, so every later check still reports by name
   if (done.finish) await page.click(".tutend .tplay");
   else await page.goto(base + "?quality=low");
@@ -114,12 +115,13 @@ const { chromium } = require("playwright");
     stepsInOrder: first.step === "move" && Object.values(passed).every(Boolean) && Object.keys(passed).length === 6,
     carryHint: carrying.step === "core" && carrying.banner.includes("You have the core"),
     finished: done.finished && done.skipped === 0 && done.finish && !card.overlay && card.text.includes("6 of 6") && card.seen === "done",
+    trainingXp: card.text.includes("+250 XP") && prog.xp === 250 && prog.trained && prog.matches === 0,
     backToMatch: !back.url.includes("mode=tutorial") && back.url.includes("quality=low") && !back.newShown && back.tut === null,
     skipStep: pausedSkip && skipped.index === 1 && skipped.skipped === 1,
     leave: !left.includes("mode=tutorial"),
     noErrors: errors.length === 0,
   };
-  console.log(JSON.stringify({ offer, menu, passed, carrying: { step: carrying.step, banner: carrying.banner.slice(0, 120) }, done, card, back, pausedSkip, skipped: { index: skipped.index, skipped: skipped.skipped }, left, inTraining, errors }, null, 1));
+  console.log(JSON.stringify({ offer, menu, passed, carrying: { step: carrying.step, banner: carrying.banner.slice(0, 120) }, done, card, prog: { xp: prog.xp, trained: prog.trained }, back, pausedSkip, skipped: { index: skipped.index, skipped: skipped.skipped }, left, inTraining, errors }, null, 1));
   const failed = Object.keys(checks).filter((k) => !checks[k]);
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "TUTORIAL SMOKE FAIL" : "TUTORIAL SMOKE OK");

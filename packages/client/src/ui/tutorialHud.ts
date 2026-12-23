@@ -23,6 +23,9 @@ export class TutorialHud {
     root.append(this.box, this.end);
   }
 
+  /** B13a: shown on the finish card (the first finish gives XP once). */
+  reward = "";
+
   get finishShown(): boolean {
     return !this.end.hidden;
   }
@@ -30,7 +33,7 @@ export class TutorialHud {
   /** Draw the training's state; `key` gives the player's own key names. */
   update(t: Tutorial, key: (a: Action) => string): void {
     const part = t.part;
-    const k = `${t.index}|${t.doneAt >= 0}|${part ?? ""}|${t.finished}|${STEPS.map((s) => s.text(key)).join()}`;
+    const k = `${t.index}|${t.doneAt >= 0}|${part ?? ""}|${t.finished}|${this.reward}|${STEPS.map((s) => s.text(key)).join()}`;
     if (k === this.key) return;
     const stepChanged = this.key.split("|")[0] !== String(t.index);
     this.key = k;
@@ -39,7 +42,7 @@ export class TutorialHud {
       this.end.hidden = false;
       const secs = Math.round((t.finishedAt - t.startedAt) / 1000);
       const skipped = t.skipped.size;
-      this.end.querySelector(".tsum")!.textContent = `${STEPS.length - skipped} of ${STEPS.length} done in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}${skipped ? ` · ${skipped} skipped` : ""}. Bots hear everything you just did: in a match, every sound is a clue.`;
+      this.end.querySelector(".tsum")!.textContent = `${STEPS.length - skipped} of ${STEPS.length} done in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}${skipped ? ` · ${skipped} skipped` : ""}. Bots hear everything you just did: in a match, every sound is a clue.${this.reward ? ` ${this.reward}` : ""}`;
       return;
     }
     const s = t.step!;

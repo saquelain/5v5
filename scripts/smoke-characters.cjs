@@ -5,7 +5,10 @@ const { chromium } = require("playwright");
 (async () => {
   const shot = process.argv[2];
   const b = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
-  const page = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+  // B13a: GHOST, SPECTRE and WRAITH open at levels 2, 4 and 6: this smoke plays them, so it starts at level 6+
+  await ctx.addInitScript(() => localStorage.setItem("echo.progress", JSON.stringify({ v: 1, xp: 99999, matches: 0, wins: 0, trained: true })));
+  const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

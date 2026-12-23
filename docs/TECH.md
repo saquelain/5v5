@@ -141,6 +141,12 @@
 - Gas damage comes from nobody (`damagePlayer(p, dmg, null, null)`): no hit event, so the client plays the hurt feedback from its own health drop while it stands in the zone.
 - Sources (2026-12-23, on per-match modifiers before they were dropped: announce clearly, keep the active one visible): [Call of Duty Wiki: Havoc](https://callofduty.fandom.com/wiki/Havoc_(gametype)), [Red Eclipse: mutator tips](https://www.redeclipse.net/docs/Mutator-Tips).
 
+## Progression B13a
+- `packages/client/src/game/progress.ts` is pure (XP lines, levels, unlocks, load/save) and unit-tested; main.ts only calls it. Progression is client-side: there are no accounts, so the server accepts any character and the lock is a menu rule, not a cheat guard.
+- A match gives XP once, on the frame `match.over` goes from false to true (`lastOver` starts `null`, so a page that loads onto the results gives nothing). Tutorial matches give nothing; the first training finish gives `XP.training` once (`progress.trained`).
+- Save: `saveStore(window)` returns the CrazyGames SDK data module (`window.CrazyGames.SDK.data`, the localStorage API) when it's on the page, else localStorage. CrazyGames asks games to rely fully on the data module once it's on and to copy old localStorage keys into it once (B19 does that, with settings and picks). Key `echo.progress`, `{v: 1, xp, matches, wins, trained}`.
+- Sources (2026-12-23): [CrazyGames data module (HTML5 SDK v3)](https://docs.crazygames.com/sdk/html5-v3/data), [CrazyGames data docs](https://docs.crazygames.com/sdk/data/), [Roblox onboarding: low early thresholds](https://create.roblox.com/docs/production/game-design/onboarding), [PC Gamer: MultiVersus slowed levelling](https://www.pcgamer.com/multiversus-decides-people-were-levelling-up-too-quickly-doubles-the-time-needed).
+
 ## Sound loudness tiers (hearing radius in metres)
 | Event | Radius |
 |---|---|

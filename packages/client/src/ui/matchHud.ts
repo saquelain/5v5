@@ -13,6 +13,15 @@ export interface MarkerIn {
   dist: number;
 }
 
+/** B13a: the results' XP strip (unlocked: character names). */
+export interface XpView {
+  total: number;
+  lines: { label: string; count: number; xp: number }[];
+  before: { level: number; into: number; need: number };
+  after: { level: number; into: number; need: number };
+  unlocked: string[];
+}
+
 export interface ResultRow {
   name: string;
   squad: number;
@@ -191,7 +200,7 @@ export class MatchHud {
   }
 
   /** Match-end results. null = hidden. */
-  setResults(r: { winner: number; mySquad: number; scores: number[]; rows: ResultRow[]; awards: AwardCard[] } | null): void {
+  setResults(r: { winner: number; mySquad: number; scores: number[]; rows: ResultRow[]; awards: AwardCard[]; xp?: XpView | null } | null): void {
     const key = r ? JSON.stringify(r) : "";
     if (key === this.keys.results) return;
     this.keys.results = key;
@@ -203,6 +212,7 @@ export class MatchHud {
       <div class="panel">
         <div class="rt ${r.winner === r.mySquad ? "win" : ""}">${title}</div>
         <div class="rs">${r.scores.map((s, i) => `<span style="--c:${SQUAD_CSS[i]}">${SQUAD_NAMES[i]} ${s}</span>`).join("")}</div>
+        ${r.xp ? `<div class="xpbox"></div>` : ""}
         <div class="awards"></div>
         <table><thead><tr><th></th><th>SCORE</th><th>K</th><th>D</th><th>CORES</th><th>EXTRACTED</th><th>STOPPED</th></tr></thead><tbody></tbody></table>
         <button class="play again">PLAY AGAIN</button>
@@ -218,6 +228,7 @@ export class MatchHud {
       for (const v of [x.score, x.kills, x.deaths, x.pickups, x.extractions, x.stopped]) tr.append(Object.assign(document.createElement("td"), { textContent: String(v) }));
       body.append(tr);
     });
+    if (r.xp) this.fillXp(this.results.querySelector<HTMLElement>(".xpbox")!, r.xp);
     // award cards: deal in one after another
     const cards = this.results.querySelector(".awards")!;
     r.awards.forEach((a, i) => {
@@ -233,6 +244,28 @@ export class MatchHud {
       card.querySelector(".av")!.textContent = won ? t.line(a.value) : "—";
       cards.append(card);
     });
+  }
+
+  /** B13a: what the match gave: the total, its lines, the level bar filling, and any character it opened. */
+  private fillXp(box: HTMLElement, x: XpView): void {
+    const up = x.after.level > x.before.level;
+    const pct = (v: { into: number; need: number }): string => `${Math.round((100 * v.into) / v.need)}%`;
+    box.innerHTML = `<div class="xt"></div><div class="xl"></div><div class="xb"><span class="lv"></span><i><b></b></i><span class="xn"></span></div>${x.unlocked.length ? `<div class="xu"></div>` : ""}`;
+    box.querySelector(".xt")!.textContent = `+${x.total} XP`;
+    box.querySelector(".xl")!.textContent = x.lines.map((l) => `${l.label}${l.count > 1 ? ` ×${l.count}` : ""} +${l.xp}`).join(" · ");
+    const lv = box.querySelector(".lv")!;
+    lv.textContent = up ? `LEVEL UP · ${x.after.level}` : `LEVEL ${x.after.level}`;
+    lv.classList.toggle("up", up);
+    const bar = box.querySelector<HTMLElement>("i b")!;
+    bar.style.setProperty("--from", up ? "0%" : pct(x.before));
+    bar.style.setProperty("--to", pct(x.after));
+    box.querySelector(".xn")!.textContent = `${x.after.into} / ${x.after.need}`;
+    const u = box.querySelector(".xu");
+    if (u) u.textContent = `UNLOCKED: ${x.unlocked.join(", ")} · PICK ${x.unlocked.length > 1 ? "THEM" : "IT"} ON THE MENU`;
+  }
+
+  get xpText(): string {
+    return this.results.querySelector(".xpbox")?.textContent ?? "";
   }
 
   get awardsText(): string[] {

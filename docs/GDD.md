@@ -126,8 +126,9 @@ They run on the same sim as players and use the same inputs (no cheating aim). E
 - They use Phantom sometimes (a scripted "fake retreat").
 
 ## 11. Progression (LATER, no pay-to-win: LOCKED)
-- XP comes from objectives, awards and kills, with objectives weighted highest.
-- Account levels unlock **cosmetics and characters** (all characters by about level 10).
+- XP comes from objectives, awards and kills, with objectives weighted highest. Built (B13a): match played 100, squad win 150 (draw 50), extraction 150, core picked up 40, carrier stopped 60, award 50, kill 25; the first training finish 250 once. A typical match is about 400–700.
+- Levels: 500 XP to level 2, then 250 more per level (level 6 is 5,000 XP, about 9 matches).
+- Account levels unlock **characters** first: GHOST at 2, SPECTRE at 4, WRAITH at 6 (the user's pick, 2026-12-23; was "by about level 10"). OPERATIVE is always open. Cosmetics fill the levels after, once there are models to skin.
 - Weapon mastery gives skins. Challenges are daily and weekly.
 - Storage: local first (`localStorage` plus the CrazyGames SDK data module). No account needed.
 - Monetization is cosmetic only and comes last.

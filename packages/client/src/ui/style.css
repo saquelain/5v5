@@ -430,3 +430,27 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .mevent.surge .et { color: var(--teal); }
 .mevent.vent { border-color: #ff7a1a; background: rgba(44, 18, 2, 0.72); }
 .mevent.vent .et { color: #ff9a3c; }
+
+/* B13a: progression: the menu's level chip, locked character cards, the results' XP strip */
+.lvl { display: flex; align-items: center; gap: 10px; margin-top: 14px; max-width: 620px; font-size: 11px; letter-spacing: 0.22em; color: var(--dim, #8a97a8); }
+.lvl .ln { font-weight: 800; font-size: 13px; color: #eef3f8; }
+.lvl i { flex: 1; height: 4px; background: rgba(140, 160, 190, 0.2); }
+.lvl i b { display: block; height: 100%; background: var(--teal, #40f0dc); }
+.hud.training .lvl { display: none; }
+.ch.lock { opacity: 0.55; cursor: not-allowed; }
+.ch.lock:hover { border-color: rgba(255, 195, 90, 0.5); transform: none; }
+.ch .lk { margin-top: auto; padding-top: 3px; font-size: 10px; font-weight: 700; letter-spacing: 0.2em; color: #ffc35a; }
+.ch .lk::before { content: "LOCKED · "; }
+.xpbox { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; align-items: center; max-width: 640px; margin: 0 auto 16px; padding: 10px 16px; background: rgba(10, 14, 20, 0.72); border: 1px solid rgba(140, 160, 190, 0.22); animation: deal 380ms 0.15s both; }
+.xpbox .xt { grid-row: span 2; font-size: 26px; font-weight: 800; font-stretch: 110%; color: var(--teal, #40f0dc); white-space: nowrap; }
+.xpbox .xl { font-size: 11px; letter-spacing: 0.1em; color: #aeb9c6; text-align: left; }
+.xpbox .xb { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: 0.18em; color: #8a97a8; }
+.xpbox .xb i { flex: 1; height: 5px; background: rgba(140, 160, 190, 0.2); }
+.xpbox .xb i b { display: block; height: 100%; width: var(--to); background: var(--teal, #40f0dc); animation: xpfill 1.1s 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+@keyframes xpfill { from { width: var(--from); } to { width: var(--to); } }
+.xpbox .xb .up { color: #ffc35a; font-weight: 800; }
+.xpbox .xu { grid-column: 1 / -1; font-size: 13px; font-weight: 700; letter-spacing: 0.14em; color: #ffc35a; }
+.ch.nope { animation: nope 360ms; }
+.ch.nope .lk { animation: lkflash 360ms 2; }
+@keyframes nope { 20% { transform: translateX(-5px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@keyframes lkflash { 50% { color: #fff; text-shadow: 0 0 10px #ffc35a; } }

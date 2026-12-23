@@ -16,6 +16,8 @@ import {
   WEAPONS,
   currentSpread,
   matchAwards,
+  CHARACTERS,
+  CHARACTER_IDS,
   playerScore,
   eyeHeight,
   newMoveState,
@@ -61,6 +63,7 @@ import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
 import { bindingsFor, keyLabel, primaryKey, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
 import { SettingsPanel } from "./ui/settingsPanel";
+import { addXp, isUnlocked, levelOf, loadProgress, matchXp, saveProgress, saveStore, UNLOCK_LEVEL, XP } from "./game/progress";
 import { Tutorial, ZERO_FACTS, markTutorialSeen, tutorialSeen, tutorialUrl, type TutFacts } from "./game/tutorial";
 import { TutorialHud } from "./ui/tutorialHud";
 import type { Action } from "./input/input";
@@ -72,7 +75,7 @@ import { Viewmodel } from "./render/viewmodel";
 import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
-import { MatchHud, SQUAD_NAMES, type MarkerIn } from "./ui/matchHud";
+import { MatchHud, SQUAD_NAMES, type MarkerIn, type XpView } from "./ui/matchHud";
 import { Scoreboard, type BoardRow } from "./ui/scoreboard";
 
 const map = BLACKSITE;
@@ -253,13 +256,28 @@ function enterGame(): void {
 const hud = new Hud(document.body, enterGame);
 /** B10a: the character picked on the menu (this browser remembers it). Training always uses the standard kit. */
 const CHAR_KEY = "echo.character";
+// B13a: progression (game/progress.ts): XP and levels; GHOST, SPECTRE and WRAITH open at levels 2, 4 and 6
+const progressStore = saveStore(window as unknown as Parameters<typeof saveStore>[0]);
+let progress = loadProgress(progressStore);
+const myLevel = (): number => levelOf(progress.xp).level;
+const lockedAt = (c: CharacterId): number => (isUnlocked(myLevel(), c) ? 0 : UNLOCK_LEVEL[c]);
+function showProgress(): void {
+  const l = levelOf(progress.xp);
+  hud.setProgress(l.level, l.into, l.need, lockedAt);
+}
 let picked: CharacterId = cleanCharacter(localStorage.getItem(CHAR_KEY));
+if (lockedAt(picked)) picked = "operative"; // a pick saved before B13a, or a save that was reset
 hud.mountCharacters(picked, (c) => {
+  if (lockedAt(c)) {
+    hud.showLocked(c, lockedAt(c));
+    return;
+  }
   picked = c;
   localStorage.setItem(CHAR_KEY, c);
   transport.send({ t: "char", character: c });
   hud.setCharacter(picked, mySnap?.own?.character ?? null);
 });
+showProgress();
 /** B11a: the primary picked on the loadout row (this browser remembers it). */
 const PRIMARY_KEY = "echo.primary";
 let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
@@ -690,6 +708,14 @@ function updateTutorial(now: number, dt: number, speed: number, sprinting: boole
   if (tutorial.update({ ...tutFacts }, now)) sfx.spawn(); // a step done: a short chime
   if (tutorial.finished && !wasFinished) {
     markTutorialSeen(store);
+    if (!progress.trained) {
+      // B13a: the first finish gives XP once (enough to reach level 2 with one match)
+      const r = addXp({ ...progress, trained: true }, XP.training);
+      progress = r.progress;
+      saveProgress(progressStore, progress);
+      showProgress();
+      tutorialHud.reward = `+${r.gain.gained} XP${r.gain.unlocked.length ? ` · UNLOCKED: ${r.gain.unlocked.map((c) => CHARACTERS[c].name).join(", ")}` : ""}.`;
+    }
     document.exitPointerLock?.();
   }
   tutorialHud.update(tutorial, keyName);
@@ -1113,9 +1139,36 @@ function scoreRows(m: MatchState): (ScoreRow & { name: string; alive: boolean })
   });
 }
 
+/** B13a: the XP of the match on screen (set once, as it ends), and whether the last frame's match was over. */
+let matchXpView: XpView | null = null;
+let lastOver: boolean | null = null;
+/** B13a: XP for a match played to its end, once, and only seen ending (a reload onto the results gives nothing). */
+function awardMatch(m: MatchState, rows: ReturnType<typeof scoreRows>, squad: number): void {
+  const mine = rows.find((r) => r.id === myId);
+  if (!mine || tutorial) return;
+  const won = m.winner === squad;
+  const x = matchXp({
+    kills: mine.kills,
+    pickups: mine.pickups,
+    extractions: mine.extractions,
+    stopped: mine.stopped,
+    awards: matchAwards(rows).filter((a) => a.id === myId).length,
+    result: m.winner < 0 ? "draw" : won ? "win" : "loss",
+  });
+  const r = addXp(progress, x.total, { won });
+  progress = r.progress;
+  saveProgress(progressStore, progress);
+  showProgress();
+  matchXpView = { total: x.total, lines: x.lines, before: r.gain.before, after: r.gain.after, unlocked: r.gain.unlocked.map((c) => CHARACTERS[c].name) };
+  if (r.gain.after.level > r.gain.before.level) sfx.spawn();
+}
+
 function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; z: number }, now: number): void {
   matchHud.setBar(m, snap.squad);
   const rows = scoreRows(m);
+  if (lastOver === false && m.over) awardMatch(m, rows, snap.squad);
+  if (!m.over) matchXpView = null;
+  lastOver = m.over;
   // hold Tab: the scoreboard (not over the results panel, which has the same table)
   const board: BoardRow[] = rows.map((r) => ({ ...r, score: playerScore(r), me: r.id === myId }));
   scoreboard.set(input.held("scoreboard") && !m.over ? m : null, board, snap.squad);
@@ -1175,6 +1228,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
         const r = rows.find((x) => x.id === a.id);
         return { key: a.key, name: r?.name ?? "", squad: r?.squad ?? -1, value: a.value, me: a.id === myId };
       }),
+      xp: matchXpView,
     });
   }
 }
@@ -1290,6 +1344,11 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
   menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
   /** B9b: the training's progress (null outside training). */
+  /** B13a: the save, the level, which characters are open, and the last match's XP strip. */
+  progress: () => {
+    const l = levelOf(progress.xp);
+    return { ...progress, ...l, open: CHARACTER_IDS.filter((c) => !lockedAt(c)), picked, last: matchXpView, xpText: matchHud.xpText, chip: document.querySelector(".lvl")?.textContent ?? "" };
+  },
   tutorial: () => (tutorial ? { step: tutorial.step?.id ?? null, index: tutorial.index, ok: tutorial.doneAt >= 0, finished: tutorial.finished, skipped: tutorial.skipped.size, facts: { ...tutFacts }, finish: tutorialHud!.finishShown, banner: document.querySelector(".tut")?.textContent ?? "" } : null),
   devTutorialSkip: () => tutorial?.skip(performance.now()),
   /** B9a: who holds a seat: my id (0 while watching from the menu), the humans in the roster and the bodies drawn. */
