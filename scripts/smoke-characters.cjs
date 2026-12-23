@@ -17,7 +17,7 @@ const { chromium } = require("playwright");
   await ready();
 
   // the menu: four cards, the standard kit picked; a pick doesn't start the game
-  const cards = await page.evaluate(() => [...document.querySelectorAll(".ch")].map((c) => ({ id: c.dataset.c, on: c.classList.contains("on") })));
+  const cards = await page.evaluate(() => [...document.querySelectorAll(".chars:not(.loads) .ch")].map((c) => ({ id: c.dataset.c, on: c.classList.contains("on") })));
   await page.click('.ch[data-c="ghost"]');
   await page.waitForTimeout(300);
   const afterPick = await page.evaluate(() => ({ seat: window.__echo.seat().myId, menu: window.__echo.menu().on, stored: localStorage.getItem("echo.character"), blurb: document.querySelector(".chb").textContent, on: document.querySelector(".ch.on").dataset.c }));

@@ -93,8 +93,13 @@ export const BTN_INTERACT = 1024;
 export const MAX_HP = 100;
 export const ADS_MOVE_MULT = 0.65;
 
-export type WeaponId = "carbine" | "wasp" | "breacher" | "sidewinder";
-export const PRIMARIES: WeaponId[] = ["carbine", "wasp", "breacher"];
+export type WeaponId = "carbine" | "wasp" | "breacher" | "sidewinder" | "longline";
+/** B11a: the primaries on the loadout screen (and the practice range's T cycle), in that order. */
+export const PRIMARIES: WeaponId[] = ["carbine", "wasp", "breacher", "longline"];
+/** Clean an untrusted primary (join messages, URL, storage): anything else is the carbine. */
+export function cleanPrimary(v: unknown): WeaponId {
+  return PRIMARIES.find((w) => w === v) ?? "carbine";
+}
 
 export interface WeaponDef {
   name: string;
@@ -121,6 +126,10 @@ export interface WeaponDef {
   recoil: [number, number][];
   recoilRecover: number; // per second, exponential
   range: number;
+  /** B11a: how far this weapon's shot (and its echo) carries, if not the usual `SOUND.shot`. */
+  loud?: { real: number; echo: number };
+  /** One line for the loadout card. */
+  role: string;
 }
 
 const r = (p: number, y: number): [number, number] => [p / 1000, y / 1000];
@@ -132,7 +141,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     spreadHip: 0.03, spreadAds: 0.0035, spreadMove: 0.03, spreadAir: 0.08,
     // climbs straight up, then drifts right, then wiggles left: learnable
     recoil: [r(14, 0), r(14, 1), r(13, -1), r(12, 1), r(10, 3), r(8, 5), r(7, 6), r(6, 6), r(5, 3), r(4, -4), r(4, -6), r(3, -6), r(3, 4), r(3, 5), r(3, -3), r(3, -4)],
-    recoilRecover: 9, range: 120,
+    recoilRecover: 9, range: 120, role: "all-rounder",
   },
   wasp: {
     name: "WASP SMG", auto: true, interval: 60 / 900, damage: 20, falloffStart: 12, falloffEnd: 30, minDamage: 13, headMult: 1.75,
@@ -140,19 +149,30 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     spreadHip: 0.035, spreadAds: 0.012, spreadMove: 0.012, spreadAir: 0.05,
     // light, jittery climb with a left drift
     recoil: [r(8, 0), r(8, -2), r(7, 2), r(7, -3), r(6, -3), r(5, 2), r(5, -4), r(4, 3), r(4, -3), r(4, -2)],
-    recoilRecover: 11, range: 90,
+    recoilRecover: 11, range: 90, role: "close range",
   },
   breacher: {
     name: "BREACHER", auto: false, interval: 0.8, damage: 13, falloffStart: 7, falloffEnd: 20, minDamage: 4, headMult: 1.5,
     pellets: 9, mag: 6, reserve: 24, reload: 0.5, shellReload: true, draw: 0.55, adsTime: 0.2, zoom: 1.1,
     spreadHip: 0.075, spreadAds: 0.055, spreadMove: 0.01, spreadAir: 0.02,
-    recoil: [r(55, 4)], recoilRecover: 7, range: 45,
+    recoil: [r(55, 4)], recoilRecover: 7, range: 45, role: "doorways",
   },
   sidewinder: {
     name: "SIDEWINDER", auto: false, interval: 0.16, damage: 34, falloffStart: 18, falloffEnd: 40, minDamage: 24, headMult: 2,
     pellets: 1, mag: 12, reserve: 48, reload: 1.4, shellReload: false, draw: 0.25, adsTime: 0.14, zoom: 1.2,
     spreadHip: 0.012, spreadAds: 0.002, spreadMove: 0.02, spreadAir: 0.05,
-    recoil: [r(26, 2), r(24, -3), r(24, 3), r(22, -2)], recoilRecover: 10, range: 80,
+    recoil: [r(26, 2), r(24, -3), r(24, 3), r(22, -2)], recoilRecover: 10, range: 80, role: "sidearm",
+  },
+  /**
+   * B11a (GDD §5): bolt sniper. One shot to the head (55 × 2.5), two to the body at any range on this map
+   * (never below 50), loud: heard across the whole map, its echo 75 m. Hip fire is wild and the spread only
+   * closes as the scope comes up (0.35 s), so a quick-scope is a gamble; moving while scoped widens it again.
+   */
+  longline: {
+    name: "LONGLINE", auto: false, interval: 1.3, damage: 55, falloffStart: 30, falloffEnd: 60, minDamage: 50, headMult: 2.5,
+    pellets: 1, mag: 5, reserve: 20, reload: 3.0, shellReload: false, draw: 0.7, adsTime: 0.35, zoom: 3.4,
+    spreadHip: 0.1, spreadAds: 0.0008, spreadMove: 0.08, spreadAir: 0.15,
+    recoil: [r(70, 0)], recoilRecover: 5, range: 160, loud: { real: 100, echo: 75 }, role: "one-shot head",
   },
 };
 

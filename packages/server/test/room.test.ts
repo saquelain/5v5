@@ -55,6 +55,35 @@ describe("characters (B10a)", () => {
   });
 });
 
+describe("loadout (B11a)", () => {
+  it("join and enter carry the primary, loadout changes it from the next life, junk is the carbine, a new match keeps it", () => {
+    const { r, join, step } = room(true);
+    const a = join("alice", { primary: "longline" });
+    const w = join("wendy", { watch: true });
+    step(2);
+    const me = (c: ReturnType<typeof join>) => r.world!.players.get(c.last("welcome")!.id)!;
+    expect(me(a).gun.loadout[0]).toBe("longline");
+    r.message(w, { t: "enter", primary: "wasp" });
+    step();
+    expect(me(w).gun.loadout[0]).toBe("wasp");
+    me(a).protectT = 0;
+    r.message(a, { t: "loadout", primary: "breacher" });
+    step();
+    expect(me(a).gun.loadout[0]).toBe("longline"); // mid-life
+    r.message(a, { t: "dev", cmd: "die" });
+    step(30 * 6);
+    expect(me(a).gun.loadout[0]).toBe("breacher");
+    r.message(w, { t: "loadout", primary: "minigun" as never });
+    step();
+    expect(me(w).primary).toBe("carbine");
+    r.message(a, { t: "dev", cmd: "endMatch" });
+    step(3);
+    r.message(a, { t: "join", name: "alice" }); // Play again
+    step(2);
+    expect(me(a).gun.loadout[0]).toBe("breacher");
+  });
+});
+
 describe("watch from the menu, then enter (B9a)", () => {
   it("a watcher holds no seat and nobody can shoot them; their snapshots are a spectator's", () => {
     const { r, join, step } = room();

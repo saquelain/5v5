@@ -73,12 +73,13 @@ TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (sn
 | **Wasp** (SMG) | primary | close range, fast fire, sprint-to-fire faster | MVP |
 | **Breacher** (shotgun) | primary | 8 pellets, fixed spread pattern (not random) | MVP |
 | **Sidewinder** (pistol) | secondary | accurate first shot | MVP |
-| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud with long echo | LATER |
+| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud with long echo. *B11a:* bolt 1.3 s, 5 rounds, 3.4× scope; heard across the map (echo 75 m) | B11a |
 | **Tracer** (experimental) | primary | marks enemy residuals it hits for 4 s | LATER |
 
 - Recoil uses **fixed patterns** plus a small random spread (no heavy random deviation).
 - ADS: right mouse. Reload: R. Switch: 1/2/mouse wheel. Melee: V (LATER).
 - Feedback: hit marker, a distinct headshot sound, kill confirm, and a damage direction indicator.
+- **Loadout (B11a):** one primary of four on the menu or pause screen, plus the Sidewinder; a pick mid-match comes with your next life. Bots keep the carbine for now.
 
 ## 6. Characters
 MVP has one default operative and no ability, so the core loop can be proven. Then add 3, then 3 more. Each character gets one ability with a cooldown; none can guarantee kills.
@@ -141,4 +142,4 @@ Private rooms with an invite link (CrazyGames invite API), party queue, leaderbo
 - Loudness tiers (shown in TECH.md): gunshot > explosion > door > running step > reload > core hum.
 
 ## 14. Controls (defaults, all rebindable later)
-WASD move, Shift sprint, C crouch (not Ctrl: Ctrl+W closes the browser tab), Z walk (silent), Space jump, LMB fire, RMB ADS, R reload, 1/2 or mouse wheel weapons, T swap primary (practice range only, until the loadout screen in B11), E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.
+WASD move, Shift sprint, C crouch (not Ctrl: Ctrl+W closes the browser tab), Z walk (silent), Space jump, LMB fire, RMB ADS, R reload, 1/2 or mouse wheel weapons, T swap primary (practice range only; matches use the loadout row, B11a), E interact, Q Phantom, F gadget, Tab scoreboard, Esc menu.

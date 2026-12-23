@@ -1,7 +1,7 @@
 import type { Action } from "../input/input";
 import type { Settings } from "../game/settings";
 import { applyCrosshair } from "./settingsPanel";
-import { CHARACTERS, CHARACTER_IDS, type CharacterId, type FAbility, type QAbility } from "@echo/shared";
+import { CHARACTERS, CHARACTER_IDS, PRIMARIES, WEAPONS, type CharacterId, type FAbility, type QAbility, type WeaponId } from "@echo/shared";
 
 /** B10a: what the HUD and the picker call each ability. */
 const ABILITY_NAMES: Record<QAbility | FAbility, string> = {
@@ -69,6 +69,7 @@ export class Hud {
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
         <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button><button class="trainbtn"><span class="tl">TRAINING</span><span class="new" hidden>NEW HERE? 90 s</span></button><button class="skipbtn" hidden>SKIP STEP</button></div>
         <div class="chars"></div>
+        <div class="chars loads"></div>
         <details class="kd"><summary>KEYS</summary><div class="keys">${keysHtml(() => "")}</div></details>
         <div class="room" hidden></div>
         <div class="alert" hidden></div>
@@ -149,6 +150,34 @@ export class Hud {
     this.setCharacter(current, current);
   }
 
+  /**
+   * B11a: the loadout: one primary from four (the Sidewinder is always the sidearm). Same rules as the
+   * character: a pick mid-life comes with the next life.
+   */
+  mountLoadout(current: WeaponId, onPick: (w: WeaponId) => void): void {
+    const box = this.overlay.querySelector<HTMLElement>(".loads")!;
+    box.innerHTML =
+      `<div class="chd"><span>PRIMARY <small>+ SIDEWINDER</small></span><em></em></div><div class="chl">` +
+      PRIMARIES.map((id) => {
+        const w = WEAPONS[id];
+        const dmg = w.pellets > 1 ? `${w.pellets}×${w.damage}` : `${w.damage}`;
+        return `<button class="ch" data-w="${id}"><span class="cn">${w.name}</span><span class="cr">${w.role}</span><span><b>DMG</b> ${dmg}</span><span><b>MAG</b> ${w.mag}</span></button>`;
+      }).join("") +
+      `</div>`;
+    box.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const b = (e.target as HTMLElement).closest<HTMLElement>(".ch");
+      if (b) onPick(b.dataset.w as WeaponId);
+    });
+    this.setLoadout(current, current);
+  }
+
+  setLoadout(picked: WeaponId, playing: WeaponId | null): void {
+    const box = this.overlay.querySelector<HTMLElement>(".loads")!;
+    for (const b of box.querySelectorAll<HTMLElement>(".ch")) b.classList.toggle("on", b.dataset.w === picked);
+    box.querySelector(".chd em")!.textContent = playing && playing !== picked ? `${WEAPONS[picked].name} FROM YOUR NEXT LIFE` : "";
+  }
+
   /** B10a: `picked` is the choice; `playing` is the kit you have now (they differ until your next life). */
   setCharacter(picked: CharacterId, playing: CharacterId | null): void {
     const box = this.overlay.querySelector<HTMLElement>(".chars")!;
@@ -178,6 +207,23 @@ export class Hud {
   /** B9a: the menu's key card shows the player's own bindings. */
   setKeyLabels(label: (a: Action) => string): void {
     this.overlay.querySelector(".keys")!.innerHTML = keysHtml(label);
+  }
+
+  private scopeEl: HTMLElement | null = null;
+  /** B11a: the scope reticle (a dark ring with thin lines); the normal crosshair hides under it. */
+  setScope(on: boolean): void {
+    if (!this.scopeEl) {
+      if (!on) return;
+      this.scopeEl = el("div", "scope");
+      this.scopeEl.innerHTML = "<i></i><i></i><b></b>";
+      this.root.prepend(this.scopeEl);
+    }
+    this.scopeEl.hidden = !on;
+    this.root.classList.toggle("scoped", on);
+  }
+
+  get scopeShown(): boolean {
+    return !!this.scopeEl && !this.scopeEl.hidden;
   }
 
   /** B9a: crosshair colour, size and opacity from the settings. */
@@ -435,7 +481,7 @@ function keysHtml(label: (a: Action) => string): string {
           <div class="kh">MOVE</div>
           ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
           <div class="kh">FIGHT</div>
-          ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary")}${key(k("interact", "E"), "take core")}
+          ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary (range)")}${key(k("interact", "E"), "take core")}
           <div class="kh echo">ECHO</div>
           ${key(k("phantom", "Q"), "Phantom: replays your last 6 s")}${key(k("scan", "F"), "Scan: reveals echoes and phantoms, 20 m")}
           <div class="kh">MORE</div>

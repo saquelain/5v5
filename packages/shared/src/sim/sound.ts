@@ -1,11 +1,13 @@
-import { ECHO_DELAY, ECHO_GROUP_TIME, LOUD_STEP_SPEED, PLAYER, QUIET_STEP_RADIUS, SOUND, STRIDE, TICK_RATE, type SoundKind } from "../constants.js";
+import { ECHO_DELAY, ECHO_GROUP_TIME, LOUD_STEP_SPEED, PLAYER, QUIET_STEP_RADIUS, SOUND, STRIDE, TICK_RATE, WEAPONS, type SoundKind, type WeaponId } from "../constants.js";
 import { hash01 } from "../math/ray.js";
 import type { MoveState } from "./movement.js";
 
 /** How far a sound carries (m): one rule for players' ears, bots' ears and the server's per-client filter (B8b). */
-export function soundRadius(ev: { kind: SoundKind; echo: boolean; quiet: boolean }): number {
+export function soundRadius(ev: { kind: SoundKind; echo: boolean; quiet: boolean; weapon?: WeaponId | null }): number {
   if (ev.quiet) return QUIET_STEP_RADIUS;
-  return ev.echo ? SOUND[ev.kind].echo : SOUND[ev.kind].real;
+  // B11a: a loud weapon (the Longline) carries further than other shots
+  const r = (ev.kind === "shot" && ev.weapon && WEAPONS[ev.weapon].loud) || SOUND[ev.kind];
+  return ev.echo ? r.echo : r.real;
 }
 
 /** Footstep cadence state. Not part of MoveState, so it never affects movement prediction. */

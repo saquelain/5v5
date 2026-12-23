@@ -1,5 +1,5 @@
 import { Packr, Unpackr } from "msgpackr";
-import { cleanCharacter, type BotLevel, type BotStyle, type CharacterId, type MapEventKind } from "../constants.js";
+import { cleanCharacter, cleanPrimary, type BotLevel, type BotStyle, type CharacterId, type MapEventKind, type WeaponId } from "../constants.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
 import type { Phantom } from "../sim/abilities.js";
@@ -31,11 +31,15 @@ export type ClientMsg =
       watch?: boolean;
       /** B10a: the character to play (untrusted: cleaned to a known id). */
       character?: CharacterId;
+      /** B11a: the primary weapon (untrusted: cleaned to a loadout primary). */
+      primary?: WeaponId;
     }
   /** B9a: a watcher takes a seat: in place of a [BOT] in their squad (a dead one first, never a core carrier). */
-  | { t: "enter"; character?: CharacterId }
+  | { t: "enter"; character?: CharacterId; primary?: WeaponId }
   /** B10a: pick a character: from the next life, or at once if still spawn-protected. */
   | { t: "char"; character: CharacterId }
+  /** B11a: pick a primary, the same way (next life, or at once if still spawn-protected). */
+  | { t: "loadout"; primary: WeaponId }
   | { t: "input"; input: PlayerInput }
   /** B7c: round-trip time. The authority echoes `t0` (the client's clock) at once in a pong. */
   | { t: "ping"; t0: number }
@@ -340,9 +344,12 @@ export function decodeClient(buf: Uint8Array): ClientMsg | null {
   // B10a: a character rides along only if sent, and is always cleaned to a known id
   const raw = (m as { character?: unknown }).character;
   const character = cleanCharacter(raw);
-  const withChar = raw === undefined ? {} : { character };
+  const rawP = (m as { primary?: unknown }).primary;
+  const primary = cleanPrimary(rawP);
+  const withChar = { ...(raw === undefined ? {} : { character }), ...(rawP === undefined ? {} : { primary }) };
   if (t === "enter") return { t: "enter", ...withChar }; // B9a: nothing else rides along
   if (t === "char") return { t: "char", character };
+  if (t === "loadout") return { t: "loadout", primary }; // B11a
   if (t === "join") return { ...(m as ClientMsg & { t: "join" }), ...withChar };
   return t === "input" || t === "dev" ? (m as ClientMsg) : null;
 }

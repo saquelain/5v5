@@ -129,6 +129,13 @@
 - The pick: `character` on join/enter, `{t:"char"}` any time, cleaned by `cleanCharacter` in `decodeClient` (server) and in the worker. `World.setCharacter` swaps the kit at once only while spawn-protected; otherwise `SimPlayer.pick` is applied in `respawn`. The server room keeps it per member across matches.
 - Sources (2026-12-23): one signature ability per character on a shared baseline, easy to balance and each with counter-play ([Seele: distinct characters and loadouts](https://www.seeles.ai/resources/blogs/how-to-add-distinct-playable-characters-and-loadouts-to-your-tactical-shooter-with-ai), [GameSpot: balancing hero shooters](https://www.gamespot.com/articles/balancing-hero-shooters-is-a-science-that-requires-live-test-subjects/1100-6498352/)); silhouettes first for readability, for B10b ([Medium: readability in TF2 and Overwatch](https://medium.com/@xavierck/character-readability-in-team-fortress-2-and-overwatch-68c41d454465), [PC Gamer: Valorant's characters](https://www.pcgamer.com/uk/valorants-boring-characters-are-a-feature-not-a-bug)).
 
+## Loadout and the Longline B11a
+- `PRIMARIES` is the loadout list (and the range's T cycle). A player's pick is `SimPlayer.primary`; every spawn builds `newGun(p.primary)`. `World.setPrimary` follows `setCharacter`'s rule (now if spawn-protected, else next life). The worker and the server room keep the pick across matches.
+- `WeaponDef.loud` overrides `SOUND.shot` for one weapon; `soundRadius` reads it from the event's `weapon`, so hearing, bots and the server's per-client sound filter stay one rule.
+- T: the World clears `CYCLE_PRIMARY` from inputs whenever a match runs, and the client masks it outside the range so prediction agrees.
+- The scope is the client's: a weapon with `zoom` over 2 and ADS past 0.85 shows `.scope` and hides the viewmodel scene.
+- Sources (2026-12-23): compact maps make snipers dominant, so the sniper must be loud, slow and two-shot to the body ([GameSpot: why snipers are usually broken](https://gamespot.com/videos/why-sniper-rifles-are-usually-broken-in-cod-fps-games/2300-6455330/), [PC Gamer: Cold War sniper nerf](https://www.pcgamer.com/call-of-duty-cold-war-sniper-nerf), [PC Gamer: do snipers ruin multiplayer shooters](https://www.pcgamer.com/do-snipers-ruin-multiplayer-shooters)).
+
 ## Sound loudness tiers (hearing radius in metres)
 | Event | Real | Echo |
 |---|---|---|

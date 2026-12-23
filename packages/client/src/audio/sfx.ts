@@ -19,6 +19,8 @@ const VOICES: Record<WeaponId, GunVoice> = {
   wasp: { lp: 3900, thump: 150, decay: 0.085, vol: 0.38, tail: 0.18, crack: 0.25 },
   breacher: { lp: 1400, thump: 68, decay: 0.3, vol: 0.85, tail: 0.55, crack: 0.3 },
   sidewinder: { lp: 3100, thump: 125, decay: 0.12, vol: 0.5, tail: 0.25, crack: 0.45 },
+  // B11a: a deep boom with a long rolling tail (GDD §5: "loud with long echo")
+  longline: { lp: 2000, thump: 58, decay: 0.34, vol: 0.95, tail: 1.4, crack: 0.6 },
 };
 
 /** HRTF costs ~10x equal-power (TECH.md Sources): HRTF for the first few voices, equal-power beyond. */
@@ -215,7 +217,7 @@ export class Sfx {
       this.route = null;
     }
     // longest voice: breacher tail 0.6 s, + the echo swell 0.18 s and comb ring-out
-    const life = (ev.kind === "shot" ? 0.9 : ev.kind === "hum" ? 0.7 : 0.4) + (ev.echo ? 0.3 : 0);
+    const life = (ev.kind === "shot" ? Math.max(0.9, VOICES[ev.weapon ?? "carbine"].tail + 0.4) : ev.kind === "hum" ? 0.7 : 0.4) + (ev.echo ? 0.3 : 0);
     setTimeout(() => {
       for (const n of nodes) n.disconnect();
       this.voicesActive--;

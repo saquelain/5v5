@@ -58,6 +58,18 @@ function build(id: WeaponId): Model {
       part(g, 0.03, 0.1, 0.045, 0, -0.065, 0.03, GRIP); // grip
       part(g, 0.006, 0.012, 0.01, 0, 0.028, -0.12, ACCENT); // front sight
       return { group: g, muzzle: new THREE.Vector3(0, 0.005, -0.14), sightY: 0.032, eject: new THREE.Vector3(0.02, 0.02, -0.04) };
+    case "longline": // B11a placeholder: long barrel, big scope, bolt handle
+      part(g, 0.055, 0.075, 0.46, 0, 0, -0.02, DARK); // receiver
+      part(g, 0.028, 0.028, 0.5, 0, 0.012, -0.5, MID); // barrel
+      part(g, 0.045, 0.045, 0.06, 0, 0.012, -0.76, DARK); // muzzle brake
+      part(g, 0.05, 0.05, 0.24, 0, 0.085, -0.04, GRIP); // scope tube
+      part(g, 0.06, 0.06, 0.03, 0, 0.085, -0.17, DARK); // objective bell
+      part(g, 0.045, 0.06, 0.05, 0, -0.07, -0.02, GRIP); // magazine
+      part(g, 0.035, 0.09, 0.05, 0, -0.07, 0.13, GRIP); // grip
+      part(g, 0.05, 0.08, 0.24, 0, -0.01, 0.3, WOOD); // stock
+      part(g, 0.05, 0.012, 0.012, 0.045, 0.02, 0.06, MID); // bolt handle
+      part(g, 0.008, 0.008, 0.22, 0.03, 0.01, -0.12, ACCENT); // echo-tech strip
+      return { group: g, muzzle: new THREE.Vector3(0, 0.012, -0.8), sightY: 0.085, eject: new THREE.Vector3(0.035, 0.03, -0.02) };
   }
 }
 

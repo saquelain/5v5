@@ -18,7 +18,7 @@ const { chromium } = require("playwright");
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     await page.goto(`${url}${sep}bots=easy&quality=${q}`);
     await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 60000 });
-    await page.click(".overlay");
+    await page.click(".overlay", { position: { x: 900, y: 270 } }); // the backdrop, right of the menu panel
     await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
     await page.evaluate(() => {
       window.__echo.devShield();
@@ -35,6 +35,8 @@ const { chromium } = require("playwright");
   if (shot) await page.screenshot({ path: `${shot}-high.png` });
   // B16b: a burst of fire on High makes tracers, sparks/smoke and casings (and the pools empty again after)
   const fx0 = await page.evaluate(() => window.__echo.fx());
+  // B11a: aim level, whatever the click did to the view: level shots hit the yard's walls (impacts, sparks)
+  await page.evaluate(() => window.__echo.setLook(window.__echo.state().yaw, 0));
   await page.mouse.down();
   await page.waitForTimeout(1200);
   await page.mouse.up();

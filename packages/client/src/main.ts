@@ -29,8 +29,11 @@ import {
   PHANTOM,
   SCAN,
   cleanCharacter,
+  cleanPrimary,
+  BTN_COMBAT,
   fSlot,
   type CharacterId,
+  type WeaponId,
   type PhantomSnap,
   type OwnSnap,
   type PlayerSnap,
@@ -236,7 +239,7 @@ let watching = true;
 function enterGame(): void {
   if (watching) {
     watching = false;
-    transport.send({ t: "enter", character: picked });
+    transport.send({ t: "enter", character: picked, primary: pickedPrimary });
   }
   active = true;
   menuCamOn = false;
@@ -254,6 +257,15 @@ hud.mountCharacters(picked, (c) => {
   localStorage.setItem(CHAR_KEY, c);
   transport.send({ t: "char", character: c });
   hud.setCharacter(picked, mySnap?.own?.character ?? null);
+});
+/** B11a: the primary picked on the loadout row (this browser remembers it). */
+const PRIMARY_KEY = "echo.primary";
+let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
+hud.mountLoadout(pickedPrimary, (w) => {
+  pickedPrimary = w;
+  localStorage.setItem(PRIMARY_KEY, w);
+  transport.send({ t: "loadout", primary: w });
+  hud.setLoadout(pickedPrimary, mySnap?.own?.gun.loadout[0] ?? null);
 });
 /** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
 const matchHud = new MatchHud(hud.root, () => {
@@ -339,6 +351,7 @@ function join(): void {
     mode,
     bots: botLevel,
     character: picked,
+    primary: pickedPrimary,
     ...(forcedEvent ? { event: forcedEvent } : {}),
     ...(lagged ? { lag: lagSim } : {}),
     ...(token ? { token } : {}),
@@ -404,6 +417,12 @@ const roster = new Map<number, RosterEntry>();
 let mySnap: MySnap | null = null;
 /** B10a: the kit last shown on the picker (it changes at a respawn after a pick). */
 let shownChar: CharacterId | null = null;
+/** B11a: the Longline's scope is up (the reticle covers the screen). */
+let scoped = false;
+/** B11a: the primary last shown on the loadout row. */
+let shownPrimary: WeaponId | null = null;
+/** B11a: T (swap primary) only on the practice range, as the sim has it (it ignores T in a match). */
+const tMask = mode === "range" ? ~0 : ~BTN_COMBAT.CYCLE_PRIMARY;
 const names = new Map<number, string>();
 /** Bot personalities by id (B5b), for the death screen. */
 const styles = new Map<number, string>();
@@ -865,7 +884,7 @@ function frame(now: number): void {
     // B8a: what the others look like on this screen now (never past the newest snapshot: that is drawn when the
     // buffer runs dry), so the server judges the shot against it
     const view = Math.min(renderTick(now), lastServerTick);
-    const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() : 0, input.slot, view);
+    const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() & tMask : 0, input.slot, view);
     transport.send({ t: "input", input: cmd });
     for (const s of tfx.shots) playShot(s);
     if (tfx.dry) sfx.dry();
@@ -928,6 +947,10 @@ function frame(now: number): void {
   const def = gun ? WEAPONS[gun.loadout[gun.slot]] : WEAPONS.carbine;
   const zoom = 1 + (def.zoom - 1) * ads;
   input.sensScale = 1 / zoom;
+  // B11a: a sniper scope (zoom over 2×) fills the screen once it's up: the gun model goes, a reticle comes
+  scoped = !dead && !peek && def.zoom > 2 && ads > 0.85;
+  viewmodel.scene.visible = !scoped;
+  hud.setScope(scoped);
   const sprinting = speed > PLAYER.speedRun + 0.5;
   const targetFov = baseFov / zoom + (sprinting ? 6 : 0);
   if (Math.abs(camera.fov - targetFov) > 0.01) {
@@ -980,6 +1003,10 @@ function frame(now: number): void {
     if (mySnap.own.character !== shownChar) {
       shownChar = mySnap.own.character;
       hud.setCharacter(picked, shownChar);
+    }
+    if (mySnap.own.gun.loadout[0] !== shownPrimary) {
+      shownPrimary = mySnap.own.gun.loadout[0];
+      hud.setLoadout(pickedPrimary, shownPrimary);
     }
   }
   if (match && mySnap) updateMatchHud(match, mySnap, s, now);
@@ -1236,6 +1263,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     menuT = t;
   },
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
+  /** B11a: the loadout pick, the gun you hold, the scope. */
+  weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
   /** B10a: the pick, and the kit the sim says you have now. */
   character: () => ({ picked, own: mySnap?.own.character ?? null, silentT: mySnap?.own.silentT ?? 0, peelable: mySnap?.own.peelable ?? false, scanCharges: mySnap?.own.scanCharges ?? 0 }),
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),

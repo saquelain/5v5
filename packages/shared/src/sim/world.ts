@@ -1,6 +1,7 @@
 import {
   BOT,
   BTN_ABILITY,
+  BTN_COMBAT,
   CALM_FOR_TEAM_SPAWN,
   CHARACTERS,
   botCharacter,
@@ -61,6 +62,8 @@ export interface SimPlayer {
   style?: BotStyle;
   /** B10a: the character picked for the next life (applied on respawn, or now if just spawned). */
   pick?: CharacterId;
+  /** B11a: the primary weapon picked on the loadout screen: every spawn gets it (the sidearm is fixed). */
+  primary: WeaponId;
   move: MoveState;
   gun: GunState;
   hp: number;
@@ -209,7 +212,7 @@ export class World implements MatchHost {
     }
   }
 
-  addPlayer(name: string, squad: number, isBot = false, character: CharacterId = "operative"): SimPlayer {
+  addPlayer(name: string, squad: number, isBot = false, character: CharacterId = "operative", primary: WeaponId = "carbine"): SimPlayer {
     const id = this.nextId++;
     const squadSpawns = this.map.spawns[squad % this.map.spawns.length]!;
     const sp = squadSpawns[(id - 1) % squadSpawns.length]!;
@@ -219,7 +222,8 @@ export class World implements MatchHost {
       squad,
       isBot,
       move: newMoveState(sp.x, sp.y, sp.z, sp.yaw ?? 0),
-      gun: newGun(),
+      gun: newGun(primary),
+      primary,
       hp: MAX_HP,
       alive: true,
       respawnT: 0,
@@ -250,6 +254,20 @@ export class World implements MatchHost {
       const prev = p.abil.prevButtons;
       p.abil = newAbilities(c);
       p.abil.prevButtons = prev;
+    }
+  }
+
+  /** B11a: pick a primary: from the next life, or at once while spawn-protected (like `setCharacter`). */
+  setPrimary(id: number, w: WeaponId): void {
+    const p = this.players.get(id);
+    if (!p || p.isBot) return;
+    p.primary = w;
+    if (p.alive && p.protectT > 0 && p.gun.loadout[0] !== w) {
+      const slot = p.gun.slot;
+      const prev = p.gun.prevButtons;
+      p.gun = newGun(w);
+      p.gun.slot = slot;
+      p.gun.prevButtons = prev;
     }
   }
 
@@ -455,6 +473,8 @@ export class World implements MatchHost {
         const wasGround = p.move.onGround;
         const fallSpeed = -p.move.vy;
         const reloadBefore = p.gun.reload;
+        // B11a: T (swap primary, fresh ammo) is the practice range's alone; in a match the loadout screen picks it
+        if (this.match) input.buttons &= ~BTN_COMBAT.CYCLE_PRIMARY;
         const shots = stepPlayer(p.move, p.gun, input, this.grid, p.id);
         if (shots.length > 0) p.protectT = 0;
         pressed |= input.buttons & ~p.abil.prevButtons;
@@ -708,7 +728,7 @@ export class World implements MatchHost {
       yaw = sp.yaw ?? 0;
     }
     p.move = newMoveState(x, y, z, yaw);
-    p.gun = newGun();
+    p.gun = newGun(p.primary);
     p.steps = newStepTracker();
     if (p.pick && p.pick !== p.abil.character) p.abil = newAbilities(p.pick); // B10a: the new pick from this life on
     p.abil.history.clear(); // no phantom of a life you no longer have

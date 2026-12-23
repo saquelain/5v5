@@ -6,7 +6,7 @@
  */
 export const SHAKE = {
   /** Trauma added per shot, by weapon. */
-  fire: { carbine: 0.09, wasp: 0.06, breacher: 0.42, sidewinder: 0.12 } as Record<string, number>,
+  fire: { carbine: 0.09, wasp: 0.06, breacher: 0.42, sidewinder: 0.12, longline: 0.5 } as Record<string, number>,
   /** Trauma per point of damage taken (a 30-damage hit ≈ 0.36). */
   perDamage: 0.012,
   /** Trauma lost per second. */

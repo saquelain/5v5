@@ -396,3 +396,33 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .kd > summary::-webkit-details-marker { display: none; }
 .kd > summary::before { content: "+ "; color: #40f0dc; }
 .kd[open] > summary { display: none; }
+/* B11a: Longline scope. A circle of clear view in a dark ring, thin cross lines, a centre dot. */
+.scope { position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent min(42vh, 42vw), rgba(0, 0, 0, 0.9) calc(min(42vh, 42vw) + 2px), #000 calc(min(42vh, 42vw) + 30px)); }
+.scope[hidden] { display: none; }
+.scope i { position: absolute; background: rgba(10, 14, 18, 0.85); }
+.scope i:nth-child(1) { left: 0; right: 0; top: 50%; height: 1px; }
+.scope i:nth-child(2) { top: 0; bottom: 0; left: 50%; width: 1px; }
+.scope b { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #ff4a4a; box-shadow: 0 0 6px #ff4a4a; }
+.hud.scoped .crosshair { display: none; }
+/* B11a: with two picker rows the panel is tall: on a short screen it goes compact (smaller logo, no tag line,
+   one-line cards) so ENTER, both rows and the folds fit in 576 px */
+@media (max-height: 780px) {
+  .overlay .panel { padding: 10px 0; }
+  .logo { font-size: clamp(34px, min(6vw, 8vh), 64px); }
+  .tag { display: none; }
+  .kicker + .logo { margin-top: 2px; }
+  .logo { margin-bottom: 12px; }
+  .play { padding: 10px 28px 9px 18px; }
+  .setbtn, .trainbtn { min-height: 40px; }
+  .chars { margin: 10px 0 2px; }
+  .chd { margin-bottom: 5px; }
+  .ch { min-height: 0; padding: 7px 10px; gap: 1px; }
+  .ch .cr { margin-bottom: 1px; }
+  .ch .cn { font-size: 13px; }
+  .chb { display: none; }
+  .kd > summary { margin: 8px 0 2px; }
+  .how { margin-top: 8px; }
+}
+/* B11a: a screen too short for the menu scrolls it (the top stays reachable) instead of cutting it off */
+.overlay { overflow-y: auto; align-items: safe center; }
