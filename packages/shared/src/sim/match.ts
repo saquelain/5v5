@@ -74,6 +74,8 @@ export interface MatchHost {
 export interface MatchOptions {
   /** Force the map event's kind (playtesting: ?event=), which also moves it to MAP_EVENT.forcedAt s in. */
   event?: MapEventKind;
+  /** B9b training: no map event at all (it would interrupt the lesson). */
+  noEvent?: boolean;
 }
 
 export class Match {
@@ -111,6 +113,7 @@ export class Match {
       if (!doors.includes(d)) doors.push(d);
     }
     this.event = { kind, phase: "pending", startAt: opts.event ? MATCH.time - MAP_EVENT.forcedAt : MAP_EVENT.at, t: 0, doors };
+    if (opts.noEvent) this.event.phase = "done"; // a phase, not a "never" time (LESSONS 21)
   }
 
   /** The event is running now: what the World and bots ask. */

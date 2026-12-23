@@ -51,8 +51,11 @@ import { buildMapMeshes, type Quality } from "./render/mapMesh";
 import { Atmosphere } from "./render/atmosphere";
 import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
-import { bindingsFor, keyLabel, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
+import { bindingsFor, keyLabel, primaryKey, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
 import { SettingsPanel } from "./ui/settingsPanel";
+import { Tutorial, ZERO_FACTS, markTutorialSeen, tutorialSeen, tutorialUrl, type TutFacts } from "./game/tutorial";
+import { TutorialHud } from "./ui/tutorialHud";
+import type { Action } from "./input/input";
 import { SHAKE, Shake } from "./render/shake";
 import { menuPose } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
@@ -287,7 +290,8 @@ settingsPanel = new SettingsPanel(
 hud.mountSettings(settingsPanel);
 applySettings(settingsPanel.settings);
 const params = new URLSearchParams(location.search);
-const mode: LocalMode = params.get("mode") === "range" ? "range" : "skirmish";
+const modeParam = params.get("mode");
+const mode: LocalMode = modeParam === "range" || modeParam === "tutorial" ? modeParam : "skirmish";
 /**
  * Online (B7a): ?server=ws://host:port plays on that server; B8c: ?online plays on the server this page came from
  * (a deployed server serves the client too). Without either the match runs in a worker on this machine.
@@ -330,14 +334,17 @@ function join(): void {
 }
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
-  (mode === "range"
+  (mode === "tutorial"
+    ? "Training: six short steps, each finished by doing it: move, shoot a dummy, hear your own echo, drop a Phantom, Scan Pulse, then take a Data Core to the amber terminal. Nobody shoots back. Esc pauses: skip a step or leave from there."
+    : mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
     : `BLACKSITE: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums: a trail of echoes) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on), a Lockdown (2 doors seal) or an Alarm Sweep (anyone running is pinged to everyone: walk or crouch). Force one with ?event=power|lockdown|alarm. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots, running steps and their echoes draw them in, and easier bots fall for echoes more often. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Gunshots and running steps ECHO 5–8 s later at the same spot: listen for the metallic shimmer, or watch the ring (hollow = echo). Walk (Z) or crouch to move silently. Practice range: add ?mode=range to the URL.`),
 );
 input.onLockChange = (locked) => {
   if (!locked) {
     active = false;
-    if (!match?.over) hud.showOverlay(true, true); // after the match the results panel is the menu
+    // after the match the results panel is the menu; after training, its finish card (B9b)
+    if (!match?.over && !tutorialHud?.finishShown) hud.showOverlay(true, true);
   }
 };
 
@@ -527,7 +534,10 @@ transport.onMessage((msg: ServerMsg) => {
         fx.hitBurst(tmpH.set(ev.x, ev.y, ev.z), tmpS.set(ev.sx, ev.y, ev.sz), ev.head, ev.kill);
         if (ev.shooter === myId) {
           hitsShown++;
-          if (ev.kind === "dummy") dummyView.flash(ev.target, ev.head);
+          if (ev.kind === "dummy") {
+            dummyView.flash(ev.target, ev.head);
+            tutFacts.dummyHits++;
+          }
           else operatives.flashAt(ev.target, ev.x, ev.z, ev.head, now);
           hud.showHit(ev.kill ? "kill" : ev.head ? "head" : "hit");
           if (ev.kill) sfx.kill();
@@ -564,6 +574,7 @@ transport.onMessage((msg: ServerMsg) => {
         echoFx.ripple(new THREE.Vector3(ev.x, ev.y, ev.z));
         if (ev.shooter === myId) sfx.ripple();
       } else if (ev.e === "scan" && ev.owner === myId) {
+        tutFacts.scans++;
         echoFx.scan(new THREE.Vector3(ev.x, ev.y + 1, ev.z));
         sfx.scan();
       } else if (ev.e === "scanMark" && ev.owner === myId) {
@@ -571,6 +582,7 @@ transport.onMessage((msg: ServerMsg) => {
         echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : SCAN.duration);
       } else if (ev.e === "core" || ev.e === "terminal") {
         coreEvents[ev.action] = (coreEvents[ev.action] ?? 0) + 1;
+        if (ev.e === "core" && ev.action === "extract" && ev.player === myId) tutFacts.extractions++;
         coreLog.push(ev.e === "core" ? `${ev.action}:${ev.player === myId ? "me" : ev.player}` : `${ev.action}:t${ev.terminal}`);
         if (coreLog.length > 20) coreLog.shift();
         objectiveFeed(ev);
@@ -608,7 +620,43 @@ transport.onMessage((msg: ServerMsg) => {
   }
 });
 join();
-matchHud.setVisible(mode === "skirmish");
+matchHud.setVisible(mode !== "range"); // training shows the objective too (B9b), not the score bar (CSS)
+
+// ---------------------------------------------------------------- B9b training (game/tutorial.ts)
+const tutorial = mode === "tutorial" ? new Tutorial() : null;
+const tutorialHud = tutorial
+  ? new TutorialHud(
+      hud.root,
+      () => location.assign(tutorialUrl(location.href, false)),
+      () => location.reload(),
+    )
+  : null;
+/** What the training steps count (totals; each step looks at the change since it began). */
+const tutFacts: TutFacts = { ...ZERO_FACTS };
+hud.setTraining({
+  inTraining: !!tutorial,
+  seen: tutorialSeen(store),
+  onTrain: () => location.assign(tutorialUrl(location.href, !tutorial)),
+  onSkip: () => tutorial?.skip(performance.now()),
+});
+/** The player's key for an action, for the training's instructions. */
+const keyName = (a: Action): string => keyLabel(primaryKey(settingsPanel!.settings.keys, a));
+function updateTutorial(now: number, dt: number, speed: number, sprinting: boolean): void {
+  if (!tutorial || !tutorialHud || !me || !mySnap) return;
+  if (active && mySnap.alive) {
+    tutFacts.walked += speed * dt;
+    if (sprinting) tutFacts.sprinted += speed * dt;
+  }
+  tutFacts.phantoms = phantomsUsed;
+  tutFacts.carrying = !!match?.cores.some((c) => c.state === "carried" && c.carrier === myId);
+  const wasFinished = tutorial.finished;
+  if (tutorial.update({ ...tutFacts }, now)) sfx.spawn(); // a step done: a short chime
+  if (tutorial.finished && !wasFinished) {
+    markTutorialSeen(store);
+    document.exitPointerLock?.();
+  }
+  tutorialHud.update(tutorial, keyName);
+}
 
 /** Name of the core site nearest a point (a new core spawns exactly on one). */
 function siteName(x: number, y: number, z: number): string {
@@ -705,6 +753,7 @@ let lastEchoAngle: number | null = null;
 function playWorldSound(ev: SoundEvent): void {
   soundEvents++;
   if (ev.echo) echoEvents++;
+  if (ev.echo && ev.owner === myId) tutFacts.ownEchoes++; // B9b: you heard your own echo
   if (ev.owner === myId && !ev.echo) return; // own real sounds were already played locally (predicted)
   const l = camera.position;
   const dx = ev.x - l.x;
@@ -913,6 +962,7 @@ function frame(now: number): void {
   eventView.update(dt);
   if (mySnap) hud.setAbilities(mySnap.own, PHANTOM.charges, SCAN.charges);
   if (match && mySnap) updateMatchHud(match, mySnap, s, now);
+  updateTutorial(now, dt, speed, sprinting);
 
   hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
   atmosphere?.update(
@@ -1167,6 +1217,9 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
   menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT).shot }),
+  /** B9b: the training's progress (null outside training). */
+  tutorial: () => (tutorial ? { step: tutorial.step?.id ?? null, index: tutorial.index, ok: tutorial.doneAt >= 0, finished: tutorial.finished, skipped: tutorial.skipped.size, facts: { ...tutFacts }, finish: tutorialHud!.finishShown, banner: document.querySelector(".tut")?.textContent ?? "" } : null),
+  devTutorialSkip: () => tutorial?.skip(performance.now()),
   /** B9a: who holds a seat: my id (0 while watching from the menu), the humans in the roster and the bodies drawn. */
   seat: () => ({ myId, watching, humans: players.filter((p) => !p.isBot).length, players: players.length, drawn: operatives.count }),
   devFxTime: (k: number) => {

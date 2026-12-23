@@ -336,3 +336,41 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .kb { padding: 2px 10px; }
 .settings .row { min-height: 28px; }
 .settings h3 { margin-top: 10px; }
+
+/* ---- B9b: training (ui/tutorialHud.ts) */
+.hud.training .mbar { display: none; }
+.trainbtn, .skipbtn { position: relative; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.28em; padding: 0 18px; color: var(--ink); background: rgba(255, 255, 255, 0.04); border: 1px solid #2c3845; cursor: pointer; transition: border-color 140ms, color 140ms; }
+.trainbtn:hover, .skipbtn:hover { border-color: #ffc24a; color: #ffc24a; }
+.trainbtn .new { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); padding: 2px 6px; font-size: 9px; letter-spacing: 0.12em; white-space: nowrap; color: var(--bg); background: #ffc24a; }
+.trainbtn .new[hidden], .skipbtn[hidden] { display: none; }
+.tut { position: absolute; left: 24px; top: 22%; width: min(360px, 40vw); padding: 14px 16px 12px; background: rgba(6, 9, 13, 0.82); border-left: 3px solid #ffc24a; pointer-events: none; }
+.tut[hidden] { display: none; }
+.tut.enter { animation: tutin 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes tutin { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+.tut .tn { font-size: 10px; font-weight: 700; letter-spacing: 0.32em; color: #ffc24a; }
+.tut .tt { margin-top: 4px; font-size: 22px; font-weight: 800; font-stretch: 110%; letter-spacing: 0.1em; }
+.tut .tx { margin-top: 6px; font-size: 14px; line-height: 1.4; color: #c4ced8; }
+.tut .tp { margin-top: 8px; font-size: 13px; color: #ffc24a; }
+.tut.ok { border-left-color: var(--teal); }
+.tut.ok .tt::after { content: " ✓"; color: var(--teal); }
+.tut .td { display: flex; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; }
+.tut .td li { flex: 1; height: 3px; font-size: 0; background: #1d2731; }
+.tut .td li.pass { background: var(--teal); }
+.tut .td li.skip { background: #4a5664; }
+.tut .td li.now { background: #ffc24a; }
+.tut .tk { margin-top: 8px; font-size: 11px; color: #5d6a77; }
+.tutend { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: auto; background: rgba(3, 5, 8, 0.72); }
+.tutend[hidden] { display: none; }
+.tutend .panel { padding: 28px 36px; text-align: center; background: rgba(6, 9, 13, 0.92); border-top: 3px solid var(--teal); animation: panelin 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.tutend .kicker { justify-content: center; }
+.tutend .rt { margin: 6px 0 10px; font-size: 44px; font-weight: 800; font-stretch: 112%; letter-spacing: 0.14em; color: var(--teal); }
+.tutend .tsum { max-width: 440px; margin: 0 auto 18px; font-size: 15px; line-height: 1.45; color: #c4ced8; }
+.tutend .tbtns { display: flex; gap: 10px; justify-content: center; }
+.tutend button { font: inherit; font-size: 13px; font-weight: 800; letter-spacing: 0.2em; padding: 12px 22px; cursor: pointer; border: 1px solid #2c3845; color: var(--ink); background: rgba(255, 255, 255, 0.04); }
+.tutend .tplay { color: var(--bg); background: var(--teal); border-color: var(--teal); }
+/* B9b: three buttons beside ENTER: keep its label on one line, wrap the row on a narrow screen */
+.overlay .panel { max-width: 620px; }
+.actions { flex-wrap: wrap; row-gap: 14px; }
+.play { flex: none; }
+.play .pl { white-space: nowrap; }
+.setbtn, .trainbtn { padding: 0 14px; letter-spacing: 0.22em; min-height: 48px; }

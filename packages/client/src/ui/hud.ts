@@ -57,7 +57,7 @@ export class Hud {
         <div class="kicker">THE BLACKSITE <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
-        <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button></div>
+        <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button><button class="trainbtn"><span class="tl">TRAINING</span><span class="new" hidden>NEW HERE? 90 s</span></button><button class="skipbtn" hidden>SKIP STEP</button></div>
         <div class="keys">${keysHtml(() => "")}</div>
         <div class="room" hidden></div>
         <div class="alert" hidden></div>
@@ -78,7 +78,33 @@ export class Hud {
   showOverlay(show: boolean, paused = false): void {
     this.overlay.hidden = !show;
     this.overlay.classList.toggle("paused", paused);
-    this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : "ENTER THE BLACKSITE";
+    this.overlay.querySelector(".pl")!.textContent = paused ? "PAUSED: RESUME" : this.training ? "START TRAINING" : "ENTER THE BLACKSITE";
+    this.overlay.querySelector<HTMLElement>(".skipbtn")!.hidden = !(paused && this.training);
+  }
+
+  private training = false;
+  /**
+   * B9b: the training buttons. In a match: TRAINING (marked for a first visit). In training: the menu says so,
+   * TRAINING becomes LEAVE TRAINING, and the pause screen can skip the current step.
+   */
+  setTraining(o: { inTraining: boolean; seen: boolean; onTrain: () => void; onSkip: () => void }): void {
+    this.training = o.inTraining;
+    const train = this.overlay.querySelector<HTMLElement>(".trainbtn")!;
+    train.querySelector(".tl")!.textContent = o.inTraining ? "LEAVE TRAINING" : "TRAINING";
+    train.querySelector<HTMLElement>(".new")!.hidden = o.inTraining || o.seen;
+    train.addEventListener("click", (e) => {
+      e.stopPropagation();
+      o.onTrain();
+    });
+    this.overlay.querySelector(".skipbtn")!.addEventListener("click", (e) => {
+      e.stopPropagation();
+      o.onSkip();
+    });
+    if (o.inTraining) {
+      this.overlay.querySelector(".kicker")!.innerHTML = "TRAINING <i></i> 6 STEPS <i></i> ABOUT 90 SECONDS <i></i> NOBODY SHOOTS BACK";
+      this.overlay.querySelector(".pl")!.textContent = "START TRAINING";
+      this.root.classList.add("training");
+    }
   }
 
   /** B9a: the settings panel lives in the overlay; its button opens it in place of the menu panel. */

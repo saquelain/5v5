@@ -6,8 +6,8 @@ import type { Phantom } from "../sim/abilities.js";
 import type { Core, Match, MapEvent, MatchStats } from "../sim/match.js";
 import type { SimEvent, SimPlayer } from "../sim/world.js";
 
-/** Offline modes the worker host can run. */
-export type LocalMode = "skirmish" | "range";
+/** Offline modes the worker host can run. B9b: "tutorial" = the range's dummies plus cores and terminals, no bots. */
+export type LocalMode = "skirmish" | "range" | "tutorial";
 
 /** Messages from a client to the authoritative sim (worker or server). */
 export type ClientMsg =

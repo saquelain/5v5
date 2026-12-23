@@ -180,12 +180,12 @@ export class World implements MatchHost {
 
   constructor(
     readonly map: GameMap,
-    opts: { practice?: boolean; match?: boolean; seed?: number; event?: MapEventKind } = {},
+    opts: { practice?: boolean; match?: boolean; seed?: number; event?: MapEventKind; noEvent?: boolean } = {},
   ) {
     this.grid = new BoxGrid([...map.boxes, ...map.doors.map((d) => d.box)]);
     map.doors.forEach((_, i) => this.grid.setActive(map.boxes.length + i, false));
     this.solids = map.boxes;
-    this.match = opts.match ? new Match(map, opts.seed ?? 1, opts.event ? { event: opts.event } : {}) : null;
+    this.match = opts.match ? new Match(map, opts.seed ?? 1, { ...(opts.event ? { event: opts.event } : {}), ...(opts.noEvent ? { noEvent: true } : {}) }) : null;
     if (opts.practice) {
       for (const def of PRACTICE_DUMMIES) {
         this.dummies.push({ id: 1000 + this.dummies.length, kind: "dummy", x: def.x, y: def.y, z: def.z, crouched: !!def.crouched, alive: true, hp: MAX_HP, respawn: 0, def });

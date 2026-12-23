@@ -2,6 +2,8 @@
 // The online host (packages/server) runs the same World in Node.
 import { BLACKSITE, LagQueue, ViewState, cleanLag, TICK_DT, World, fillWithBots, seatHuman, snapshotFor, type BotLevel, type ClientMsg, type LocalMode, type MapEventKind, type ServerMsg } from "@echo/shared";
 
+import { TUTORIAL } from "./game/tutorial";
+
 let world: World | null = null;
 let clientPlayerId = 0;
 let view = new ViewState();
@@ -25,7 +27,16 @@ let joined: { mode: LocalMode; name: string; level: BotLevel; event?: MapEventKi
 function start(mode: LocalMode, name: string, level: BotLevel, event?: MapEventKind, watch = false): void {
   joined = { mode, name, level, ...(event ? { event } : {}) };
   // skirmish = a BLACKSITE match (B6a); a new seed per match picks the core sites and terminal moves
-  const w = new World(BLACKSITE, { practice: mode === "range", match: mode === "skirmish", seed: Math.floor(Math.random() * 1e9), ...(event ? { event } : {}) });
+  // B9b training: the range's dummies plus a match's cores and terminal on a set seed (a short route), no bots and no
+  // map event
+  const tut = mode === "tutorial";
+  const w = new World(BLACKSITE, {
+    practice: mode !== "skirmish",
+    match: mode !== "range",
+    seed: tut ? TUTORIAL.seed : Math.floor(Math.random() * 1e9),
+    ...(event && !tut ? { event } : {}),
+    ...(tut ? { noEvent: true } : {}),
+  });
   const me = watch ? null : w.addPlayer(name, 0);
   if (mode === "skirmish") fillWithBots(w, level); // the same roster code as the server (B7a)
   world = w;
