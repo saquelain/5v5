@@ -31,3 +31,4 @@
 | GHOST, SPECTRE, WRAITH | B10b: the menu showcase and each character's look in play | operative rules; silhouettes that read at 40 m (GDD §6: GHOST long coat and hood, SPECTRE sensor visor with an antenna, WRAITH slim build with a scarf) | **REQUESTED** (B10a plays the kits with the default box operative) | n/a |
 
 REQUESTED now (the user sends them all at the end, 2026-12-23): the operative, GHOST, SPECTRE, WRAITH, the Longline, the Data Core, the terminal and the blast door. Placeholders stay until they arrive, and the game is playable without them.
+B13b: weapon mastery ranks I–V show as badges until the weapon models come; then each rank gets a skin per gun (a material swap on the model, so the models need one main material slot).

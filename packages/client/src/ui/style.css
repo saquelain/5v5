@@ -454,3 +454,30 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .ch.nope .lk { animation: lkflash 360ms 2; }
 @keyframes nope { 20% { transform: translateX(-5px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
 @keyframes lkflash { 50% { color: #fff; text-shadow: 0 0 10px #ffc35a; } }
+/* B13b: mastery badges on the loadout cards, the menu's daily challenges, mastery and challenges on the results */
+.loads .ch .ms { margin-top: auto; padding-top: 3px; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; color: #8a97a8; }
+.loads .ch .mb { display: block; align-self: stretch; height: 2px; background: rgba(140, 160, 190, 0.18); }
+.loads .ch .mb b { display: block; height: 100%; background: #8a97a8; }
+.loads .ch.maxed .ms { color: #ffd36a; }
+.loads .ch.maxed .mb b { background: #ffd36a; }
+.loads .sms { font-style: normal; color: #aeb9c6; }
+.daily { position: absolute; right: clamp(16px, 4vw, 56px); bottom: clamp(16px, 5vh, 48px); z-index: 1; width: 300px; padding: 12px 14px; background: rgba(6, 9, 13, 0.82); border: 1px solid rgba(140, 160, 190, 0.22); border-top: 2px solid var(--teal, #40f0dc); text-align: left; cursor: default; animation: panelin 700ms 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.daily .dh { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.24em; color: #eef3f8; margin-bottom: 8px; }
+.daily .dh em { font-style: normal; font-weight: 400; letter-spacing: 0.14em; color: #8a97a8; }
+.daily .dc { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-top: 7px; font-size: 12px; color: #c9d3df; }
+.daily .dc .dp { font-size: 10px; letter-spacing: 0.1em; color: #8a97a8; align-self: center; }
+.daily .dc i { grid-column: 1 / -1; height: 2px; background: rgba(140, 160, 190, 0.18); }
+.daily .dc i b { display: block; height: 100%; background: var(--teal, #40f0dc); }
+.daily .dc.done .dt { color: #8a97a8; text-decoration: line-through; }
+.daily .dc.done .dp { color: var(--teal, #40f0dc); }
+.hud.training .daily, .overlay.setopen .daily { display: none; }
+@media (max-width: 1100px) { .daily { display: none; } }
+.xpbox .xm { grid-column: 1 / -1; font-size: 11px; letter-spacing: 0.12em; color: #c9d3df; text-align: left; }
+.xpbox .xc { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.xpbox .xc span { font-size: 10px; letter-spacing: 0.1em; padding: 3px 7px; border: 1px solid rgba(140, 160, 190, 0.3); color: #aeb9c6; }
+.xpbox .xc span.done { color: var(--teal, #40f0dc); border-color: rgba(64, 240, 220, 0.5); }
+.xpbox .xc span.now { background: rgba(64, 240, 220, 0.16); font-weight: 700; }
+.results { overflow-y: auto; align-items: safe center; }
+/* B13b: the results can be taller than a 720 px screen: PLAY AGAIN stays in view at the bottom */
+.results .play.again { position: sticky; bottom: 14px; z-index: 2; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
+.xpbox .xc span { cursor: default; }

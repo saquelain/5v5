@@ -158,11 +158,11 @@ export class Hud {
   mountLoadout(current: WeaponId, onPick: (w: WeaponId) => void): void {
     const box = this.overlay.querySelector<HTMLElement>(".loads")!;
     box.innerHTML =
-      `<div class="chd"><span>PRIMARY <small>+ SIDEWINDER</small></span><em></em></div><div class="chl">` +
+      `<div class="chd"><span>PRIMARY <small>+ SIDEWINDER <i class="sms"></i></small></span><em></em></div><div class="chl">` +
       PRIMARIES.map((id) => {
         const w = WEAPONS[id];
         const dmg = w.pellets > 1 ? `${w.pellets}×${w.damage}` : `${w.damage}`;
-        return `<button class="ch" data-w="${id}"><span class="cn">${w.name}</span><span class="cr">${w.role}</span><span><b>DMG</b> ${dmg}</span><span><b>MAG</b> ${w.mag}</span></button>`;
+        return `<button class="ch" data-w="${id}"><span class="cn">${w.name}</span><span class="cr">${w.role}</span><span><b>DMG</b> ${dmg}</span><span><b>MAG</b> ${w.mag}</span><span class="ms"></span><i class="mb"><b></b></i></button>`;
       }).join("") +
       `</div>`;
     box.addEventListener("click", (e) => {
@@ -191,6 +191,43 @@ export class Hud {
       const lk = b.querySelector<HTMLElement>(".lk")!;
       lk.hidden = at <= 0;
       lk.textContent = at > 0 ? `LEVEL ${at}` : "";
+    }
+  }
+
+  /** B13b: each gun's mastery rank on its loadout card (and the Sidewinder's in the row's heading). */
+  setMastery(rank: (w: WeaponId) => { rank: number; into: number; need: number }): void {
+    const roman = ["", "I", "II", "III", "IV", "V"];
+    const label = (r: { rank: number }): string => (r.rank ? `MASTERY ${roman[r.rank]}` : "MASTERY —");
+    for (const b of this.overlay.querySelectorAll<HTMLElement>(".loads .ch")) {
+      const r = rank(b.dataset.w as WeaponId);
+      b.querySelector(".ms")!.textContent = label(r);
+      b.querySelector<HTMLElement>(".mb b")!.style.width = r.need ? `${Math.round((100 * r.into) / r.need)}%` : "100%";
+      b.classList.toggle("maxed", r.rank === 5);
+    }
+    const s = rank("sidewinder");
+    this.overlay.querySelector(".loads .sms")!.textContent = s.rank ? `· ${roman[s.rank]}` : "";
+  }
+
+  /** B13b: today's three challenges, bottom right of the menu. */
+  setDaily(list: { text: string; prog: number; target: number; xp: number; done: boolean }[]): void {
+    let box = this.overlay.querySelector<HTMLElement>(".daily");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "daily";
+      this.overlay.append(box);
+    }
+    const now = new Date();
+    const mid = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const h = Math.max(1, Math.ceil((mid.getTime() - now.getTime()) / 3600000));
+    box.innerHTML = `<div class="dh"><span>DAILY CHALLENGES</span><em>NEW IN ${h}h</em></div>`;
+    for (const c of list) {
+      const row = document.createElement("div");
+      row.className = `dc ${c.done ? "done" : ""}`;
+      row.innerHTML = `<span class="dt"></span><span class="dp"></span><i><b></b></i>`;
+      row.querySelector(".dt")!.textContent = c.text;
+      row.querySelector(".dp")!.textContent = c.done ? `DONE · +${c.xp}` : `${c.prog} / ${c.target} · +${c.xp} XP`;
+      row.querySelector<HTMLElement>("i b")!.style.width = `${Math.round((100 * Math.min(c.prog, c.target)) / c.target)}%`;
+      box.append(row);
     }
   }
 

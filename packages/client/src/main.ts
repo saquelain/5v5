@@ -63,7 +63,8 @@ import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
 import { bindingsFor, keyLabel, primaryKey, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
 import { SettingsPanel } from "./ui/settingsPanel";
-import { addXp, isUnlocked, levelOf, loadProgress, matchXp, saveProgress, saveStore, UNLOCK_LEVEL, XP } from "./game/progress";
+import { addXp, isUnlocked, levelOf, loadProgress, saveProgress, saveStore, UNLOCK_LEVEL, XP } from "./game/progress";
+import { applyMatch, dailyToday, localDay, rankOf, viewDaily } from "./game/career";
 import { Tutorial, ZERO_FACTS, markTutorialSeen, tutorialSeen, tutorialUrl, type TutFacts } from "./game/tutorial";
 import { TutorialHud } from "./ui/tutorialHud";
 import type { Action } from "./input/input";
@@ -264,7 +265,12 @@ const lockedAt = (c: CharacterId): number => (isUnlocked(myLevel(), c) ? 0 : UNL
 function showProgress(): void {
   const l = levelOf(progress.xp);
   hud.setProgress(l.level, l.into, l.need, lockedAt);
+  // B13b: mastery badges on the loadout, and today's challenges (a new day shows a fresh three)
+  hud.setMastery((w) => rankOf(progress.mastery[w] ?? 0));
+  hud.setDaily(viewDaily(dailyToday(progress.daily, localDay(new Date()))));
 }
+/** B13b: this match's kills by you, per gun (from kill events; reset when a new match starts). */
+let myKills = { heads: 0, weaponKills: {} as Partial<Record<WeaponId, number>>, weaponHeads: {} as Partial<Record<WeaponId, number>> };
 let picked: CharacterId = cleanCharacter(localStorage.getItem(CHAR_KEY));
 if (lockedAt(picked)) picked = "operative"; // a pick saved before B13a, or a save that was reset
 hud.mountCharacters(picked, (c) => {
@@ -277,7 +283,6 @@ hud.mountCharacters(picked, (c) => {
   transport.send({ t: "char", character: c });
   hud.setCharacter(picked, mySnap?.own?.character ?? null);
 });
-showProgress();
 /** B11a: the primary picked on the loadout row (this browser remembers it). */
 const PRIMARY_KEY = "echo.primary";
 let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
@@ -287,6 +292,7 @@ hud.mountLoadout(pickedPrimary, (w) => {
   transport.send({ t: "loadout", primary: w });
   hud.setLoadout(pickedPrimary, mySnap?.own?.gun.loadout[0] ?? null);
 });
+showProgress(); // B13a/b: after both card rows exist (level locks, mastery badges, today's challenges)
 /** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
 const matchHud = new MatchHud(hud.root, () => {
   join();
@@ -509,6 +515,7 @@ transport.onMessage((msg: ServerMsg) => {
     if (myId) watching = false; // seated, or a seat given back on a reload (B8b): the click only resumes
     welcomed = true;
     if (!msg.resumed && !msg.watching) matchesPlayed++;
+    if (!msg.resumed) myKills = { heads: 0, weaponKills: {}, weaponHeads: {} };
   } else if (msg.t === "pong") {
     const rtt = performance.now() - msg.t0;
     pingMs = pingMs === null ? rtt : pingMs + (rtt - pingMs) * PING.smooth;
@@ -655,6 +662,13 @@ transport.onMessage((msg: ServerMsg) => {
         sfx.kill();
       } else if (ev.e === "kill") {
         killsSeen++;
+        if (ev.killer === myId && ev.victim !== myId && ev.weapon) {
+          myKills.weaponKills[ev.weapon] = (myKills.weaponKills[ev.weapon] ?? 0) + 1;
+          if (ev.head) {
+            myKills.heads++;
+            myKills.weaponHeads[ev.weapon] = (myKills.weaponHeads[ev.weapon] ?? 0) + 1;
+          }
+        }
         const killer = ev.killer ? (names.get(ev.killer) ?? "?") : "";
         const victim = names.get(ev.victim) ?? "?";
         hud.addKill({
@@ -1147,20 +1161,34 @@ function awardMatch(m: MatchState, rows: ReturnType<typeof scoreRows>, squad: nu
   const mine = rows.find((r) => r.id === myId);
   if (!mine || tutorial) return;
   const won = m.winner === squad;
-  const x = matchXp({
-    kills: mine.kills,
-    pickups: mine.pickups,
-    extractions: mine.extractions,
-    stopped: mine.stopped,
-    awards: matchAwards(rows).filter((a) => a.id === myId).length,
-    result: m.winner < 0 ? "draw" : won ? "win" : "loss",
-  });
-  const r = addXp(progress, x.total, { won });
+  const r = applyMatch(
+    progress,
+    {
+      kills: mine.kills,
+      pickups: mine.pickups,
+      extractions: mine.extractions,
+      stopped: mine.stopped,
+      ghosts: mine.ghosts,
+      awards: matchAwards(rows).filter((a) => a.id === myId).length,
+      result: m.winner < 0 ? "draw" : won ? "win" : "loss",
+      ...myKills,
+    },
+    localDay(new Date()),
+  );
   progress = r.progress;
   saveProgress(progressStore, progress);
   showProgress();
-  matchXpView = { total: x.total, lines: x.lines, before: r.gain.before, after: r.gain.after, unlocked: r.gain.unlocked.map((c) => CHARACTERS[c].name) };
-  if (r.gain.after.level > r.gain.before.level) sfx.spawn();
+  const g = r.report.gain;
+  matchXpView = {
+    total: r.report.total,
+    lines: r.report.lines,
+    before: g.before,
+    after: g.after,
+    unlocked: g.unlocked.map((c) => CHARACTERS[c].name),
+    mastery: r.report.mastery.map((x) => ({ name: x.name, gained: x.gained, rank: x.after.rank, up: x.after.rank > x.before.rank, into: x.after.into, need: x.after.need })),
+    daily: r.report.daily,
+  };
+  if (g.after.level > g.before.level || r.report.mastery.some((x) => x.after.rank > x.before.rank)) sfx.spawn();
 }
 
 function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; z: number }, now: number): void {
@@ -1347,8 +1375,22 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   /** B13a: the save, the level, which characters are open, and the last match's XP strip. */
   progress: () => {
     const l = levelOf(progress.xp);
-    return { ...progress, ...l, open: CHARACTER_IDS.filter((c) => !lockedAt(c)), picked, last: matchXpView, xpText: matchHud.xpText, chip: document.querySelector(".lvl")?.textContent ?? "" };
+    return {
+      ...progress,
+      ...l,
+      open: CHARACTER_IDS.filter((c) => !lockedAt(c)),
+      picked,
+      last: matchXpView,
+      xpText: matchHud.xpText,
+      chip: document.querySelector(".lvl")?.textContent ?? "",
+      today: localDay(new Date()),
+      dailyText: document.querySelector(".daily")?.textContent ?? "",
+      badges: [...document.querySelectorAll<HTMLElement>(".loads .ch")].map((c) => `${c.dataset.w}:${c.querySelector(".ms")?.textContent ?? ""}`),
+      myKills: JSON.parse(JSON.stringify(myKills)),
+    };
   },
+  /** Offline only (B13b): the nearest enemy dies as if you shot them with the gun in your hands. */
+  devFrag: (head: boolean) => transport.send({ t: "dev", cmd: "frag", head }),
   tutorial: () => (tutorial ? { step: tutorial.step?.id ?? null, index: tutorial.index, ok: tutorial.doneAt >= 0, finished: tutorial.finished, skipped: tutorial.skipped.size, facts: { ...tutFacts }, finish: tutorialHud!.finishShown, banner: document.querySelector(".tut")?.textContent ?? "" } : null),
   devTutorialSkip: () => tutorial?.skip(performance.now()),
   /** B9a: who holds a seat: my id (0 while watching from the menu), the humans in the roster and the bodies drawn. */

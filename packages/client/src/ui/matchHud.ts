@@ -16,10 +16,13 @@ export interface MarkerIn {
 /** B13a: the results' XP strip (unlocked: character names). */
 export interface XpView {
   total: number;
-  lines: { label: string; count: number; xp: number }[];
+  lines: { key: string; label: string; count: number; xp: number }[];
   before: { level: number; into: number; need: number };
   after: { level: number; into: number; need: number };
   unlocked: string[];
+  /** B13b: the guns you killed with this match, and the day's three challenges after it. */
+  mastery?: { name: string; gained: number; rank: number; up: boolean; into: number; need: number }[];
+  daily?: { text: string; prog: number; target: number; xp: number; done: boolean; justDone: boolean }[];
 }
 
 export interface ResultRow {
@@ -252,7 +255,12 @@ export class MatchHud {
     const pct = (v: { into: number; need: number }): string => `${Math.round((100 * v.into) / v.need)}%`;
     box.innerHTML = `<div class="xt"></div><div class="xl"></div><div class="xb"><span class="lv"></span><i><b></b></i><span class="xn"></span></div>${x.unlocked.length ? `<div class="xu"></div>` : ""}`;
     box.querySelector(".xt")!.textContent = `+${x.total} XP`;
-    box.querySelector(".xl")!.textContent = x.lines.map((l) => `${l.label}${l.count > 1 ? ` ×${l.count}` : ""} +${l.xp}`).join(" · ");
+    // B13b: rank-ups and challenges fold into one total each (the lines under the bar name them)
+    const sum = (k: string): number => x.lines.filter((l) => l.key === k).reduce((t, l) => t + l.xp, 0);
+    const shown = x.lines.filter((l) => l.key !== "mastery" && l.key !== "challenge").map((l) => `${l.label}${l.count > 1 ? ` ×${l.count}` : ""} +${l.xp}`);
+    if (sum("mastery")) shown.push(`MASTERY +${sum("mastery")}`);
+    if (sum("challenge")) shown.push(`CHALLENGES +${sum("challenge")}`);
+    box.querySelector(".xl")!.textContent = shown.join(" · ");
     const lv = box.querySelector(".lv")!;
     lv.textContent = up ? `LEVEL UP · ${x.after.level}` : `LEVEL ${x.after.level}`;
     lv.classList.toggle("up", up);
@@ -262,6 +270,25 @@ export class MatchHud {
     box.querySelector(".xn")!.textContent = `${x.after.into} / ${x.after.need}`;
     const u = box.querySelector(".xu");
     if (u) u.textContent = `UNLOCKED: ${x.unlocked.join(", ")} · PICK ${x.unlocked.length > 1 ? "THEM" : "IT"} ON THE MENU`;
+    // B13b: mastery per gun used, then the day's challenges as chips
+    const roman = ["—", "I", "II", "III", "IV", "V"];
+    if (x.mastery?.length) {
+      const m = document.createElement("div");
+      m.className = "xm";
+      m.textContent = x.mastery.map((g) => `${g.name} ${g.up ? "RANK UP · " : ""}MASTERY ${roman[g.rank]} +${g.gained}${g.need ? ` (${g.into}/${g.need})` : " (MAX)"}`).join("  ·  ");
+      box.append(m);
+    }
+    if (x.daily?.length) {
+      const d = document.createElement("div");
+      d.className = "xc";
+      for (const c of x.daily) {
+        const chip = document.createElement("span");
+        chip.className = `${c.done ? "done" : ""} ${c.justDone ? "now" : ""}`;
+        chip.textContent = `${c.done ? "✓ " : ""}${c.text} ${Math.min(c.prog, c.target)}/${c.target}`;
+        d.append(chip);
+      }
+      box.append(d);
+    }
   }
 
   get xpText(): string {

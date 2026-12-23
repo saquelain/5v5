@@ -48,6 +48,8 @@ export type ClientMsg =
   | { t: "dev"; cmd: "teleport"; x: number; y: number; z: number }
   | { t: "dev"; cmd: "endMatch" }
   | { t: "dev"; cmd: "shield" }
+  /** Offline test hook (B13b): the nearest enemy dies as if you shot them with the gun in your hands. */
+  | { t: "dev"; cmd: "frag"; head: boolean }
   | { t: "dev"; cmd: "holdBots"; on: boolean }
   | { t: "dev"; cmd: "event"; kind: MapEventKind };
 

@@ -2,7 +2,7 @@
 // XP: objectives weigh most (GDD §11). Levels unlock the characters: GHOST at 2, SPECTRE at 4, WRAITH at 6 (the user's
 // pick, 2026-12-23). Saved through `saveStore()`: the CrazyGames SDK data module when it's there (Phase 5 loads it),
 // else localStorage. Nothing here changes how a character plays: a locked one is only not pickable yet.
-import { CHARACTER_IDS, type CharacterId } from "@echo/shared";
+import { CHARACTER_IDS, WEAPONS, type CharacterId, type WeaponId } from "@echo/shared";
 
 export const XP = {
   /** For playing a match to its end. */
@@ -50,7 +50,7 @@ export function unlocksBetween(before: number, after: number): CharacterId[] {
 }
 
 export interface MatchLine {
-  key: "match" | "win" | "draw" | "extraction" | "pickup" | "stopped" | "kill" | "award" | "training";
+  key: "match" | "win" | "draw" | "extraction" | "pickup" | "stopped" | "kill" | "award" | "training" | "mastery" | "challenge";
   label: string;
   count: number;
   xp: number;
@@ -69,7 +69,7 @@ export interface MatchStats {
 /** The XP lines of one match, objectives first; lines that gave nothing are left out. */
 export function matchXp(s: MatchStats): { lines: MatchLine[]; total: number } {
   const n = (v: number): number => Math.max(0, Math.floor(v || 0));
-  const raw: [MatchLine["key"], string, number][] = [
+  const raw: [keyof typeof XP, string, number][] = [
     ["match", "MATCH PLAYED", 1],
     ["win", "SQUAD WIN", s.result === "win" ? 1 : 0],
     ["draw", "DRAW", s.result === "draw" ? 1 : 0],
@@ -90,12 +90,24 @@ export interface Progress {
   wins: number;
   /** The one-time training XP was given. */
   trained: boolean;
+  /** B13b: mastery points per weapon (game/career.ts). */
+  mastery: Partial<Record<WeaponId, number>>;
+  /** B13b: today's three challenges and how far along each is (game/career.ts); null before the first. */
+  daily: Daily | null;
+}
+
+/** B13b: the day's challenges. `day` is the local date (YYYY-MM-DD); `ids` index CHALLENGES. */
+export interface Daily {
+  day: string;
+  ids: string[];
+  prog: number[];
+  done: boolean[];
 }
 
 export const PROGRESS_KEY = "echo.progress";
 
 export function freshProgress(): Progress {
-  return { v: 1, xp: 0, matches: 0, wins: 0, trained: false };
+  return { v: 1, xp: 0, matches: 0, wins: 0, trained: false, mastery: {}, daily: null };
 }
 
 /** The save as stored; junk, a wrong version or a blocked store gives a fresh profile rather than an error. */
@@ -104,10 +116,26 @@ export function loadProgress(store: SaveStore | null): Progress {
     const o = JSON.parse(store?.getItem(PROGRESS_KEY) ?? "null") as Partial<Progress> | null;
     if (!o || typeof o !== "object" || o.v !== 1) return freshProgress();
     const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
-    return { v: 1, xp: num(o.xp), matches: num(o.matches), wins: num(o.wins), trained: o.trained === true };
+    const mastery: Partial<Record<WeaponId, number>> = {};
+    if (o.mastery && typeof o.mastery === "object") for (const w of Object.keys(WEAPONS) as WeaponId[]) if (num(o.mastery[w])) mastery[w] = num(o.mastery[w]);
+    return { v: 1, xp: num(o.xp), matches: num(o.matches), wins: num(o.wins), trained: o.trained === true, mastery, daily: cleanDaily(o.daily) };
   } catch {
     return freshProgress();
   }
+}
+
+function cleanDaily(d: unknown): Daily | null {
+  if (!d || typeof d !== "object") return null;
+  const o = d as Partial<Daily>;
+  if (typeof o.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.day) || !Array.isArray(o.ids) || o.ids.length !== 3) return null;
+  if (!o.ids.every((i) => typeof i === "string")) return null;
+  const arr = <T>(a: unknown, f: (v: unknown) => T): T[] => [0, 1, 2].map((i) => f(Array.isArray(a) ? a[i] : undefined));
+  return {
+    day: o.day,
+    ids: [...o.ids],
+    prog: arr(o.prog, (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)),
+    done: arr(o.done, (v) => v === true),
+  };
 }
 
 export function saveProgress(store: SaveStore | null, p: Progress): void {

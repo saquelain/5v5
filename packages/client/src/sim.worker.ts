@@ -112,6 +112,21 @@ function handle(msg: ClientMsg): void {
   } else if (msg.t === "dev" && msg.cmd === "shield") {
     const p = world.players.get(clientPlayerId);
     if (p) p.protectT = 600; // test hook: spawn protection for 10 min (ends when you fire, like the real one)
+  } else if (msg.t === "dev" && msg.cmd === "frag") {
+    // test hook (B13b): a kill with your current gun, through the real damage path (kill event, score row)
+    const p = world.players.get(clientPlayerId);
+    if (!p) return;
+    let best: (typeof p) | null = null;
+    let bestD = Infinity;
+    for (const o of world.players.values()) {
+      if (o === p || o.squad === p.squad || !o.alive) continue;
+      const d = Math.hypot(o.move.x - p.move.x, o.move.z - p.move.z);
+      if (d < bestD) [best, bestD] = [o, d];
+    }
+    if (best) {
+      best.protectT = 0;
+      world.damagePlayer(best, 999, p, p.gun.loadout[p.gun.slot], msg.head === true);
+    }
   }
 }
 

@@ -87,7 +87,7 @@ describe("the save (B13a)", () => {
     const r = addXp(p, 620, { won: true });
     p = r.progress;
     saveProgress(s, p);
-    expect(loadProgress(s)).toEqual({ v: 1, xp: 620, matches: 1, wins: 1, trained: false });
+    expect(loadProgress(s)).toEqual({ v: 1, xp: 620, matches: 1, wins: 1, trained: false, mastery: {}, daily: null });
     expect(r.gain).toMatchObject({ gained: 620, before: { level: 1 }, after: { level: 2 }, unlocked: ["ghost"] });
   });
 

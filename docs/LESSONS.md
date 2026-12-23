@@ -111,6 +111,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 52. **A phantom made in a test needs recorded history: tick the owner for 1 s before Q.** With one tick of history the phantom ends before the next check and a scan finds nothing (B11b's Wide Scan test).
 53. **HUD state classes must not reuse a global class name.** The event banner's `alert` state also matched the menu's `.alert` rule and moved the banner 16 px down over the feed (B12 found it; it had been there since B6b). Check `grep -n "^\.name"` in style.css before naming a state class.
 54. **Run the regression smokes the way they're written: no screenshot argument unless you need the picture.** Some scripts read their first argument as something else and crash; in others, screenshots slow headless runs enough to miss timing windows (B13a: tutorial and loadout failed with shots on, both passed without).
+55. **Each block added to a panel: look at it at 1280×720 and check that its main button is still on screen.** The B13b XP chips pushed the results' PLAY AGAIN below the fold; the smoke clicked it fine (Playwright scrolls), only the screenshot showed it. Assert the button's rect is inside the viewport.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

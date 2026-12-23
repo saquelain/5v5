@@ -147,6 +147,13 @@
 - Save: `saveStore(window)` returns the CrazyGames SDK data module (`window.CrazyGames.SDK.data`, the localStorage API) when it's on the page, else localStorage. CrazyGames asks games to rely fully on the data module once it's on and to copy old localStorage keys into it once (B19 does that, with settings and picks). Key `echo.progress`, `{v: 1, xp, matches, wins, trained}`.
 - Sources (2026-12-23): [CrazyGames data module (HTML5 SDK v3)](https://docs.crazygames.com/sdk/html5-v3/data), [CrazyGames data docs](https://docs.crazygames.com/sdk/data/), [Roblox onboarding: low early thresholds](https://create.roblox.com/docs/production/game-design/onboarding), [PC Gamer: MultiVersus slowed levelling](https://www.pcgamer.com/multiversus-decides-people-were-levelling-up-too-quickly-doubles-the-time-needed).
 
+## Weapon mastery and daily challenges B13b
+- `packages/client/src/game/career.ts` is pure and builds on progress.ts: `applyMatch(progress, tally, localDay(new Date()))` is the one call at a match's end (it replaced the bare `matchXp` + `addXp`). XP line keys `mastery` and `challenge` fold into one total each in the results' XP list.
+- The tally's per-gun kills come from `kill` events where `killer === myId` (main.ts `myKills`, reset on a welcome that isn't a resume). Kills, pickups, extractions, stopped and ghosts come from the score row.
+- Daily: `dailyFor(day)` is a seeded draw (FNV-1a of the date, then mulberry32), so everyone on the same local date gets the same three; changing `CHALLENGES` changes future days, and a saved id that no longer exists gives a fresh three.
+- Test hook `devFrag(head)` (worker only, no server): the nearest enemy dies by `damagePlayer` with your current gun.
+- Sources (2026-12-23): [PC Gamer: Black Ops 6 mastery camos](https://www.pcgamer.com/games/fps/call-of-duty/black-ops-6-mastery-camo-unlock), [GamesRadar: MW2 mastery tiers](https://www.gamesradar.com/modern-warfare-2-mastery-camos-challenges-unlock-gold-platinum-polyatomic-orion), [Roblox: quest design](https://create.roblox.com/docs/production/game-design/introduction-to-quest-design), [Deconstructor of Fun: daily goals](https://deconstructoroffun.com/blog//2016/07/the-making-of-mechanic-daily-goals.html), [Out of Games: daily quests that leave you alone](https://outof.games/news/9981-the-best-daily-quests-know-when-to-leave-you-alone/).
+
 ## Sound loudness tiers (hearing radius in metres)
 | Event | Radius |
 |---|---|
