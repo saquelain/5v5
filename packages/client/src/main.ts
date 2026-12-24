@@ -24,6 +24,7 @@ import {
   playerScore,
   eyeHeight,
   newMoveState,
+  reloadTime,
   trace,
   zoneAt,
   type BotLevel,
@@ -75,7 +76,10 @@ import { SHAKE, Shake } from "./render/shake";
 import { menuPose, menuShotsFor } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
-import { Viewmodel } from "./render/viewmodel";
+import { Viewmodel, type GunCue } from "./render/viewmodel";
+import { RIFLE_SOUNDS } from "./render/rifle";
+import { MagDrops } from "./render/drops";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { modelStats } from "./render/models";
 import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
@@ -241,6 +245,15 @@ scene.add(camera);
 
 const viewmodel = new Viewmodel(daylight);
 viewmodel.resize(camera.aspect);
+// B16e: something for the guns' metal to reflect (the rifle pack: "without an environment map it looks black"),
+// a neutral studio room, prefiltered once; the world keeps its own (High) or none (Low)
+{
+  const pm = new THREE.PMREMGenerator(renderer);
+  viewmodel.setEnvironment(pm.fromScene(new RoomEnvironment(), 0.04).texture);
+  pm.dispose();
+}
+/** B16e: magazines dropped by your rifle reloads, lying on the floor. */
+const magDrops = new MagDrops(scene);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
@@ -267,6 +280,24 @@ function setQuality(q: Quality): void {
 }
 const autoQuality = new AutoQuality(() => setQuality("low"), !startQuality.forced && quality === "high");
 const sfx = new Sfx();
+sfx.loadSamples("rifle", RIFLE_SOUNDS); // B16e: the rifle pack's recordings (synthesized sounds until they decode)
+
+/** B16e: a timed moment in the rifle's clips: its recorded sound (the drawn one if it isn't ready), or the old magazine falling out. */
+function rifleCue(cue: GunCue): void {
+  if (cue === "mag-drop") {
+    const at = camera.localToWorld(tmpA.set(0.1, -0.32, -0.3));
+    const floor = trace(solids, [], -1, at.x, at.y, at.z, 0, -1, 0, 6);
+    const v = me ? tmpB.set(me.move.vx, 0, me.move.vz).multiplyScalar(0.6) : tmpB.set(0, 0, 0);
+    v.y = -0.5;
+    magDrops.drop(at, v, floor ? floor.y : at.y - 1.5, input.yaw);
+    return;
+  }
+  if (sfx.sample(`rifle/${cue}`, cue === "case-hits-ground" ? 0.5 + Math.random() * 0.3 : 1, cue === "case-hits-ground" ? 0.9 + Math.random() * 0.25 : 1)) return;
+  if (cue === "magazine-out") sfx.magOut();
+  else if (cue === "magazine-in") sfx.magIn();
+  else if (cue === "empty-click") sfx.dry();
+}
+viewmodel.onCue = rifleCue;
 
 window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -952,7 +983,7 @@ let shotsFired = 0;
 function playShot(s: Shot): void {
   shotsFired++;
   sfx.gunshot(s.weapon);
-  viewmodel.fire(s.weapon);
+  viewmodel.fire(s.weapon, me ? me.gun.mag[me.gun.slot]! : 1); // B16e: the rifle's last round locks its bolt back
   shake.add(SHAKE.fire[s.weapon] ?? 0.1);
   const muzzle = camera.localToWorld(viewmodel.muzzleCameraSpace(tmpA.set(0, 0, 0)));
   fx.muzzleLight(muzzle);
@@ -1012,9 +1043,16 @@ function frame(now: number): void {
     const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() & tMask : 0, input.slot, view);
     transport.send({ t: "input", input: cmd });
     for (const s of tfx.shots) playShot(s);
-    if (tfx.dry) sfx.dry();
-    if (tfx.reloadStart) sfx.magOut();
-    if (tfx.ammoIn) (WEAPONS[me.gun.loadout[me.gun.slot]].shellReload ? sfx.shell() : sfx.magIn());
+    // B16e: an animated gun (the rifle) plays its own dry fire and reload, sounds included (viewmodel cues)
+    const held = me.gun.loadout[me.gun.slot];
+    const animated = viewmodel.animated(held);
+    if (tfx.dry) animated ? viewmodel.dryFire(held) : sfx.dry();
+    if (tfx.reloadStart) {
+      const left = me.gun.mag[me.gun.slot]!;
+      if (animated) viewmodel.reloadStart(held, left, reloadTime(WEAPONS[held], left));
+      else sfx.magOut();
+    }
+    if (tfx.ammoIn && !animated) (WEAPONS[held].shellReload ? sfx.shell() : sfx.magIn());
     if (tfx.switched) sfx.draw();
     if (tfx.step) sfx.step(tfx.step === "quiet", true);
     if (tfx.land) sfx.land(true);
@@ -1118,6 +1156,7 @@ function frame(now: number): void {
   }
   input.endFrame();
   fx.update(dt * fxTimeScale, camera);
+  magDrops.update(dt);
   dummyView.update(dt);
   operatives.update(dt, now);
   echoFx.update(dt, camera, (id) => operatives.view(id, now));
@@ -1530,7 +1569,9 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     framesHeld: operatives.framesHeld,
     ...((t: number) => ({ t, drawn: operatives.drawn(t) }))(performance.now()),
   }),
-  audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount }),
+  audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount, samples: sfx.sampleStats }),
+  /** B16e: the rifle: clips played, flash images in use, magazines dropped and lying about. */
+  rifle: () => ({ animated: viewmodel.animated("carbine"), clips: { ...viewmodel.clipsPlayed }, flashImages: viewmodel.flashImages, magsDropped: magDrops.dropped, magsLying: magDrops.count }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {

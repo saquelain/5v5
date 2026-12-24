@@ -18,7 +18,7 @@
 ## Status
 | Model | Used for | Spec | Status | Source / licence |
 |---|---|---|---|---|
-| K-7 Carbine (FP) | B2 first-person weapon | weapon rules above | **in, B16d** (`carbine.glb`, 0.85 m) | Daewoo K1A, TastyTony, CC-BY-4.0 (CREDITS.md) |
+| K-7 Carbine (FP) | B2 first-person weapon | weapon rules above | **in, B16e: the user's rifle pack** (`rifle.glb`, animated, 0.85 m; case, magazine, 8 sounds, flash images) | the pack's README: "free to use in your games"; replaced B16d's `carbine.glb` (Daewoo K1A, TastyTony) |
 | Wasp SMG (FP) | B2 | weapon rules above | **in, B16d** (`smg.glb`, 0.4 m) | HK MP5K, TastyTony, CC-BY-4.0 |
 | Breacher shotgun (FP) | B2 | weapon rules above | **in, B16d** (`shotgun.glb`, 0.92 m, steel grey) | Mossberg 590, TastyTony, CC-BY-4.0 |
 | Sidewinder pistol (FP) | B2 | weapon rules above | **in, B16d** (`pistol.glb`, 0.2 m, steel grey) | G17, TastyTony, CC-BY-4.0 |

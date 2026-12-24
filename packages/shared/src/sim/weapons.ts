@@ -102,7 +102,7 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
     }
   }
   const canStartReload = g.reload === 0 && g.switchT === 0 && g.mag[i] < def.mag && g.reserve[i] > 0;
-  if (canStartReload && (pressed & BTN_COMBAT.RELOAD || (firePressed && g.mag[i] === 0))) g.reload = def.reload;
+  if (canStartReload && (pressed & BTN_COMBAT.RELOAD || (firePressed && g.mag[i] === 0))) g.reload = reloadTime(def, g.mag[i]!);
 
   // --- aim
   const reloadingBlocksAds = g.reload > 0 && !def.shellReload;
@@ -127,6 +127,15 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
   }
   if (g.sinceShot > RECOIL_RESET_TIME) g.shotIndex = 0;
   return shots;
+}
+
+/**
+ * B16e: how long a magazine reload takes with `magLeft` rounds in it: `reloadPartial` if rounds are left (nothing to
+ * chamber), else `reload`. Shell reloads are per shell and ignore it. The magazine only changes when the reload ends,
+ * so the client can call this during a reload with the current count and get the time it started with.
+ */
+export function reloadTime(def: WeaponDef, magLeft: number): number {
+  return !def.shellReload && magLeft > 0 && def.reloadPartial !== undefined ? def.reloadPartial : def.reload;
 }
 
 function beginSwitch(g: GunState): void {

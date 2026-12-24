@@ -87,7 +87,7 @@ const { chromium } = require("playwright");
   const blockedPlaying = await page.evaluate(() => window.__echo.playing && window.__echo.state().alive !== false);
 
   const checks = {
-    allFilesLoad: ["carbine", "smg", "shotgun", "pistol", "sniper", "terminal", "datacore", "blastdoor"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
+    allFilesLoad: ["rifle", "rifle-case", "rifle-magazine", "smg", "shotgun", "pistol", "sniper", "terminal", "datacore", "blastdoor"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
     fiveGunModels: range.realGuns.length === 5,
     switchesDrawModels: new Set(held).size === 5 && held.every((h) => range.realGuns.includes(h)),
     consolesAreModels: match.terminals === 3,

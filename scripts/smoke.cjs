@@ -113,8 +113,9 @@ const { chromium } = require("playwright");
   // B7b: enemies have no position in the roster, only anonymous bodies; my teammate keeps an id and a position
   const mateStart = new Map(bots.filter((b) => b.x !== null).map((b) => [b.id, [b.x, b.z]]));
   const bodyStart = c0.bodies.map((b) => [b.x, b.z]);
-  const enemyAnon = bots.filter((b) => b.squad !== c0.me.squad).every((b) => b.x === null) && c0.bodies.length === 6 &&
+  const enemyAnon = bots.filter((b) => b.squad !== c0.me.squad).every((b) => b.x === null) && c0.bodies.length >= 6 && // B16e: + any enemy Phantom decoys (anonymous bodies too)
     new Set(c0.bodies.map((b) => b.keys)).size === 1;
+  const anonWhy = { enemiesWithPos: bots.filter((b) => b.squad !== c0.me.squad && b.x !== null).length, bodies: c0.bodies.length, bodyKeySets: [...new Set(c0.bodies.map((b) => b.keys))] };
   // Die (debug hook), check the death screen and spectating, then the respawn.
   // The bots are held meanwhile: on hard the [BOT] teammate was sometimes killed in the second after my death,
   // and with nobody left to spectate the check failed (`spectating: ""`, both dead). Released after the respawn.
@@ -354,7 +355,7 @@ const { chromium } = require("playwright");
     ldAfter.doorsShown === 0 && ldAfter.solids === solidsBase && blocksAfter.every((b) => !b);
   const events = { power, alarm, lockdown, feedRows: ldAfter.feedRows };
   const eventsOk = powerOk && alarmOk && lockdownOk;
-  const result = { parts: { combatOk, skirmishOk, matchOk, eventsOk }, events, eventsOk: { powerOk, alarmOk, lockdownOk }, match: matchRes, abilities, noReplay: { before: audio0.soundEvents, after: echoRange.soundEvents, ctx: echoRange.ctx }, skirmish, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
+  const result = { parts: { combatOk, skirmishOk, matchOk, eventsOk }, events, eventsOk: { powerOk, alarmOk, lockdownOk }, match: matchRes, abilities, noReplay: { before: audio0.soundEvents, after: echoRange.soundEvents, ctx: echoRange.ctx }, skirmish, anonWhy, paused, combat: { shotsFired: combat.shotsFired, hitsShown: combat.hitsShown, magAfterBurst: gun.mag[0], magAfterReload: gunAfter.mag[0], reserve: gunAfter.reserve[0] }, moved: +moved.toFixed(2), start: [start.x, start.z].map((v) => +v.toFixed(2)), end: [end.x, end.y, end.z].map((v) => +v.toFixed(2)), zone: end.zone, correction: end.correction, perf, errors };
   console.log(JSON.stringify(result, null, 1));
   await browser.close();
   const ok = moved > 3 && errors.length === 0 && end.correction < 0.01 && combatOk && skirmishOk && matchOk && eventsOk;

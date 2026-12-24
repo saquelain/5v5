@@ -7,7 +7,13 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
   drawing its box placeholders until a model arrives, or for good if it fails. Nothing waits on a model.
 */
 
-export type ModelName = "carbine" | "smg" | "shotgun" | "pistol" | "sniper" | "datacore" | "terminal" | "blastdoor";
+export type ModelName = "rifle" | "rifle-magazine" | "rifle-case" | "smg" | "shotgun" | "pistol" | "sniper" | "datacore" | "terminal" | "blastdoor";
+
+/**
+ * B16e: models drawn with their real PBR metal: the viewmodel scene now has a reflection map (Viewmodel.setEnvironment),
+ * which the user's rifle pack asks for ("without an environment map it looks black").
+ */
+const TRUE_METAL: ReadonlySet<ModelName> = new Set(["rifle", "rifle-magazine", "rifle-case"]);
 
 const loader = new GLTFLoader();
 const cache = new Map<ModelName, Promise<THREE.Group | null>>();
@@ -31,7 +37,8 @@ export function loadModel(name: ModelName): Promise<THREE.Group | null> {
     p = loader
       .loadAsync(`${import.meta.env.BASE_URL}models/${name}.glb`)
       .then((g) => {
-        prepare(g.scene);
+        prepare(g.scene, !TRUE_METAL.has(name));
+        g.scene.animations = g.animations; // B16e: the rifle's clips travel with its scene
         ready.set(name, g.scene);
         modelStats.loaded.push(name);
         return g.scene;
@@ -51,8 +58,9 @@ export function loadModel(name: ModelName): Promise<THREE.Group | null> {
  * (they render black without a reflection map, which Low quality and the viewmodel scene don't have):
  * cap metalness at 0.45 and give plain white untextured metal a steel grey. Logged in CREDITS.md as a change.
  */
-function prepare(root: THREE.Object3D): void {
+function prepare(root: THREE.Object3D, capMetal = true): void {
   root.traverse((o) => {
+    if (!capMetal) return;
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {

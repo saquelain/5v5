@@ -113,7 +113,9 @@ export interface WeaponDef {
   pellets: number;
   mag: number;
   reserve: number;
-  reload: number; // s (per shell if shellReload)
+  reload: number; // s (per shell if shellReload); from an empty magazine when `reloadPartial` is set
+  /** B16e: s to reload with rounds still in the magazine (no chambering), if faster than `reload`. */
+  reloadPartial?: number;
   shellReload: boolean;
   draw: number; // s to switch to this weapon
   adsTime: number; // s to fully aim
@@ -137,7 +139,8 @@ const r = (p: number, y: number): [number, number] => [p / 1000, y / 1000];
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   carbine: {
     name: "K-7 CARBINE", auto: true, interval: 0.1, damage: 28, falloffStart: 28, falloffEnd: 50, minDamage: 22, headMult: 2,
-    pellets: 1, mag: 25, reserve: 100, reload: 2.1, shellReload: false, draw: 0.45, adsTime: 0.22, zoom: 1.35,
+    // B16e: 1.6 s with rounds left, 2.1 s from empty (the user's rifle animates both; the user's pick)
+    pellets: 1, mag: 25, reserve: 100, reload: 2.1, reloadPartial: 1.6, shellReload: false, draw: 0.45, adsTime: 0.22, zoom: 1.35,
     spreadHip: 0.03, spreadAds: 0.0035, spreadMove: 0.03, spreadAir: 0.08,
     // climbs straight up, then drifts right, then wiggles left: learnable
     recoil: [r(14, 0), r(14, 1), r(13, -1), r(12, 1), r(10, 3), r(8, 5), r(7, 6), r(6, 6), r(5, 3), r(4, -4), r(4, -6), r(3, -6), r(3, 4), r(3, 5), r(3, -3), r(3, -4)],

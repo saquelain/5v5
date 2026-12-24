@@ -1,7 +1,9 @@
 import { soundRadius, type SoundEvent, type WeaponId } from "@echo/shared";
 
 /**
- * Synthesized sounds (TECH.md: no audio downloads in the MVP).
+ * Synthesized sounds (TECH.md: no audio downloads in the MVP). B16e: plus the user's recorded sounds for guns that
+ * come with them (the rifle pack: public/sounds/rifle), played through the same routes; until a file has loaded and
+ * decoded (or if it fails) the synthesized sound plays instead.
  * Every voice plays through a "route": straight to the mix (your own sounds), or through a 3D panner
  * (other players), optionally muffled by walls (GDD §4.1).
  */
@@ -22,6 +24,9 @@ const VOICES: Record<WeaponId, GunVoice> = {
   // B11a: a deep boom with a long rolling tail
   longline: { lp: 2000, thump: 58, decay: 0.34, vol: 0.95, tail: 1.4, crack: 0.6 },
 };
+
+/** B16e: one level for every recorded sound: the pack's files are already balanced against each other. */
+const SAMPLE_GAIN = 0.6;
 
 /** HRTF costs ~10x equal-power (TECH.md Sources): HRTF for the first few voices, equal-power beyond. */
 const MAX_HRTF = 12;
@@ -52,6 +57,11 @@ export class Sfx {
   private hrtfActive = 0;
   private voicesActive = 0;
   volume = 0.8;
+  /** B16e: recorded sounds: fetched files waiting for the audio context, and decoded ones. */
+  private readonly raw = new Map<string, ArrayBuffer>();
+  private readonly samples = new Map<string, AudioBuffer>();
+  /** B16e: recorded sounds ready, failed, and played (tests). */
+  readonly sampleStats = { ready: [] as string[], failed: [] as string[], played: {} as Record<string, number> };
   readonly stats: WorldSoundStats = { heard: 0, culled: 0, capped: 0, occluded: 0, hrtf: 0, voices: 0 };
 
   /** B9a: master volume from the settings (0..1); before the first click it is kept for unlock. */
@@ -74,8 +84,58 @@ export class Sfx {
       this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.decodeSamples();
     }
     void this.ctx.resume();
+  }
+
+  /** B16e: fetch recorded sounds now (`dir/name.wav`, kept as `dir/name`); they decode once audio is unlocked. */
+  loadSamples(dir: string, names: readonly string[]): void {
+    for (const name of names) {
+      const key = `${dir}/${name}`;
+      fetch(`${import.meta.env.BASE_URL}sounds/${key}.wav`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
+        .then((buf) => {
+          this.raw.set(key, buf);
+          this.decodeSamples();
+        })
+        .catch(() => this.sampleStats.failed.push(key));
+    }
+  }
+
+  private decodeSamples(): void {
+    if (!this.ctx) return;
+    for (const [key, buf] of this.raw) {
+      this.raw.delete(key);
+      this.ctx
+        .decodeAudioData(buf)
+        .then((b) => {
+          this.samples.set(key, b);
+          this.sampleStats.ready.push(key);
+        })
+        .catch(() => this.sampleStats.failed.push(key));
+    }
+  }
+
+  /** B16e: whether a recorded sound is ready to play. */
+  hasSample(key: string): boolean {
+    return this.samples.has(key);
+  }
+
+  /** B16e: play a recorded sound through the current route (yours, or another player's 3D voice). False if not ready. */
+  sample(key: string, gain = 1, rate = 1): boolean {
+    const b = this.samples.get(key);
+    if (!this.ready || !b) return false;
+    const c = this.ctx!;
+    const s = c.createBufferSource();
+    s.buffer = b;
+    s.playbackRate.value = rate * this.rate;
+    const g = c.createGain();
+    g.gain.value = gain * SAMPLE_GAIN;
+    s.connect(g).connect(this.out);
+    s.start(this.now);
+    this.sampleStats.played[key] = (this.sampleStats.played[key] ?? 0) + 1;
+    return true;
   }
 
   /** AudioContext state ("none" before the first click). For the smoke test and F3. */
@@ -218,6 +278,8 @@ export class Sfx {
 
   gunshot(w: WeaponId): void {
     if (!this.ready) return;
+    // B16e: the rifle pack's recorded shot, a touch of pitch variety so full auto doesn't machine-gun one sample
+    if (w === "carbine" && this.sample("rifle/shot", 1, 0.97 + Math.random() * 0.06)) return;
     const c = this.ctx!;
     const out = this.out;
     const v = VOICES[w];

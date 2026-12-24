@@ -202,7 +202,7 @@ describe("anonymous enemy bodies (B7b)", () => {
     const mySquad = w.players.get(a)!.squad;
     const enemy = (id: number): boolean => id > 0 && (w.players.get(id)?.squad ?? mySquad) !== mySquad;
     let checked = 0;
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 1500; i++) {
       w.step();
       const snap = snapshotFor(w, a, w.drainEvents(), keys);
       for (const e of snap.events) {
@@ -217,7 +217,7 @@ describe("anonymous enemy bodies (B7b)", () => {
         }
       }
     }
-    expect(checked).toBeGreaterThan(300); // 411 on this seed (no echo replays since 2026-12-23)
+    expect(checked).toBeGreaterThan(300); // 50 s of bot match; bot timing moves it (B16e reload: 252 in 30 s)
     expect(events.length).toBeGreaterThan(0);
   });
 

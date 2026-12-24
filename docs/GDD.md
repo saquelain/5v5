@@ -67,7 +67,7 @@ TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (sn
 
 | Weapon | Slot | Role | MVP? |
 |---|---|---|---|
-| **K-7 Carbine** (assault rifle) | primary | all-rounder, learnable vertical-then-right recoil | MVP |
+| **K-7 Carbine** (assault rifle) | primary | all-rounder, learnable vertical-then-right recoil. *B16e:* reload 1.6 s with rounds left, 2.1 s from empty | MVP |
 | **Wasp** (SMG) | primary | close range, fast fire, sprint-to-fire faster | MVP |
 | **Breacher** (shotgun) | primary | 8 pellets, fixed spread pattern (not random) | MVP |
 | **Sidewinder** (pistol) | secondary | accurate first shot | MVP |

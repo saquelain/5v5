@@ -11,6 +11,7 @@ import {
   dirFromAngles,
   newGun,
   newMoveState,
+  reloadTime,
   stepGun,
   stepPlayer,
   trace,
@@ -70,15 +71,32 @@ describe("fire rate and triggers", () => {
 });
 
 describe("reloading", () => {
-  it("magazine reload takes the reload time and draws from reserve", () => {
+  it("magazine reload with rounds left takes the partial time and draws from reserve", () => {
     const { g, m } = ready("carbine");
     g.mag[0] = 3;
     run(g, m, 1, RELOAD);
-    run(g, m, Math.floor(WEAPONS.carbine.reload / TICK_DT) - 2, 0);
+    expect(g.reload).toBeCloseTo(WEAPONS.carbine.reloadPartial!, 5); // B16e: 1.6 s, nothing to chamber
+    run(g, m, Math.floor(WEAPONS.carbine.reloadPartial! / TICK_DT) - 2, 0);
     expect(g.mag[0]).toBe(3); // not yet
     run(g, m, 3, 0);
     expect(g.mag[0]).toBe(25);
     expect(g.reserve[0]).toBe(100 - 22);
+  });
+
+  it("B16e: from empty the reload takes the full time; guns without a partial time always do", () => {
+    const { g, m } = ready("carbine");
+    g.mag[0] = 0;
+    run(g, m, 1, RELOAD);
+    expect(g.reload).toBeCloseTo(WEAPONS.carbine.reload, 5); // 2.1 s: chamber a round
+    run(g, m, Math.floor(WEAPONS.carbine.reloadPartial! / TICK_DT) + 3, 0);
+    expect(g.mag[0]).toBe(0); // the partial time has passed: still loading
+    run(g, m, Math.ceil((WEAPONS.carbine.reload - WEAPONS.carbine.reloadPartial!) / TICK_DT) + 1, 0);
+    expect(g.mag[0]).toBe(25);
+    expect(reloadTime(WEAPONS.carbine, 1)).toBeLessThan(reloadTime(WEAPONS.carbine, 0));
+    for (const id of ["wasp", "breacher", "sidewinder", "longline"] as const) {
+      expect(reloadTime(WEAPONS[id], 3)).toBe(WEAPONS[id].reload);
+      expect(reloadTime(WEAPONS[id], 0)).toBe(WEAPONS[id].reload);
+    }
   });
 
   it("dry trigger starts a reload; switching cancels it", () => {

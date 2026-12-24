@@ -128,41 +128,53 @@ const path = require("node:path");
     await B.page.waitForFunction(() => { const m = window.__echo.combat().me; return m.alive && !m.protected; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
     // B16d: a lane in the yard with no held body on it (Bob's strafe box and the 5 m to Alice): bots stand wherever the
     // hold caught them, and a map change moves that (LESSONS 58): one between them took Alice's shot
-    const bobNow = await B.page.evaluate(() => window.__echo.state());
-    const [LX, LZ] = await A.page.evaluate(
-      ({ lanes, bob }) => {
-        const others = window.__echo.drawnAt(performance.now()).filter((d) => d.alive && Math.hypot(d.x - bob.x, d.z - bob.z) > 0.6);
-        return lanes.find(([x, z]) => others.every((d) => !(Math.abs(d.x - x) < 4.2 && d.z > z - 1.2 && d.z < z + 6.2))) ?? lanes[0];
-      },
-      { lanes: [[-18, -18], [-24, -18], [-18, -25]], bob: { x: bobNow.x, z: bobNow.z } },
-    );
-    // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
-    await B.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z), [LX, LZ]);
-    await A.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z + 5), [LX, LZ]);
-    await A.page.waitForTimeout(600);
-    await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
-    await A.page.waitForTimeout(900);
-    const bHp0 = (await B.page.evaluate(() => window.__echo.combat())).me.hp;
-    const bobAtShot = await B.page.evaluate(() => ({ s: window.__echo.state(), me: window.__echo.combat().me }));
-    const aliceAtShot = await A.page.evaluate(() => ({ s: window.__echo.state(), cam: window.__echo.camera() }));
-    await A.page.mouse.down();
-    // under pointer lock the driver reports one bogus jump back to (0,0) on mousedown; at this small viewport it is
-    // under the 400 px filter and would turn Alice away from Bob: look again (LESSONS 32)
-    await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
-    let hit = null;
-    let lastA = null;
-    for (let t = 0; t < 30; t++) {
-      await A.page.waitForTimeout(100);
-      const c = await A.page.evaluate(() => window.__echo.combat());
-      lastA = c;
-      if (c.hitsShown >= 1) {
-        hit = c;
-        break;
+    // B16e: up to 3 tries: enemy Phantom decoys keep replaying while the bots are held, and one can walk into the
+    // lane after it was picked (a hit marker, no damage to Bob). Bob must still take a hit for the check to pass.
+    let bobNow, LX, LZ, bHp0, bobAtShot, aliceAtShot, bAfter, hit, lastA;
+    let staticTries = 0;
+    for (; staticTries < 3; ) {
+      staticTries++;
+      if (staticTries > 1) {
+        await B.page.waitForFunction(() => { const m = window.__echo.combat().me; return m.alive && !m.protected; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
+        await B.page.waitForTimeout(1500); // let a decoy's 6 s replay run on
       }
+      bobNow = await B.page.evaluate(() => window.__echo.state());
+      ([LX, LZ] = await A.page.evaluate(
+        ({ lanes, bob }) => {
+          const others = window.__echo.drawnAt(performance.now()).filter((d) => d.alive && Math.hypot(d.x - bob.x, d.z - bob.z) > 0.6);
+          return lanes.find(([x, z]) => others.every((d) => !(Math.abs(d.x - x) < 4.2 && d.z > z - 1.2 && d.z < z + 6.2))) ?? lanes[0];
+        },
+        { lanes: [[-18, -18], [-24, -18], [-18, -25]], bob: { x: bobNow.x, z: bobNow.z } },
+      ));
+      // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
+      await B.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z), [LX, LZ]);
+      await A.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z + 5), [LX, LZ]);
+      await A.page.waitForTimeout(600);
+      await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
+      await A.page.waitForTimeout(900);
+      bHp0 = (await B.page.evaluate(() => window.__echo.combat())).me.hp;
+      bobAtShot = await B.page.evaluate(() => ({ s: window.__echo.state(), me: window.__echo.combat().me }));
+      aliceAtShot = await A.page.evaluate(() => ({ s: window.__echo.state(), cam: window.__echo.camera() }));
+      await A.page.mouse.down();
+      // under pointer lock the driver reports one bogus jump back to (0,0) on mousedown; at this small viewport it is
+      // under the 400 px filter and would turn Alice away from Bob: look again (LESSONS 32)
+      await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
+      hit = null;
+      lastA = null;
+      for (let t = 0; t < 30; t++) {
+        await A.page.waitForTimeout(100);
+        const c = await A.page.evaluate(() => window.__echo.combat());
+        lastA = c;
+        if (c.hitsShown >= 1) {
+          hit = c;
+          break;
+        }
+      }
+      await A.page.mouse.up();
+      await B.page.waitForTimeout(400);
+      bAfter = await B.page.evaluate(() => window.__echo.combat());
+      if (hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0) break;
     }
-    await A.page.mouse.up();
-    await B.page.waitForTimeout(400);
-    const bAfter = await B.page.evaluate(() => window.__echo.combat());
     // B8a lag compensation: Bob strafes left and right 5 m in front of Alice; Alice's page aims every frame at where
     // Bob is DRAWN on her screen (100 ms + latency behind where he is) and taps the trigger. The server must judge
     // each shot against that moment: without lag compensation these shots trail him by a body width or more.
@@ -367,7 +379,7 @@ const path = require("node:path");
       move: { walked: +walked.toFixed(2), maxCorrection: +maxCorr.toFixed(4), aliceOnBGap: +seenGap.toFixed(2) },
       feel: { lag: LAG, pingA: netA2.ping && +netA2.ping.toFixed(1), pingShownA: netA2.pingShown, interpMs: netB2.interpMs, drawnSpeeds: speeds.map((v) => +v.toFixed(2)), aliceSpeeds: aSpeeds.map((v) => +v.toFixed(2)), judged: mid.length, avgSpeed: +avgSpeed.toFixed(2), jerky, behindM: seen.map((x) => +x.behind.toFixed(2)), heldPct: +heldPct.toFixed(1) },
       strafeShot,
-      shoot: { lane: [LX, LZ], bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
+      shoot: { tries: staticTries, lane: [LX, LZ], bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       reconnect,
       rooms,
