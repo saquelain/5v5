@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { CharacterId } from "@echo/shared";
-import { loadModel, readyModel, type ModelName } from "./models";
+import { bodyClips, loadModel, readyModel, type ModelName } from "./models";
 import { lookFor, type Look } from "./operatorAnim";
 
 /**
@@ -36,6 +36,8 @@ export class Showcase {
       void loadModel(want as ModelName);
       return;
     }
+    const clips = bodyClips(src); // B16g: the shared clips come with the blue file
+    if (!clips) return;
     const op = cloneSkinned(src);
     op.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.frustumCulled = false;
@@ -60,7 +62,7 @@ export class Showcase {
     this.model = op;
     this.look = want;
     this.mixer = new THREE.AnimationMixer(op);
-    const idle = THREE.AnimationClip.findByName(src.animations, "RifleIdle");
+    const idle = THREE.AnimationClip.findByName(clips, "RifleIdle");
     if (idle) this.mixer.clipAction(idle).play();
     this.group.add(op);
   }

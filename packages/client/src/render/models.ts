@@ -87,6 +87,34 @@ function prepare(root: THREE.Object3D, capMetal = true): void {
   root.updateMatrixWorld(true);
 }
 
+/**
+ * B16g: the body clips ship once, in `operator-blue.glb` (every match loads it). The other operator and character
+ * files carry only their own tracks (GHOST's coat, WRAITH's scarf, a few hip moves that differ): each clip is the
+ * blue one with those laid over it, matched by track name (the same 52 bone names in every pack). Null until the
+ * blue file is in.
+ */
+const withShared = new WeakMap<THREE.Object3D, THREE.AnimationClip[]>();
+export function bodyClips(src: THREE.Object3D): THREE.AnimationClip[] | null {
+  const base = ready.get("operator-blue");
+  if (!base) return null;
+  if (src === base) return base.animations;
+  let out = withShared.get(src);
+  if (!out) {
+    out = mergeClips(base.animations, src.animations);
+    withShared.set(src, out);
+  }
+  return out;
+}
+/** Each shared clip with a file's own tracks of the same clip laid over it (by track name). Tested. */
+export function mergeClips(shared: THREE.AnimationClip[], own: THREE.AnimationClip[]): THREE.AnimationClip[] {
+  return shared.map((c) => {
+    const o = own.find((a) => a.name === c.name);
+    if (!o) return c;
+    const mine = new Set(o.tracks.map((t) => t.name));
+    return new THREE.AnimationClip(c.name, c.duration, [...c.tracks.filter((t) => !mine.has(t.name)), ...o.tracks]);
+  });
+}
+
 /** The model if it has already loaded (for meshes built later, such as a new carrier's pack), else null. */
 export function readyModel(name: ModelName): THREE.Group | null {
   return ready.get(name) ?? null;

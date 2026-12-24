@@ -21,3 +21,5 @@ Every model here except the five gun packs, the operator pack and the three char
 
 ## The character packs (B10c)
 `ghost.glb`, `spectre.glb` and `wraith.glb` come from the GHOST, SPECTRE and WRAITH packs the user supplied (they replace the B16d Sketchfab files of the same names, which the game never used; those rows are gone from the table above). Each README: "Clothes, gear, markings and shape were made for this character. Nothing is copied from an existing game. The body under them starts from the free human model of the MakeHuman community (CC0). The moves are the Mixamo animations you downloaded with your own account, changed so that both hands hold the guns. Free to use in your games. Do not sell or share the animations as loose files." They stay inside the models here. **Changed by us:** the light files only; 15 of the 33 clips kept (resampled; the cloth bones' tracks kept), textures WebP 512 px, meshes and clips meshopt-compressed.
+
+*B16g:* `operator-tan.glb`, `ghost.glb`, `wraith.glb` and `spectre.glb` no longer carry the body clips they share with `operator-blue.glb` (the game takes those from it); each keeps only its own tracks.

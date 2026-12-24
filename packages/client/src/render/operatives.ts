@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { InterpBuffer, TICK_DT, eyeHeight, hitboxes, type CharacterId, type InterpPose, type Target } from "@echo/shared";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { fittedCopy, loadModel, readyModel, type ModelName } from "./models";
+import { bodyClips, fittedCopy, loadModel, readyModel, type ModelName } from "./models";
 import { ONCE, UPPER, localVelocity, lookFor, operatorLook, pickClip, type Look, type OperatorClip } from "./operatorAnim";
 
 /** What the view needs to draw a body: a player, or a phantom (which must look the same). */
@@ -57,11 +57,11 @@ const DEAD_SHOWN = 4;
 
 /** The pack's clips cut into the two halves, once per outfit file. */
 const halves = new Map<Outfit, { lower: Map<OperatorClip, THREE.AnimationClip>; upper: Map<OperatorClip, THREE.AnimationClip> }>();
-function clipHalves(outfit: Outfit, src: THREE.Object3D): { lower: Map<OperatorClip, THREE.AnimationClip>; upper: Map<OperatorClip, THREE.AnimationClip> } {
+function clipHalves(outfit: Outfit, clips: THREE.AnimationClip[]): { lower: Map<OperatorClip, THREE.AnimationClip>; upper: Map<OperatorClip, THREE.AnimationClip> } {
   let h = halves.get(outfit);
   if (h) return h;
   h = { lower: new Map(), upper: new Map() };
-  for (const c of src.animations) {
+  for (const c of clips) {
     const name = c.name as OperatorClip;
     const up = (t: THREE.KeyframeTrack): boolean => UPPER.test(t.name.split(".")[0]!);
     h.lower.set(name, new THREE.AnimationClip(`${name}:lower`, c.duration, c.tracks.filter((t) => !up(t))));
@@ -348,7 +348,8 @@ export class OperativeView {
       return;
     }
     const src = readyModel(outfit as ModelName);
-    if (!src) return;
+    const clips = src && bodyClips(src); // B16g: the shared clips are in the blue file
+    if (!src || !clips) return;
     if (op.rig) op.group.remove(op.rig.root); // a squad or character change, or its own file arrived
     const root = cloneSkinned(src);
     root.rotation.y = Math.PI; // the pack looks along +Z; a body faces -Z
@@ -372,7 +373,7 @@ export class OperativeView {
       arm.add(band);
     }
     const mixer = new THREE.AnimationMixer(root);
-    const h = clipHalves(outfit, src);
+    const h = clipHalves(outfit, clips);
     const lower = new Map<OperatorClip, THREE.AnimationAction>();
     const upper = new Map<OperatorClip, THREE.AnimationAction>();
     for (const [name, clip] of h.lower) lower.set(name, mixer.clipAction(clip));
