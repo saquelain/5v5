@@ -1,4 +1,5 @@
 import { aabb } from "../math/aabb.js";
+import { placeConsoles } from "./consoles.js";
 import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, Material, Zone } from "./types.js";
 
 /*
@@ -266,6 +267,8 @@ terminals.push(
   { x: 6.5, y: 0, z: 0, name: "Reactor Floor" },
   { x: 33, y: 0, z: 6, name: "East Tunnel" },
 );
+
+placeConsoles(boxes, terminals); // B16d: solid terminal consoles (after every other box, so they see the walls)
 
 export const BLACKSITE: GameMap = {
   name: "THE BLACKSITE",

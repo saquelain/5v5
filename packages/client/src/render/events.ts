@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GameMap } from "@echo/shared";
+import { fittedCopy, loadModel } from "./models";
 
 const EMERGENCY = 0xff2a1a;
 
@@ -22,7 +23,10 @@ export interface SceneLights {
  */
 export class EventView {
   private base: { hemi: number; hemiColor: THREE.Color; ground: THREE.Color; moon: number; points: { i: number; c: THREE.Color }[]; near: number; far: number; fog: THREE.Color; bg: THREE.Color };
-  private readonly doors: { mesh: THREE.Mesh; drop: number; on: boolean }[] = [];
+  /** B16d: each sealed doorway's slab: a group at the doorway's floor, holding the box (+ band), or the blast door model. */
+  private readonly doors: { obj: THREE.Group; y0: number; drop: number; on: boolean }[] = [];
+  /** B16d: doors drawn with the user's blast door model (for the smoke test). */
+  doorModels = 0;
   /** B12 Vent Purge: an orange haze filling each vent-zone box while it runs. */
   private readonly vents: THREE.Mesh[] = [];
   private readonly ventMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
@@ -77,16 +81,19 @@ export class EventView {
       const w = b.maxX - b.minX;
       const h = b.maxY - b.minY;
       const dz = b.maxZ - b.minZ;
+      const obj = new THREE.Group();
+      obj.position.set((b.minX + b.maxX) / 2, b.minY, (b.minZ + b.maxZ) / 2);
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.02, h, dz + 0.04), mat);
-      // an amber band across the middle, on both faces, so a sealed door reads at a glance
+      mesh.position.y = h / 2;
+      // an amber band across the middle, on both faces, so a sealed door reads at a glance (kept on the model too)
       const band = new THREE.Mesh(new THREE.BoxGeometry(w > dz ? w : w + 0.06, 0.18, w > dz ? dz + 0.06 : dz), stripe);
-      band.position.y = 0.2;
-      mesh.add(band);
-      mesh.position.set((b.minX + b.maxX) / 2, b.minY + h / 2, (b.minZ + b.maxZ) / 2);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.doors.push({ mesh, drop: 0, on: false });
+      band.position.y = h / 2 + 0.2;
+      obj.add(mesh, band);
+      obj.visible = false;
+      scene.add(obj);
+      this.doors.push({ obj, y0: b.minY, drop: 0, on: false });
     }
+    void this.loadDoor(map);
     for (const zn of map.zones) {
       if (!map.ventZone || zn.name !== map.ventZone) continue;
       // inset from the walls, floor and ceiling (the zone box is the tunnel's shell: faces there hide behind it)
@@ -100,6 +107,24 @@ export class EventView {
       scene.add(mesh);
       this.vents.push(mesh);
     }
+  }
+
+  /** B16d: the user's blast door, stretched to fill each doorway (its box hides; the amber band stays). */
+  private async loadDoor(map: GameMap): Promise<void> {
+    const src = await loadModel("blastdoor");
+    if (!src) return;
+    map.doors.forEach((door, i) => {
+      const b = door.box;
+      const w = b.maxX - b.minX;
+      const dz = b.maxZ - b.minZ;
+      const across = w > dz; // the doorway runs along X
+      const m = fittedCopy(src, [Math.max(w, dz) - 0.02, b.maxY - b.minY, Math.min(w, dz) + 0.02], false);
+      if (!across) m.rotation.y = Math.PI / 2; // the file's door spans X
+      const d = this.doors[i]!;
+      d.obj.children[0]!.visible = false;
+      d.obj.add(m);
+      this.doorModels++;
+    });
   }
 
   /** B12: the vent haze is on (for the smoke test). */
@@ -131,9 +156,9 @@ export class EventView {
     this.ventMat.opacity = this.vent * (0.16 + 0.04 * Math.sin(this.t * 3));
     for (const m of this.vents) m.visible = this.vent > 0;
     for (const d of this.doors) {
-      d.mesh.visible = d.on;
+      d.obj.visible = d.on;
       if (d.drop > 0) d.drop = Math.max(0, d.drop - dt / 0.3);
-      d.mesh.position.y = (d.mesh.geometry as THREE.BoxGeometry).parameters.height / 2 + d.drop * d.drop * 2.6;
+      d.obj.position.y = d.y0 + d.drop * d.drop * 2.6;
     }
     // lights die fast with a flicker, and come back over a second
     const prev = this.dark;

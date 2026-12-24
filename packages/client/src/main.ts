@@ -76,6 +76,7 @@ import { menuPose, menuShotsFor } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel } from "./render/viewmodel";
+import { modelStats } from "./render/models";
 import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
@@ -1419,6 +1420,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     menuT = t;
   },
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
+  /** B16d: the user's models: asked for, loaded, failed, and which guns and objectives now draw them. */
+  models: () => ({ ...modelStats, realGuns: viewmodel.realGuns, terminals: objectiveView.terminalModels, cores: objectiveView.coreModels, coresShown: objectiveView.coresShown, doors: eventView.doorModels }),
   /** B11a: the loadout pick, the gun you hold, the scope. */
   weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
   /** B10a: the pick, and the kit the sim says you have now. */

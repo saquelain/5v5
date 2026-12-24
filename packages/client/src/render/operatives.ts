@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { InterpBuffer, eyeHeight, hitboxes, type InterpPose, type Target } from "@echo/shared";
+import { fittedCopy, readyModel } from "./models";
 
 /** What the view needs to draw a body: a player, or a phantom (which must look the same). */
 export interface BodySnap {
@@ -26,8 +27,8 @@ interface Op {
   body: THREE.Mesh;
   head: THREE.Mesh;
   tag: THREE.Sprite | null;
-  /** PLACEHOLDER Data Core on the back while carrying (the user supplies the model: docs/ASSETS.md). */
-  pack: THREE.Mesh;
+  /** The Data Core on the back while carrying: the user's model once loaded (B16d), a glowing box before. */
+  pack: THREE.Object3D;
   /** Flashlight beam (B6b Power Failure), pivoting with the view pitch. */
   beam: THREE.Object3D;
   crouched: boolean;
@@ -118,7 +119,14 @@ export class OperativeView {
     band.position.y = hb.body.maxY * 0.7;
     const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.6), new THREE.MeshLambertMaterial({ color: 0x23272d }));
     gun.position.set(0.22, hb.body.maxY * 0.78, -0.35);
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT);
+    const pack = new THREE.Group();
+    const core = readyModel("datacore");
+    if (core) {
+      const m = fittedCopy(core, [0.26, 0.42, 0.26], true);
+      m.position.set(0, -0.21, 0.02); // centred where the box was, a little further off the back (it is deeper)
+      pack.add(m);
+      pack.userData.model = true;
+    } else pack.add(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT));
     pack.position.set(0, hb.body.maxY * 0.62, hb.body.maxZ + 0.13);
     pack.visible = false;
     const beam = new THREE.Object3D();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MATCH,
   BoxGrid,
   DEAD_CITY,
   MAPS,
@@ -24,6 +25,8 @@ import {
 const s = (sec: number): number => Math.round(sec * TICK_RATE);
 const grid = new BoxGrid(DEAD_CITY.boxes);
 const PLACES = [...DEAD_CITY.spawns.flat(), ...DEAD_CITY.coreSites, ...DEAD_CITY.terminals];
+/** B16d: a terminal is a solid console: "reached" is the ring a carrier stands in (the brain's reach), else the node spacing. */
+const near = (p: { x: number; z: number }): number => (DEAD_CITY.terminals.includes(p as never) ? MATCH.terminalRadius - 0.8 : 1.2);
 
 function settle(x: number, y: number, z: number): ReturnType<typeof newMoveState> {
   const m = newMoveState(x, y + 0.5, z);
@@ -49,6 +52,7 @@ describe("DEAD CITY: the layout (B14a)", () => {
     expect(DEAD_CITY.coreSites).toHaveLength(6);
     expect(DEAD_CITY.terminals).toHaveLength(3);
     for (const p of PLACES) {
+      if (DEAD_CITY.terminals.includes(p)) continue; // a console stands there (B16d): consoles.test.ts checks the ring
       const m = settle(p.x, p.y, p.z);
       expect(m.onGround, `${p.name ?? `${p.x},${p.z}`} on a floor`).toBe(true);
       expect(Math.abs(m.y - p.y), `${p.name ?? `${p.x},${p.z}`} at its height`).toBeLessThan(0.05);
@@ -115,7 +119,7 @@ describe("DEAD CITY: navigation (B14a)", () => {
   it("links every spawn, core site and terminal to every other", () => {
     for (const p of PLACES) {
       const n = nearestNode(g, p.x, p.y, p.z);
-      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z), `${p.name} near a node`).toBeLessThan(1.2);
+      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z), `${p.name} near a node`).toBeLessThan(near(p));
       expect(Math.abs(g.y[n]! - p.y)).toBeLessThan(0.5);
     }
     for (const a of PLACES) for (const b of PLACES) expect(findPath(g, nearestNode(g, a.x, a.y, a.z), nearestNode(g, b.x, b.y, b.z)), `${a.name} → ${b.name}`).not.toBeNull();
@@ -151,12 +155,12 @@ describe("DEAD CITY: navigation (B14a)", () => {
       b.alertAt = world.tick;
       [b.alertX, b.alertY, b.alertZ] = [goal.x, goal.y, goal.z];
       let best = Infinity;
-      for (let i = 0; i < s(50) && best > 1.2; i++) {
+      for (let i = 0; i < s(50) && best > near(goal); i++) {
         world.step();
         world.drainEvents();
         if (Math.abs(bot.move.y - goal.y) < 0.4) best = Math.min(best, Math.hypot(bot.move.x - goal.x, bot.move.z - goal.z));
       }
-      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(1.2);
+      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(near(goal));
     }
   }, 60000);
 });

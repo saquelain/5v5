@@ -208,6 +208,7 @@ describe("online room (B7a)", () => {
     const w = r.world!;
     const id = b.last("welcome")!.id;
     const p = w.players.get(id)!;
+    p.protectT = 600; // bots must not decide this test: an idle operative is shot sooner or later (LESSONS 58)
     // bob carries a core when the connection drops: it falls at once (an idle carrier would stall the match)
     const core = w.match!.cores.find((c) => c.state === "site")!;
     Object.assign(core, { state: "carried", carrier: id });
@@ -238,8 +239,9 @@ describe("online room (B7a)", () => {
     // the others' roster (the slow lane) says so: the same id is now a [BOT]
     const roster = a.got.filter((m) => m.t === "snapshot" && m.roster).at(-1);
     expect(roster?.t === "snapshot" && roster.roster!.find((e) => e.id === id)).toMatchObject({ isBot: true });
-    step(30 * 3); // and it plays: its inputs come after bob's last one, so they are used
-    expect(p.lastSeq).toBeGreaterThan(humanSeq + 60);
+    // and it plays: its inputs come after bob's last one, so they are used (checked over its first second: once it
+    // fires, its protection ends and the match may kill it, which a map change can move earlier: LESSONS 58)
+    expect(p.lastSeq).toBeGreaterThan(humanSeq + 15);
     // the last human leaving: the room sleeps only once that seat's hold is over too
     r.disconnect(a);
     step(2);
@@ -256,6 +258,7 @@ describe("online room (B7a)", () => {
     const w1 = b.last("welcome")!;
     expect(w1.token).toMatch(/^[0-9a-f]{32}$/);
     const id = w1.id;
+    r.world!.players.get(id)!.protectT = 600; // bots must not decide this test (LESSONS 58)
     r.disconnect(b);
     step(30 * 10);
     const back = join("someone else", { token: w1.token });

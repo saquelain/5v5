@@ -98,7 +98,7 @@ function noise(g: CanvasRenderingContext2D, r: () => number, size: number, base:
  * CPU), Low keeps the old 128.
  */
 export function makeTextures(S = 256): Record<Material, THREE.Texture> {
-  return {
+  const t = {
     floor: canvas(S, (g, r) => {
       noise(g, r, S, 120, 40);
       g.strokeStyle = "rgba(20,22,26,0.8)";
@@ -187,4 +187,5 @@ export function makeTextures(S = 256): Record<Material, THREE.Texture> {
       g.fillRect(0, 0, 16, 16);
     }, 9),
   };
+  return { ...t, console: t.metal }; // B16d: consoles are never drawn by the map mesh
 }

@@ -18,19 +18,19 @@
 ## Status
 | Model | Used for | Spec | Status | Source / licence |
 |---|---|---|---|---|
-| K-7 Carbine (FP) | B2 first-person weapon | weapon rules above | placeholder (boxes) | n/a |
-| Wasp SMG (FP) | B2 | weapon rules above | placeholder | n/a |
-| Breacher shotgun (FP) | B2 | weapon rules above | placeholder | n/a |
-| Sidewinder pistol (FP) | B2 | weapon rules above | placeholder | n/a |
-| Longline sniper (FP) | B11a | weapon rules above, plus a `scope` node at the eyepiece | **REQUESTED** (boxes: long barrel, scope tube) | n/a |
+| K-7 Carbine (FP) | B2 first-person weapon | weapon rules above | **in, B16d** (`carbine.glb`, 0.85 m) | Daewoo K1A, TastyTony, CC-BY-4.0 (CREDITS.md) |
+| Wasp SMG (FP) | B2 | weapon rules above | **in, B16d** (`smg.glb`, 0.4 m) | HK MP5K, TastyTony, CC-BY-4.0 |
+| Breacher shotgun (FP) | B2 | weapon rules above | **in, B16d** (`shotgun.glb`, 0.92 m, steel grey) | Mossberg 590, TastyTony, CC-BY-4.0 |
+| Sidewinder pistol (FP) | B2 | weapon rules above | **in, B16d** (`pistol.glb`, 0.2 m, steel grey) | G17, TastyTony, CC-BY-4.0 |
+| Longline sniper (FP) | B11a | weapon rules above | **in, B16d** (`sniper.glb`, 1.12 m; the scope overlay still covers it when aimed) | M24, TastyTony, CC-BY-4.0 |
 | Practice dummy | B2 range | ~1.8 m tall, origin at feet | placeholder | n/a |
 | Operative (default) | B3 other players and bots | operative rules above | **REQUESTED** (B3 uses hitbox-sized boxes with a squad-colour visor and band; needed by B5/B6 playtests) | n/a |
-| Data Core | B6a: the objective, on the floor and on a carrier's back | prop rules above; about 0.35 m cube-ish, must glow (an emissive part), readable at 30 m; origin at the bottom centre | **REQUESTED** (B6a uses a glowing white box, plus a box on the carrier's back) | n/a |
-| Extraction terminal | B6a: the 3 terminals (the active one lights up) | prop rules above, ≤ 1.5 m tall, with an emissive screen part the game can recolour | **REQUESTED** (B6a draws only a floor ring and a light beam) | n/a |
-| Blast door (Lockdown) | B6b: the slab that seals a doorway | prop rules above; 3.0 m wide × 2.8 m tall × 0.4 m thick, origin at the bottom centre; hazard markings on both faces | **REQUESTED** (B6b uses a dark red box with an amber band) | n/a |
+| Data Core | B6a: the objective, on the floor and on a carrier's back | prop rules above | **in, B16d** (`datacore.glb`: 0.66 m tall on the floor, 0.42 m on a back; its own cyan glow) | Sci Fi Power Cell, roger.soucy, CC-BY-4.0 |
+| Extraction terminal | B6a: the 3 terminals (the active one lights up) | prop rules above | **in, B16d** (`terminal.glb` on a solid 1.8 × 0.93 × 1.23 m console; its 3 screen materials are recoloured: amber active, cold idle) | Futuristic Free-Standing Terminal, Inditrion Dradnon, CC-BY-4.0 |
+| Blast door (Lockdown) | B6b: the slab that seals a doorway | prop rules above | **in, B16d** (`blastdoor.glb`, stretched into each doorway; the amber band is kept for readability) | Low poly old Sci-fi gate, GTKima, CC-BY-4.0 |
 | GHOST, SPECTRE, WRAITH | B10b: the menu showcase and each character's look in play | operative rules; silhouettes that read at 40 m (GDD §6: GHOST long coat and hood, SPECTRE sensor visor with an antenna, WRAITH slim build with a scarf) | **REQUESTED** (B10a plays the kits with the default box operative) | n/a |
 
-REQUESTED now (the user sends them all at the end, 2026-12-23): the operative, GHOST, SPECTRE, WRAITH, the Longline, the Data Core, the terminal and the blast door. Placeholders stay until they arrive, and the game is playable without them.
+2026-12-24: every requested model is in the repo. In the game since B16d: the five guns, the Data Core, the terminal and the blast door. Waiting for their batches: the operative and GHOST/SPECTRE/WRAITH (B10b), the DEAD CITY props (B14b). Boxes stay until each model loads, and if a file fails.
 B13b: weapon mastery ranks I–V show as badges until the weapon models come; then each rank gets a skin per gun (a material swap on the model, so the models need one main material slot).
 
 **2026-12-23, first set found (not yet in the repo):** 15 free CC-BY-4.0 GLBs from Sketchfab, listed with links, authors, triangle counts and rigs in `docs/models/MANIFEST.md`: the four characters, the five guns, the Data Core, the terminal, the blast door, and desert props for DEAD CITY (a market pack with stalls and carts, a barrel, sandbags). They are in the user's Downloads, not here: they go in `packages/client/public/models/` with those file names. Before use: check each licence page again, rename guns in game to our own names (the source titles name real makers), scale each on load, and add a credits list (CC-BY needs title, author, link, licence and "modified" where changed). Known gaps: no shared skeleton (animations must be retargeted), no shoot or death animations, the ghost is 11.4 MB (over budget: shrink its textures), the wraith has no scarf. DEAD CITY (B14a) stays boxes until then; B14b dresses it.

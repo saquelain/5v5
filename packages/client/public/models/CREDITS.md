@@ -1,7 +1,7 @@
 # Model credits
 
 Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (https://creativecommons.org/licenses/by/4.0/).
-**Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed; operative.glb also lost a stray 12-triangle box that sat under its feet. Shapes are otherwise unchanged. In the game the guns use our own names.
+**Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed; operative.glb also lost a stray 12-triangle box that sat under its feet. Shapes are otherwise unchanged. In the game the guns use our own names. In the game (B16d) every model is rescaled, and fully metallic materials are made semi-metallic (metalness 0.45), with plain white metal tinted steel grey (the shotgun and pistol); the terminal's screens are recoloured to show which terminal is active.
 
 | File | Title | Author | Source |
 |---|---|---|---|

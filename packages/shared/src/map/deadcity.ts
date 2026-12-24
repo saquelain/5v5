@@ -1,4 +1,5 @@
 import { aabb } from "../math/aabb.js";
+import { placeConsoles } from "./consoles.js";
 import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, Material, Zone } from "./types.js";
 
 /*
@@ -310,6 +311,8 @@ coreSites.push(
 for (const c of coreSites) delete c.yaw;
 terminals.push(rpoint(1, 0, 0, -24, "Old Hotel"), rpoint(3, 6, ROOF, -22, "Water Works Roof"), rpoint(2, 5, 0, -35, "South Alley"));
 for (const t of terminals) delete t.yaw;
+
+placeConsoles(boxes, terminals); // B16d: solid terminal consoles (after every other box, so they see the walls)
 
 export const DEAD_CITY: GameMap = {
   name: "DEAD CITY",

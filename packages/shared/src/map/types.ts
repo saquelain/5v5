@@ -1,7 +1,7 @@
 import type { AABB } from "../math/aabb.js";
 import type { MapEventKind } from "../constants.js";
 
-export type Material = "floor" | "wall" | "concrete" | "metal" | "grate" | "accent" | "glass" | "hazard" | "crate";
+export type Material = "floor" | "wall" | "concrete" | "metal" | "grate" | "accent" | "glass" | "hazard" | "crate" | "console";
 
 export interface MapBox extends AABB {
   mat: Material;

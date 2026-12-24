@@ -18,6 +18,7 @@ const MATERIAL_TINT: Record<Material, number> = {
   hazard: 0xffffff,
   accent: 0x3ff2dc,
   glass: 0x7fd8ff,
+  console: 0x8f99a6, // B16d: never drawn here (ObjectiveView draws the terminal model, or a box until it loads)
 };
 
 /**
@@ -70,6 +71,7 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
   const lowTex = makeTextures(128);
   const byMat = new Map<Material, MapBox[]>();
   for (const b of [...map.boxes, ...map.decor]) {
+    if (b.mat === "console") continue; // B16d: the terminal console is ObjectiveView's
     let list = byMat.get(b.mat);
     if (!list) byMat.set(b.mat, (list = []));
     list.push(b);

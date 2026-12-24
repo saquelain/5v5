@@ -1,10 +1,22 @@
 import * as THREE from "three";
 import { WEAPONS, type GunState, type WeaponId } from "@echo/shared";
+import { barrelHeight, boundsOf, gunFit, loadModel, type ModelName } from "./models";
 
 /*
-  First-person weapon models, built from boxes (no downloads). Rendered in their own scene with
-  their own camera after the world, so they never clip into walls and keep a stable FOV.
+  First-person weapons. Rendered in their own scene with their own camera after the world, so they never clip
+  into walls and keep a stable FOV. B16d: the user's gun models replace the box placeholders as each one loads
+  (the boxes stay if one fails). Each model is fitted to its gun's length with its muzzle where the box gun's
+  was, so flashes, tracers and casings line up with either.
 */
+
+/** B16d: which file is which gun (in game the guns keep our own names), and each one's length in metres. */
+const GUN_MODELS: Record<WeaponId, { file: ModelName; length: number }> = {
+  carbine: { file: "carbine", length: 0.85 },
+  wasp: { file: "smg", length: 0.4 },
+  breacher: { file: "shotgun", length: 0.92 },
+  sidewinder: { file: "pistol", length: 0.2 },
+  longline: { file: "sniper", length: 1.12 },
+};
 
 const DARK = new THREE.MeshLambertMaterial({ color: 0x343b44 });
 const MID = new THREE.MeshLambertMaterial({ color: 0x56606c });
@@ -23,6 +35,8 @@ interface Model {
   muzzle: THREE.Vector3; // local
   sightY: number; // local height of the sight line
   eject: THREE.Vector3; // local: where spent casings fly out (B16b)
+  /** B16d: the user's model is in (the boxes are hidden). */
+  real?: boolean;
 }
 
 function build(id: WeaponId): Model {
@@ -149,6 +163,7 @@ export class Viewmodel {
       m.group.visible = false;
       this.rig.add(m.group);
       this.models.set(id, m);
+      void this.loadGun(id, m);
     }
     // B16b: a star facing the camera plus a long flame seen from the side; HDR colour so the High look blooms it
     const flashMat = (long: boolean): THREE.MeshBasicMaterial =>
@@ -166,6 +181,32 @@ export class Viewmodel {
       this.scene.add(mesh);
       this.casings.push({ mesh, v: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0 });
     }
+  }
+
+  /** B16d: swap a gun's boxes for the user's model once it loads. */
+  private async loadGun(id: WeaponId, m: Model): Promise<void> {
+    const spec = GUN_MODELS[id];
+    const scene = await loadModel(spec.file);
+    if (!scene) return;
+    const b = boundsOf(scene);
+    const fit = gunFit(b, barrelHeight(scene, b), { length: spec.length, muzzleZ: m.muzzle.z, muzzleY: m.muzzle.y });
+    const holder = new THREE.Group();
+    holder.position.set(...fit.position);
+    holder.rotation.y = Math.PI / 2;
+    holder.scale.setScalar(fit.scale);
+    holder.add(scene);
+    scene.traverse((o) => {
+      o.frustumCulled = false; // skinned parts keep their file-scale bounds: never cull them in this tiny scene
+    });
+    for (const c of m.group.children) c.visible = false;
+    m.group.add(holder);
+    m.sightY = fit.top;
+    m.real = true;
+  }
+
+  /** B16d: the guns now drawn with the user's models (for the smoke test). */
+  get realGuns(): WeaponId[] {
+    return [...this.models].filter(([, m]) => m.real).map(([id]) => id);
   }
 
   resize(aspect: number): void {

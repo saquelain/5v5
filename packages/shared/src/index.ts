@@ -5,6 +5,7 @@ export * from "./map/types.js";
 export { BLACKSITE, zoneAt } from "./map/blacksite.js";
 export { DEAD_CITY } from "./map/deadcity.js";
 export * from "./map/maps.js";
+export * from "./map/consoles.js";
 export * from "./sim/movement.js";
 export * from "./sim/weapons.js";
 export * from "./sim/combat.js";

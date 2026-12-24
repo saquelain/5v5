@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MATCH,
   BLACKSITE,
   BTN_COMBAT,
   BoxGrid,
@@ -36,6 +37,8 @@ const s = (sec: number): number => Math.round(sec * TICK_RATE);
 const grid = new BoxGrid(BLACKSITE.boxes);
 /** Every named place a bot must be able to reach: spawns, core sites, terminals (both floors). */
 const PLACES = [...BLACKSITE.spawns.flat(), ...BLACKSITE.coreSites, ...BLACKSITE.terminals];
+/** B16d: a terminal is a solid console: "reached" is the ring a carrier stands in (the brain's reach), else the node spacing. */
+const near = (p: { x: number; z: number }): number => (BLACKSITE.terminals.includes(p as never) ? MATCH.terminalRadius - 0.8 : 1.2);
 
 function place(p: SimPlayer, x: number, y: number, z: number, yaw = 0): void {
   Object.assign(p.move, { x, y, z, yaw, vx: 0, vy: 0, vz: 0, onGround: true, crouched: false });
@@ -67,7 +70,7 @@ describe("nav graph (B5a)", () => {
     for (const p of PLACES) {
       const n = nearestNode(g, p.x, p.y, p.z);
       expect(n).toBeGreaterThanOrEqual(0);
-      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z)).toBeLessThan(1.2);
+      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z)).toBeLessThan(near(p));
       expect(Math.abs(g.y[n]! - p.y)).toBeLessThan(0.5);
     }
     for (const a of PLACES) {
@@ -131,12 +134,12 @@ describe("bot movement uses the real movement code", () => {
       b.alertAt = world.tick;
       [b.alertX, b.alertY, b.alertZ] = [goal.x, goal.y, goal.z];
       let best = Infinity;
-      for (let i = 0; i < s(45) && best > 1.2; i++) {
+      for (let i = 0; i < s(45) && best > near(goal); i++) {
         world.step();
         world.drainEvents();
         if (Math.abs(bot.move.y - goal.y) < 0.4) best = Math.min(best, Math.hypot(bot.move.x - goal.x, bot.move.z - goal.z));
       }
-      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(1.2); // nodes are 1 m apart
+      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(near(goal)); // nodes are 1 m apart
     }
   });
 });
