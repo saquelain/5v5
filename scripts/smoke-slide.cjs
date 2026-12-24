@@ -1,4 +1,4 @@
-// B16i slide smoke: on the range, sprint and press C: you slide ~5.5 m in 1.2 s, low, the view tilts, your arms play
+// B16i slide smoke: on the range, sprint and press C: you slide ~8 m in 1.2 s, low, the view tilts, your arms play
 // "Slide", and the gun can't fire (the magazine doesn't move while you hold the trigger). Right after it ends, C
 // again doesn't slide (cooldown). Later a slide cut short by a jump ends early. Your phantom (Q) then replays your
 // path, and its body plays "RifleSlide" where you slid. Needs `npm run build` and a preview on :4173. Runs on Low.
@@ -129,7 +129,7 @@ const { chromium } = require("playwright");
   const checks = {
     slides: info.slides1 === 1, // and the C inside the cooldown didn't start a second one
     lasts: log1.length === 1 && log1[0].ticks === 36 && !log1[0].cut, // 1.2 s at 30 Hz
-    distance: info.dist1 > 4 && info.dist1 < 7.5, // ~5.5 m
+    distance: info.dist1 > 6 && info.dist1 < 10, // ~8.1 m (2026-12-24 playtest: faster)
     low: info.low1,
     noFire: info.mags1.length === 1, // trigger held the whole slide
     firesAfter: info.magAfter < info.mags1[0],

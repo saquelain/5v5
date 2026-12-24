@@ -37,11 +37,15 @@ export const SLIDE = {
   cooldown: 1.5,
   /** Moving at least this fast on the ground (a sprint; a run is 5.0). */
   minSpeed: 6.0,
-  /** Speed (m/s) at these times (s) into the slide, straight lines between. */
+  /**
+   * Speed (m/s) at these times (s) into the slide, straight lines between. 2026-12-24 playtest ("very slow, it
+   * should be fast paced", was 7.7 → 3.3 → 2.3, 5.5 m): over the 7.0 sprint for half a second, then it bleeds off; ~8.1 m.
+   */
   curve: [
-    [0, 7.7],
-    [0.8, 3.3],
-    [1.2, 2.3],
+    [0, 9.0],
+    [0.5, 8.0],
+    [0.9, 5.5],
+    [1.2, 3.0],
   ] as readonly (readonly [number, number])[],
 } as const;
 
@@ -129,6 +133,8 @@ export interface WeaponDef {
   falloffEnd: number; // m
   minDamage: number; // per bullet/pellet beyond falloffEnd
   headMult: number;
+  /** Damage factor for a leg hit (1 if absent: legs count as body). */
+  legMult?: number;
   pellets: number;
   mag: number;
   reserve: number;
@@ -196,11 +202,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
    * closes as the scope comes up (0.35 s), so a quick-scope is a gamble; moving while scoped widens it again.
    */
   longline: {
-    name: "LONGLINE", auto: false, interval: 1.3, damage: 55, falloffStart: 30, falloffEnd: 60, minDamage: 50, headMult: 2.5,
+    // 2026-12-24 (the user): one shot to the head or body kills at any range (115 → 105 ≥ MAX_HP); legs ×0.5 don't
+    name: "LONGLINE", auto: false, interval: 1.3, damage: 115, falloffStart: 30, falloffEnd: 60, minDamage: 105, headMult: 1.5, legMult: 0.5,
     // B16f: 2.4 s with rounds left, 3.0 s from empty
-    pellets: 1, mag: 5, reserve: 20, reload: 3.0, reloadPartial: 2.4, shellReload: false, draw: 0.7, adsTime: 0.35, zoom: 3.4,
+    pellets: 1, mag: 5, reserve: 20, reload: 3.0, reloadPartial: 2.4, shellReload: false, draw: 0.7, adsTime: 0.2, zoom: 3.4, // adsTime 0.35 → 0.2 (2026-12-24: the user, "fast paced")
     spreadHip: 0.1, spreadAds: 0.0008, spreadMove: 0.08, spreadAir: 0.15,
-    recoil: [r(70, 0)], recoilRecover: 5, range: 160, loud: 100, role: "one-shot head",
+    recoil: [r(70, 0)], recoilRecover: 5, range: 160, loud: 100, role: "one-shot (not the legs)",
   },
 };
 
@@ -215,6 +222,9 @@ export const HITBOX = {
   standHeadTop: 1.82,
   crouchBodyTop: 0.98,
   crouchHeadTop: 1.3,
+  // 2026-12-24 (the user: a sniper body shot kills "except if we hit the leg"): below these the body box is legs
+  standLegTop: 0.85,
+  crouchLegTop: 0.45,
 } as const;
 
 // ---------------------------------------------------------------- B3 combat loop

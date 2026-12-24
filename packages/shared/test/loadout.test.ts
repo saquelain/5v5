@@ -10,6 +10,7 @@ import {
   World,
   cleanPrimary,
   currentSpread,
+  damageAt,
   decodeClient,
   encode,
   fillWithBots,
@@ -51,7 +52,8 @@ function lane(d: number): { world: World; a: SimPlayer; b: SimPlayer; fire: (pit
 }
 
 describe("Longline (GDD §5)", () => {
-  it("scoped: one shot to the head kills; the body takes two, at 5 m and at 18 m", () => {
+  // 2026-12-24 (the user): "single shot on the person with the sniper should kill, except if we hit the leg"
+  it("scoped: one shot to the head or the body kills; a leg takes two, at 5 m and at 18 m", () => {
     for (const d of [5, 18]) {
       const head = lane(d);
       const ev = head.fire(Math.atan2(1.68 - 1.62, d));
@@ -59,13 +61,24 @@ describe("Longline (GDD §5)", () => {
       expect(ev.find((e) => e.e === "kill")).toMatchObject({ weapon: "longline", head: true });
       const body = lane(d);
       body.fire(Math.atan2(1.0 - 1.62, d));
-      expect(body.b.alive, `body ${d} m`).toBe(true);
-      expect(body.b.hp).toBe(MAX_HP - WEAPONS.longline.damage);
-      body.fire(Math.atan2(1.0 - 1.62, d));
-      expect(body.b.alive).toBe(false);
+      expect(body.b.alive, `body ${d} m`).toBe(false);
+      const leg = lane(d);
+      leg.fire(Math.atan2(0.5 - 1.62, d));
+      expect(leg.b.alive, `leg ${d} m`).toBe(true);
+      expect(leg.b.hp).toBe(MAX_HP - Math.round(WEAPONS.longline.damage * WEAPONS.longline.legMult!));
+      leg.fire(Math.atan2(0.5 - 1.62, d));
+      expect(leg.b.alive).toBe(false);
     }
-    expect(WEAPONS.longline.minDamage * 2).toBeGreaterThanOrEqual(MAX_HP); // two body shots at any range
-    expect(WEAPONS.longline.minDamage * WEAPONS.longline.headMult).toBeGreaterThanOrEqual(MAX_HP);
+    expect(WEAPONS.longline.minDamage).toBeGreaterThanOrEqual(MAX_HP); // one body shot at any range
+    expect(WEAPONS.longline.damage * WEAPONS.longline.legMult!).toBeLessThan(MAX_HP); // never one leg shot
+    expect(WEAPONS.longline.minDamage * WEAPONS.longline.legMult! * 2).toBeGreaterThanOrEqual(MAX_HP); // two legs do
+  });
+
+  it("legs count as body for every other gun", () => {
+    for (const id of ["carbine", "wasp", "breacher", "sidewinder"] as const) {
+      expect(damageAt(WEAPONS[id], 5, false, true)).toBe(damageAt(WEAPONS[id], 5, false, false));
+    }
+    expect(damageAt(WEAPONS.longline, 5, false, true)).toBeLessThan(damageAt(WEAPONS.longline, 5, false, false));
   });
 
   it("is a bolt: one shot per 1.3 s however the trigger is held, 5 in the magazine", () => {

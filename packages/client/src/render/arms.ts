@@ -110,6 +110,34 @@ export class Arms {
     this.now.move = n.name;
   }
 
+  /**
+   * The move goes on as another clip from the same point (its share of the length), fading over from the old one: an
+   * aimed shot turning into its hip twin when the aim drops (2026-12-24).
+   */
+  swap(name: ArmClip): void {
+    const cur = this.move;
+    const clip = this.clips.get(name);
+    if (!cur || !clip || cur.name === name) return;
+    const a = this.mixer.clipAction(clip);
+    const k = cur.a.time / Math.max(1e-6, cur.a.getClip().duration);
+    this.out?.a.stop();
+    this.out = this.moveW > 0 ? { a: cur.a, f: 1 } : null;
+    if (!this.out) cur.a.stop();
+    a.reset();
+    a.setLoop(THREE.LoopOnce, 1);
+    a.clampWhenFinished = true;
+    a.timeScale = cur.a.timeScale;
+    a.play();
+    a.time = k * clip.duration;
+    this.move = { a, hold: cur.hold, name };
+    this.swaps++;
+    this.lastSwap = name;
+    this.now.move = name;
+  }
+  /** Moves handed over by `swap` (tests). */
+  swaps = 0;
+  lastSwap: ArmClip | null = null;
+
   /** Let a held move go (a reload ended): it hands back to the loops. */
   release(): void {
     this.holdLast = false;

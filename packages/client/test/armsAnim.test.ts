@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { animFile, armLoop, armReload, armShot, armsFile, gunStarts, shellSteps, shotSpeed, stepsSpeed, MIN_ARM_SPEED, type ArmClip } from "../src/render/armsAnim";
+import { SCOPE_UP, animFile, armLoop, hipTwin, armReload, armShot, armsFile, gunStarts, shellSteps, shotSpeed, stepsSpeed, MIN_ARM_SPEED, type ArmClip } from "../src/render/armsAnim";
 
 // the README's lengths for the shotgun's shell moves and the AR's reloads
 const LEN: Partial<Record<ArmClip, number>> = { ReloadStart: 0.35, LoadShell: 0.46, ReloadStartOpen: 0.35, LoadShellOpen: 0.46, PumpClose: 0.66, Reload: 1.68, ReloadEmpty: 2.38 };
@@ -69,5 +69,21 @@ describe("B16h first-person arms", () => {
     expect(g.map((x) => x.clip)).toEqual(["LoadShellOpen", "PumpClose"]);
     expect(g[0]!.at).toBeCloseTo(0.35 / sp);
     expect(g[1]!.at).toBeCloseTo((0.35 + 0.46 + 0.22) / sp);
+  });
+});
+
+describe("aimed shot → hip twin when the aim drops (2026-12-24 playtest: the sniper's bolt mid-screen)", () => {
+  it("a scoped gun hands over as soon as the scope picture goes; others at the hip/aim line", () => {
+    expect(hipTwin("AimFire", 1, true)).toBeNull(); // scope up: stays aimed (the gun isn't drawn anyway)
+    expect(hipTwin("AimFire", SCOPE_UP - 0.01, true)).toBe("Fire");
+    expect(hipTwin("AimFire", 0.7, false)).toBeNull();
+    expect(hipTwin("AimFire", 0.4, false)).toBe("Fire");
+    expect(hipTwin("AimFireLast", 0.2, true)).toBe("FireLast");
+    expect(hipTwin("AimFireLoop", 0.2, false)).toBe("FireLoop");
+    expect(hipTwin("AimDryFire", 0.2, false)).toBe("DryFire");
+  });
+  it("hip moves and nothing at all stay as they are", () => {
+    for (const m of ["Fire", "Reload", "Slide", "Jump"] as ArmClip[]) expect(hipTwin(m, 0, true)).toBeNull();
+    expect(hipTwin(null, 0, true)).toBeNull();
   });
 });

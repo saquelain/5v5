@@ -207,11 +207,11 @@ function makeShot(g: GunState, m: MoveState, input: PlayerInput, def: WeaponDef,
 }
 
 /** Damage for one bullet/pellet at a distance. */
-export function damageAt(def: WeaponDef, dist: number, head: boolean): number {
+export function damageAt(def: WeaponDef, dist: number, head: boolean, leg = false): number {
   let d = def.damage;
   if (dist > def.falloffStart) {
     const t = Math.min(1, (dist - def.falloffStart) / (def.falloffEnd - def.falloffStart));
     d = def.damage + (def.minDamage - def.damage) * t;
   }
-  return Math.round(d * (head ? def.headMult : 1));
+  return Math.round(d * (head ? def.headMult : leg ? (def.legMult ?? 1) : 1));
 }

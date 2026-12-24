@@ -82,6 +82,19 @@ export function shotSpeed(clip: ArmClip, len: number, interval: number, cycles: 
   if (clip === "FireLoop" || clip === "AimFireLoop") return len / interval;
   return cycles ? Math.max(1, len / interval) : 1;
 }
+/**
+ * 2026-12-24 playtest: an aimed shot's clip holds the gun at the eye; let go of the aim during it (a quick-scope) and
+ * the sniper's bolt was worked in the middle of the screen once the scope picture went. Under this aim (the scope's own
+ * threshold for a scoped gun, else the hip/aim line) an aimed shot hands over to its hip twin.
+ */
+const HIP_TWIN: Partial<Record<ArmClip, ArmClip>> = { AimFire: "Fire", AimFireLast: "FireLast", AimFireLoop: "FireLoop", AimDryFire: "DryFire" };
+export function hipTwin(move: ArmClip | null, ads: number, scoped: boolean): ArmClip | null {
+  const twin = move ? HIP_TWIN[move] : undefined;
+  return twin && ads < (scoped ? SCOPE_UP : 0.5) ? twin : null;
+}
+/** The aim (raw, `GunState.ads`) above which a scoped gun's scope picture covers the screen (main.ts `scoped`). */
+export const SCOPE_UP = 0.85;
+
 export function armDry(ads: number): ArmClip {
   return aimed(ads) ? "AimDryFire" : "DryFire";
 }

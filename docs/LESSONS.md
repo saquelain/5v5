@@ -132,6 +132,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 73. **A "move toward a target" step needs three cases: up, down, and already there.** `target > v ? up : down` steps down at the target, and a value that settles by eye can still flip every tick. Trace a value per frame when something "vibrates"; B16h's arms showed a B2 bug because they swing a whole pose by it.
 74. **The page must never wait silently on the engine.** If the worker never starts, a click must not hide the menu; say what happened and how to fix it (reload).
 75. **Time sim actions in sim ticks, not frames.** At 2–4 fps headless, a 1.2 s slide measured from frame times came out at 2.6 s. Count it in the page per predicted tick (a test hook) and check the tick count. Wall time is for the log only.
+76. **Test how a state is left, not only how it is held.** The aimed and hip sniper bolts both looked right; the bug was a quick-scope, where the aim drops during the aimed clip. Smoke the exits (let go mid-action) too, and read what happened from a counter: short clips fall between frames.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

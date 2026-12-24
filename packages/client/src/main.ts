@@ -80,6 +80,7 @@ import { Showcase } from "./render/showcase";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel, type GunCue } from "./render/viewmodel";
+import { SCOPE_UP } from "./render/armsAnim";
 import { GUN_PACKS } from "./render/gunpacks";
 import { MagDrops } from "./render/drops";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -1190,7 +1191,7 @@ function frame(now: number): void {
   const zoom = 1 + (def.zoom - 1) * ads;
   input.sensScale = 1 / zoom;
   // B11a: a sniper scope (zoom over 2×) fills the screen once it's up: the gun model goes, a reticle comes
-  scoped = !dead && !peek && def.zoom > 2 && ads > 0.85;
+  scoped = !dead && !peek && def.zoom > 2 && ads > SCOPE_UP;
   viewmodel.scene.visible = !scoped;
   hud.setScope(scoped);
   const sprinting = speed > PLAYER.speedRun + 0.5;

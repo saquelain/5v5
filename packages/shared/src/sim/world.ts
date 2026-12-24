@@ -822,7 +822,7 @@ export class World implements MatchHost {
       }
       if (r.target) {
         const acc = dmgByTarget.get(r.target) ?? { dmg: 0, head: false, x: r.x, y: r.y, z: r.z };
-        acc.dmg += damageAt(def, r.t, r.head);
+        acc.dmg += damageAt(def, r.t, r.head, r.leg);
         acc.head ||= r.head;
         dmgByTarget.set(r.target, acc);
       }

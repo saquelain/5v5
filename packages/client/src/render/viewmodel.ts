@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { WEAPONS, reloadTime, type CharacterId, type GunState, type WeaponId } from "@echo/shared";
 import { loadModel, readyModel } from "./models";
 import { Arms } from "./arms";
-import { animFile, armDry, armLoop, armReload, armShot, armsFile, gunStarts, shellSteps, shotSpeed, stepsSpeed, type ArmClip, type ArmsFile } from "./armsAnim";
+import { animFile, armDry, armLoop, armReload, armShot, armsFile, gunStarts, hipTwin, shellSteps, shotSpeed, stepsSpeed, type ArmClip, type ArmsFile } from "./armsAnim";
 import {
   GUN_PACKS, HIDDEN_PARTS, MAG_DROP_AT, clipCues, clipSpeed, droppedTrack, fireClip, fireSpeed, reloadClip, reloadSpeed, shellClips,
   type GunClip, type GunPack,
@@ -491,9 +491,9 @@ export class Viewmodel {
   }
 
   /** B16h: what the arms do (tests). */
-  armsInfo(): { file: string | null; armed: WeaponId | null; loop: string | null; move: string | null; played: Partial<Record<ArmClip, number>> } {
+  armsInfo(): { file: string | null; armed: WeaponId | null; loop: string | null; move: string | null; played: Partial<Record<ArmClip, number>>; swaps: number; lastSwap: ArmClip | null } {
     const a = this.arms;
-    return { file: this.armsOf, armed: this.armedId, loop: a?.now.loop ?? null, move: a?.now.move ?? null, played: a ? { ...a.played } : {} };
+    return { file: this.armsOf, armed: this.armedId, loop: a?.now.loop ?? null, move: a?.now.move ?? null, played: a ? { ...a.played } : {}, swaps: a?.swaps ?? 0, lastSwap: a?.lastSwap ?? null };
   }
 
   /** B16e: the gun is animated (its own reload and dry-fire sounds play from cues, not the drawn ones). */
@@ -692,6 +692,9 @@ export class Viewmodel {
       if (opts.sliding && !this.wasSliding && gun.reload === 0) armed.play(["Slide"], 1);
       else if (free && this.wasOnGround && !opts.onGround) armed.play(["Jump"], 1, true);
       else if (opts.onGround && !this.wasOnGround && armed.now.move === "Jump") armed.play(["Land"], 1);
+      // an aimed shot whose aim was let go: the hip twin from the same point (no bolt worked mid-screen)
+      const twin = hipTwin(armed.now.move, gun.ads, def.zoom > 2); // the raw aim, as main's `scoped` reads it
+      if (twin && armed.has(twin)) armed.swap(twin);
       armed.update(dt, armLoop({ speed: opts.speed, sprinting: opts.sprinting, pumpBack: id === "breacher" && gun.mag[gun.slot] === 0 }), ads);
     }
     this.wasOnGround = opts.onGround;

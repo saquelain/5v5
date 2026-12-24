@@ -56,13 +56,14 @@ describe("B16i sprint slide", () => {
     expect(n).toBe(ticks(SLIDE.time));
     expect(speeds[0]).toBeCloseTo(slideSpeed(0), 5);
     expect(speeds[0]).toBeGreaterThan(PLAYER.speedSprint); // a little faster than the sprint at first
-    expect(speeds[ticks(0.8)]).toBeCloseTo(slideSpeed(0.8 + 0), 1);
+    expect(speeds[ticks(0.5)]).toBeCloseTo(slideSpeed(0.5), 1);
+    expect(speeds.slice(0, ticks(0.5)).every((v) => v > PLAYER.speedSprint)).toBe(true); // over sprint for half a second
     for (let i = 1; i < speeds.length; i++) expect(speeds[i]!).toBeLessThanOrEqual(speeds[i - 1]! + 1e-9); // only slows
     expect(s.slideCd).toBeCloseTo(SLIDE.cooldown, 5);
     expect(Math.abs(s.x)).toBeLessThan(1e-9); // straight on
     const dist = z0 - s.z;
-    expect(dist).toBeGreaterThan(5);
-    expect(dist).toBeLessThan(6);
+    expect(dist).toBeGreaterThan(7.5); // ~8.1 m (2026-12-24 playtest: faster)
+    expect(dist).toBeLessThan(8.7);
     // still holding C: crouched, at crouch speed, no new slide
     for (let i = 0; i < 10; i++) stepMovement(s, inp(++seq.n, BTN.SPRINT | BTN.CROUCH), grid, TICK_DT);
     expect(s.slide).toBe(0);

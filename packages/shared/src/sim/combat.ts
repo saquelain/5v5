@@ -33,6 +33,8 @@ export interface TraceResult {
   nz: number;
   target: Target | null;
   head: boolean;
+  /** 2026-12-24: a body hit below the hips (HITBOX.*LegTop): only the Longline cares (`legMult`). */
+  leg: boolean;
 }
 
 /** Nearest hit along a ray: map geometry or a target's head/body. */
@@ -63,6 +65,7 @@ export function trace(
   }
   let target: Target | null = null;
   let head = false;
+  let leg = false;
   for (const t of targets) {
     if (!t.alive || t.id === ignoreId) continue;
     const hb = hitboxes(t);
@@ -71,13 +74,15 @@ export function trace(
       best = hh.t;
       target = t;
       head = true;
+      leg = false;
     }
     const bh = rayAABB(ox, oy, oz, dx, dy, dz, hb.body, best);
     if (bh && bh.t < best) {
       best = bh.t;
       target = t;
       head = false;
+      leg = oy + dy * best - t.y < (t.crouched ? HITBOX.crouchLegTop : HITBOX.standLegTop);
     }
   }
-  return { t: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx, ny, nz, target, head };
+  return { t: best, x: ox + dx * best, y: oy + dy * best, z: oz + dz * best, nx, ny, nz, target, head, leg };
 }

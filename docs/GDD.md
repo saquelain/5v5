@@ -71,7 +71,7 @@ TTK target: **0.35–0.6 s** body shots at optimal range, with headshots ×2 (sn
 | **Wasp** (SMG) | primary | close range, fast fire, sprint-to-fire faster. *B16f:* reload 1.4 s with rounds left, 1.8 s from empty | MVP |
 | **Breacher** (shotgun) | primary | 8 pellets, fixed spread pattern (not random). *B16f:* 0.5 s a shell; into an empty gun the first takes 0.8 s (chambered, pump closed) | MVP |
 | **Sidewinder** (pistol) | secondary | accurate first shot. *B16f:* reload 1.1 s with rounds left, 1.4 s from empty | MVP |
-| **Longline** (sniper) | primary | one-shot head, 2-shot body, loud. *B11a:* bolt 1.3 s, 5 rounds, 3.4× scope; heard across the map (100 m). *B16f:* reload 2.4 s with rounds left, 3.0 s from empty | B11a |
+| **Longline** (sniper) | primary | one shot to the head or body kills at any range, a leg takes two (2026-12-24, the user; was one-shot head, 2-shot body), loud; scope up in 0.2 s (was 0.35). *B11a:* bolt 1.3 s, 5 rounds, 3.4× scope; heard across the map (100 m). *B16f:* reload 2.4 s with rounds left, 3.0 s from empty | B11a |
 | ~~Tracer~~ | primary | dropped 2026-12-23: it marked echoes, which were removed | n/a |
 
 - Recoil uses **fixed patterns** plus a small random spread (no heavy random deviation).
