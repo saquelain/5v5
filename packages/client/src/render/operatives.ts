@@ -10,7 +10,7 @@ export interface BodySnap {
   name: string;
   squad: number;
   alive: boolean;
-  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying?: boolean };
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying?: boolean; slide?: number; sliding?: boolean };
   /** B10c: the character it wears (a phantom: its owner's). */
   ch?: CharacterId;
 }
@@ -226,7 +226,9 @@ export class OperativeView {
         this.ops.set(p.id, op);
       }
       const m = p.move;
-      op.buf.push(tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: !!m.carrying, alive: p.alive });
+      // B16i: a teammate's full move has `slide` (seconds left), a body's pose `sliding`
+      const sl = !!m.sliding || (m.slide ?? 0) > 0;
+      op.buf.push(tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: !!m.carrying, alive: p.alive, ...(sl ? { sliding: true } : {}) });
       op.goneAt = Infinity;
       op.snap = p;
     }
@@ -450,7 +452,7 @@ export class OperativeView {
     }
     if (!rig.last || span > 1e-4) rig.last = { x: p.x, y: p.y, z: p.z, t: rt };
     const local = localVelocity(rig.vel.x, rig.vel.z, p.yaw);
-    const pick = pickClip({ ...local, up: rig.vel.y, crouched: p.crouched, alive: op.alive });
+    const pick = pickClip({ ...local, up: rig.vel.y, crouched: p.crouched, alive: op.alive, sliding: !!p.sliding });
     if (pick.clip !== rig.base) {
       for (const half of [rig.lower, rig.upper]) {
         const old = rig.base ? half.get(rig.base) : undefined;

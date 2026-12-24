@@ -243,6 +243,7 @@ export class Sfx {
       else if (ev.kind === "step") this.step(ev.quiet);
       else if (ev.kind === "land") this.land();
       else if (ev.kind === "hum") this.hum();
+      else if (ev.kind === "slide") this.slide();
       else this.magOut();
     } finally {
       this.route = null;
@@ -325,6 +326,20 @@ export class Sfx {
     const sc = this.noiseSrc(1.4 * pitch);
     sc.connect(this.filtered("bandpass", 2600 * fr, 1.2)).connect(this.env(0.12 * k, 0.004, 0.05, t + 0.02)).connect(this.out);
     sc.start(t + 0.02, Math.random() * 0.5, 0.08);
+  }
+
+  /** B16i: a slide on the ground: boots and kit scraping, loud at first, dying away over the slide's 1.2 s. */
+  slide(own = false): void {
+    if (!this.ready) return;
+    const t = this.now;
+    const k = own ? 0.45 : 1;
+    const n = this.noiseSrc(0.9);
+    const f = this.filtered("bandpass", 1400 * this.rate, 0.9);
+    f.frequency.setValueAtTime(1400 * this.rate, t);
+    f.frequency.exponentialRampToValueAtTime(380 * this.rate, t + 1.1);
+    n.connect(f).connect(this.env(0.55 * k, 0.02, 0.75, t)).connect(this.out);
+    n.start(t, Math.random() * 0.5, 1.2);
+    this.tone(70, 0.12, 0.25 * k, "sine", 0, 40); // the drop onto the ground
   }
 
   land(own = false): void {

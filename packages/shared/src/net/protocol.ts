@@ -122,6 +122,8 @@ export interface PhantomSnap {
   crouched: boolean;
   /** Replays the core on its back if its owner carried one then (a phantom can't really carry). */
   carrying: boolean;
+  /** B16i: mid-slide, as its owner was then. */
+  sliding: boolean;
   /** B10c: the look it wears (its owner's character when made), an index into CHARACTER_IDS. */
   ch: number;
 }
@@ -159,6 +161,8 @@ export interface BodySnap {
   pitch: number;
   crouched: boolean;
   carrying: boolean;
+  /** B16i: mid-slide (the body plays its slide). */
+  sliding: boolean;
   /** B10c: the look (character index, see chIndex). */
   ch: number;
 }
@@ -169,8 +173,8 @@ export const BODY_POS = 100;
 export const BODY_ANG = 10000;
 
 /** A body's pose in metres and radians. */
-export function bodyPose(b: BodySnap): { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean } {
-  return { x: b.x / BODY_POS, y: b.y / BODY_POS, z: b.z / BODY_POS, yaw: b.yaw / BODY_ANG, pitch: b.pitch / BODY_ANG, crouched: b.crouched, carrying: b.carrying };
+export function bodyPose(b: BodySnap): { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean; sliding: boolean } {
+  return { x: b.x / BODY_POS, y: b.y / BODY_POS, z: b.z / BODY_POS, yaw: b.yaw / BODY_ANG, pitch: b.pitch / BODY_ANG, crouched: b.crouched, carrying: b.carrying, sliding: b.sliding };
 }
 
 /**

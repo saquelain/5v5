@@ -1,6 +1,6 @@
 import { BTN_COMBAT, PLAYER, PRIMARIES, RECOIL_RESET_TIME, WEAPONS, type WeaponDef, type WeaponId } from "../constants.js";
 import { hash01 } from "../math/ray.js";
-import { eyeHeight, type MoveState, type PlayerInput } from "./movement.js";
+import { eyeHeight, sliding, type MoveState, type PlayerInput } from "./movement.js";
 
 /** Per-player weapon state. Part of the predicted state: the client replays it exactly like movement. */
 export interface GunState {
@@ -101,12 +101,14 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
       }
     }
   }
-  const canStartReload = g.reload === 0 && g.switchT === 0 && g.mag[i] < def.mag && g.reserve[i] > 0;
+  // B16i: sliding, the gun is down (the user's pick): no shot, no aim, no new reload (one already going goes on)
+  const slid = sliding(m);
+  const canStartReload = !slid && g.reload === 0 && g.switchT === 0 && g.mag[i] < def.mag && g.reserve[i] > 0;
   if (canStartReload && (pressed & BTN_COMBAT.RELOAD || (firePressed && g.mag[i] === 0))) g.reload = reloadTime(def, g.mag[i]!);
 
   // --- aim
   const reloadingBlocksAds = g.reload > 0 && !def.shellReload;
-  const adsTarget = input.buttons & BTN_COMBAT.ADS && g.switchT === 0 && !reloadingBlocksAds ? 1 : 0;
+  const adsTarget = input.buttons & BTN_COMBAT.ADS && g.switchT === 0 && !reloadingBlocksAds && !slid ? 1 : 0;
   const adsStep = dt / def.adsTime;
   // toward the target and stop there (fixed 2026-12-24: "else step down" also ran AT the target, so a held aim
   // flipped 1 → 0.85 → 1 every tick: the arms, spread and recoil shook with it)
@@ -114,7 +116,7 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
 
   // --- fire
   const trigger = def.auto ? fireHeld : firePressed;
-  while (trigger && g.cooldown <= EPS && g.switchT === 0 && g.reload === 0 && g.mag[i] > 0) {
+  while (trigger && !slid && g.cooldown <= EPS && g.switchT === 0 && g.reload === 0 && g.mag[i] > 0) {
     g.mag[i]--;
     g.cooldown += def.interval;
     shots.push(makeShot(g, m, input, def, playerId));

@@ -9,6 +9,7 @@ import {
   MAP_EVENT,
   MATCH,
   PHANTOM,
+  SLIDE,
   TICK_DT,
   WEAPONS,
   type BotLevel,
@@ -176,7 +177,7 @@ export function resetBrain(b: BotBrain): void {
   Object.assign(b, newBrain(level, style), { seq, stats });
 }
 
-const SOUND_RANK: Record<SoundKind, number> = { shot: 3, land: 2, step: 1, reload: 1, hum: 3 };
+const SOUND_RANK: Record<SoundKind, number> = { shot: 3, land: 2, step: 1, reload: 1, hum: 3, slide: 2 };
 /** Rank given to a hit from an unseen shooter or a scanned footstep, and to "where I last saw my target". */
 const RANK_HURT = 4;
 const RANK_LOST = 5;
@@ -532,7 +533,8 @@ export function botThink(p: SimPlayer, b: BotBrain, v: BotView): PlayerInput {
     // pop up to shoot, duck to reload and between bursts
     b.duckT = (b.duckT + TICK_DT) % (DUCK_UP + DUCK_DOWN);
     duck = gun.reload > 0 || mag === 0 || b.duckT >= DUCK_UP;
-    if (duck) buttons |= BTN.CROUCH;
+    // B16i: bots don't slide: arriving at a sprint they slow first (a slide would carry them 5 m past the cover)
+    if (duck && (m.crouched || Math.hypot(m.vx, m.vz) < SLIDE.minSpeed)) buttons |= BTN.CROUCH;
   }
 
   // ---- aim and shoot whatever is in sight (fight, or a cornered retreat)

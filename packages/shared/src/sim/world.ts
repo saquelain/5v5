@@ -42,7 +42,7 @@ import {
 import type { GameMap } from "../map/types.js";
 import { hitboxes, trace, type Target } from "./combat.js";
 import { PRACTICE_DUMMIES, type DummyDef } from "./dummies.js";
-import { newMoveState, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
+import { newMoveState, sliding, stepMovement, type MoveState, type PlayerInput } from "./movement.js";
 import { footstep, newStepTracker, type StepTracker } from "./sound.js";
 import { botThink, defaultStyle, newBrain, resetBrain, type BotBrain, type ScanMark } from "./bots/brain.js";
 import { navFor, type NavGraph } from "./bots/nav.js";
@@ -507,6 +507,7 @@ export class World implements MatchHost {
         const wasGround = p.move.onGround;
         const fallSpeed = -p.move.vy;
         const reloadBefore = p.gun.reload;
+        const slideBefore = p.move.slide;
         // B11a: T (swap primary, fresh ammo) is the practice range's alone; in a match the loadout screen picks it
         if (this.match) input.buttons &= ~BTN_COMBAT.CYCLE_PRIMARY;
         const shots = stepPlayer(p.move, p.gun, input, this.grid, p.id);
@@ -523,6 +524,8 @@ export class World implements MatchHost {
         // fall speed before this tick's gravity is a slight underestimate: fine for a threshold
         if (!silent && !wasGround && m.onGround && fallSpeed > LAND_SPEED) this.sound(p.id, "land", m.x, m.y, m.z, false, null, rec);
         if (reloadBefore === 0 && p.gun.reload > 0) this.sound(p.id, "reload", m.x, m.y, m.z, false, null, rec);
+        // B16i: a slide starting scrapes (not during Silent Run)
+        if (!silent && slideBefore === 0 && sliding(m)) this.sound(p.id, "slide", m.x, m.y, m.z, false, null, rec);
         for (const s of shots) this.sound(p.id, "shot", s.ox, s.oy, s.oz, false, s.weapon, rec, [s.dirs[0]!, s.dirs[1]!, s.dirs[2]!]);
         for (const s of shots) this.resolveShot(p, s, input.view);
         p.lastSeq = input.seq;
@@ -531,7 +534,7 @@ export class World implements MatchHost {
       // ---- history (one sample per tick), then abilities: Q replays up to and including this tick
       const m = p.move;
       if (m.onGround) Object.assign(p.lastGround, { x: m.x, y: m.y, z: m.z });
-      p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: m.carrying, sounds: p.abil.tickSounds });
+      p.abil.history.push({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: m.carrying, sliding: sliding(m), sounds: p.abil.tickSounds });
       p.abil.tickSounds = [];
       if (pressed & BTN_ABILITY.PHANTOM) {
         // B10a GHOST: Q while the Long Phantom plays peels it away from your path (free); otherwise Q spends a charge
@@ -589,7 +592,7 @@ export class World implements MatchHost {
       samples,
       i: -1, // stepPhantoms moves it to sample 0 at the start of the next tick
       alive: true,
-      move: { x: first.x, y: first.y, z: first.z, yaw: first.yaw, pitch: first.pitch, crouched: first.crouched, carrying: first.carrying },
+      move: { x: first.x, y: first.y, z: first.z, yaw: first.yaw, pitch: first.pitch, crouched: first.crouched, carrying: first.carrying, sliding: first.sliding },
     });
   }
 
@@ -617,7 +620,7 @@ export class World implements MatchHost {
         const pm = ph.peel.move;
         const before = { x: pm.x, z: pm.z };
         stepMovement(pm, { seq: ++ph.peel.seq, moveX: 0, moveZ: 1, yaw: pm.yaw, pitch: 0, buttons: 0, slot: 0 }, this.grid, TICK_DT);
-        Object.assign(ph.move, { x: pm.x, y: pm.y, z: pm.z, yaw: pm.yaw, pitch: 0, crouched: false });
+        Object.assign(ph.move, { x: pm.x, y: pm.y, z: pm.z, yaw: pm.yaw, pitch: 0, crouched: false, sliding: false });
         const step = footstep(ph.peel.steps, before, pm);
         if (step) this.sound(ph.owner, "step", pm.x, pm.y, pm.z, step === "quiet", null, null, null, true);
         this.phantoms[keep++] = ph;
@@ -625,7 +628,7 @@ export class World implements MatchHost {
       }
       const s = ph.samples[ph.i];
       if (!s) continue; // played out: gone
-      Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched, carrying: s.carrying });
+      Object.assign(ph.move, { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, crouched: s.crouched, carrying: s.carrying, sliding: s.sliding });
       for (const r of s.sounds) {
         this.sound(ph.owner, r.kind, r.x, r.y, r.z, r.quiet, r.weapon, null, null, true);
         if (r.kind === "shot" && r.dir && r.weapon) {

@@ -131,6 +131,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 72. **Chain a measurement after an edit with `&&`, never `;`.** A B14b edit script failed its own check and the build and perf run went on with the old code; two "results" were the same code. Its noise (217 vs 300 ms for one setup) also says: hold the bots and take medians of several rounds before comparing.
 73. **A "move toward a target" step needs three cases: up, down, and already there.** `target > v ? up : down` steps down at the target, and a value that settles by eye can still flip every tick. Trace a value per frame when something "vibrates"; B16h's arms showed a B2 bug because they swing a whole pose by it.
 74. **The page must never wait silently on the engine.** If the worker never starts, a click must not hide the menu; say what happened and how to fix it (reload).
+75. **Time sim actions in sim ticks, not frames.** At 2–4 fps headless, a 1.2 s slide measured from frame times came out at 2.6 s. Count it in the page per predicted tick (a test hook) and check the tick count. Wall time is for the log only.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

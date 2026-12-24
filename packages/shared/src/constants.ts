@@ -26,6 +26,25 @@ export const PLAYER = {
   maxFallSpeed: 40,
 } as const;
 
+/**
+ * B16i sprint slide: C while sprinting. The user's clip (RifleSlide, 1.20 s) suggests 5.8 → 2.5 m/s at 0.8 s
+ * → stop; our sprint is 7.0, so the same shape is scaled to start a little above it (Insurgency: a slide is slightly
+ * faster than a sprint and loses speed quickly), ending at crouch speed. You can't fire or aim while sliding (the
+ * user's pick: the clip lowers the gun); jump ends it early; another can start `cooldown` s after one ends.
+ */
+export const SLIDE = {
+  time: 1.2,
+  cooldown: 1.5,
+  /** Moving at least this fast on the ground (a sprint; a run is 5.0). */
+  minSpeed: 6.0,
+  /** Speed (m/s) at these times (s) into the slide, straight lines between. */
+  curve: [
+    [0, 7.7],
+    [0.8, 3.3],
+    [1.2, 2.3],
+  ] as readonly (readonly [number, number])[],
+} as const;
+
 /** Bit flags in PlayerInput.buttons. */
 export const BTN = {
   JUMP: 1,
@@ -285,7 +304,7 @@ export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimError
 };
 
 // ---------------------------------------------------------------- B4a sound (GDD §4.1, TECH.md tiers)
-export type SoundKind = "shot" | "step" | "land" | "reload" | "hum";
+export type SoundKind = "shot" | "step" | "land" | "reload" | "hum" | "slide";
 /** Hearing radius (m) of each sound. 2026-12-23: sounds play once (the delayed echo replays were removed). */
 export const SOUND: Record<SoundKind, number> = {
   shot: 60,
@@ -293,6 +312,7 @@ export const SOUND: Record<SoundKind, number> = {
   land: 15,
   reload: 8,
   hum: 22, // a carried core, every MATCH.humEvery s
+  slide: 15, // B16i: a slide starting (as loud as a landing)
 };
 /** Walking (Z) and crouching: a 4 m step. */
 export const QUIET_STEP_RADIUS = 4;

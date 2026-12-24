@@ -22,7 +22,8 @@ export function animFile(dir: GunPack["dir"]): AnimFile {
 export type ArmClip =
   | "Idle" | "Aim" | "Walk" | "AimWalk" | "Run" | "Sprint" | "IdleEmpty" | "AimEmpty"
   | "Fire" | "AimFire" | "FireLast" | "AimFireLast" | "FireLoop" | "AimFireLoop" | "DryFire" | "AimDryFire" | "Reload" | "ReloadEmpty"
-  | "LoadShell" | "LoadShellOpen" | "ReloadStart" | "ReloadEnd" | "ReloadStartOpen" | "PumpClose" | "Draw" | "Jump" | "Land";
+  | "LoadShell" | "LoadShellOpen" | "ReloadStart" | "ReloadEnd" | "ReloadStartOpen" | "PumpClose" | "Draw" | "Jump" | "Land"
+  | "Slide";
 
 /** The gun clip an arm clip starts, and how far into the arm clip (s, at speed 1). README: "+0.30" etc. */
 export function gunPart(c: ArmClip): { clip: GunClip; delay: number } | null {

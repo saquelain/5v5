@@ -256,6 +256,9 @@ export class Viewmodel {
   private flameRoll = 0;
   private readonly armsTint: number;
   private wasOnGround = true;
+  /** B16i: sliding last frame, and the eased amount (the gun alone dips and rolls by it). */
+  private wasSliding = false;
+  private slideK = 0;
   /** B16h: your character (whose arms you wear), set each frame by main. */
   character: CharacterId = "operative";
   private arms: Arms | null = null;
@@ -656,7 +659,7 @@ export class Viewmodel {
     return out.copy(this.current.muzzle).applyMatrix4(this.current.group.matrixWorld);
   }
 
-  update(dt: number, gun: GunState, opts: { lookDX: number; lookDY: number; speed: number; sprinting: boolean; onGround: boolean; bob: number }): void {
+  update(dt: number, gun: GunState, opts: { lookDX: number; lookDY: number; speed: number; sprinting: boolean; onGround: boolean; bob: number; sliding?: boolean }): void {
     for (const g of gun.loadout) this.need(g); // B16f: load the guns in your hands' loadout
     const id = gun.loadout[gun.slot];
     const model = this.models.get(id)!;
@@ -684,12 +687,16 @@ export class Viewmodel {
         } else armed.release();
       }
       // a jump and a landing, unless the hands are busy (a shot, a reload, a draw)
-      const free = !armed.now.move || armed.now.move === "Jump" || armed.now.move === "Land";
-      if (free && this.wasOnGround && !opts.onGround) armed.play(["Jump"], 1, true);
+      const free = !armed.now.move || armed.now.move === "Jump" || armed.now.move === "Land" || armed.now.move === "Slide";
+      // B16i: a slide lowers the gun (the sim holds fire for its 1.2 s, the clip's own length); a reload keeps the hands
+      if (opts.sliding && !this.wasSliding && gun.reload === 0) armed.play(["Slide"], 1);
+      else if (free && this.wasOnGround && !opts.onGround) armed.play(["Jump"], 1, true);
       else if (opts.onGround && !this.wasOnGround && armed.now.move === "Jump") armed.play(["Land"], 1);
       armed.update(dt, armLoop({ speed: opts.speed, sprinting: opts.sprinting, pumpBack: id === "breacher" && gun.mag[gun.slot] === 0 }), ads);
     }
     this.wasOnGround = opts.onGround;
+    this.wasSliding = !!opts.sliding;
+    this.slideK += ((opts.sliding ? 1 : 0) - this.slideK) * Math.min(1, dt * 10);
     // B16e: the clips and their timed cues
     if (model.rig) {
       // a reload that ended or was cut short by the authority (ammo in, or a correction): stop holding its pose
@@ -753,11 +760,11 @@ export class Viewmodel {
     }
     const bobAmt = (1 - ads * 0.85) * Math.min(1, opts.speed / 5);
     pos.x += this.swayX * (1 - ads * 0.7) + Math.cos(opts.bob) * 0.006 * bobAmt;
-    pos.y += this.swayY * (1 - ads * 0.7) - raise * 0.25 - reloadDip * 0.08 + Math.abs(Math.sin(opts.bob)) * 0.008 * bobAmt - this.sprint * 0.04;
+    pos.y += this.swayY * (1 - ads * 0.7) - raise * 0.25 - reloadDip * 0.08 + Math.abs(Math.sin(opts.bob)) * 0.008 * bobAmt - this.sprint * 0.04 - this.slideK * 0.07;
     pos.z += this.kick * 0.06;
 
     this.rig.position.copy(pos);
-    this.rig.rotation.set(this.kick * 0.5 - raise * 0.6 - reloadDip * 0.5 - this.sprint * 0.25, this.sprint * 0.6, reloadDip * 0.4 + this.sprint * 0.2);
+    this.rig.rotation.set(this.kick * 0.5 - raise * 0.6 - reloadDip * 0.5 - this.sprint * 0.25, this.sprint * 0.6, reloadDip * 0.4 + this.sprint * 0.2 + this.slideK * 0.5);
     this.rig.updateMatrixWorld(true);
   }
 

@@ -63,7 +63,7 @@ export class LocalPlayer {
     const s = g.slot;
     const fx: TickFx = {
       shots,
-      dry: (buttons & 16) !== 0 && (before.prevButtons & 16) === 0 && before.mag[before.slot] === 0,
+      dry: (buttons & 16) !== 0 && (before.prevButtons & 16) === 0 && before.mag[before.slot] === 0 && this.move.slide === 0, // B16i: the gun is down mid-slide
       reloadStart: before.reload === 0 && g.reload > 0 && before.slot === s,
       ammoIn: before.slot === s && g.mag[s] > before.mag[s] && shots.length === 0,
       switched: before.slot !== s || before.loadout[0] !== g.loadout[0],

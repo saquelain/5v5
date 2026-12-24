@@ -127,7 +127,7 @@ function drive(w: World, p: SimPlayer, buttons = 0, moveZ = 0): void {
   w.step();
 }
 
-const BODY_FIELDS = "alive,carrying,ch,crouched,k,pitch,squad,x,y,yaw,z";
+const BODY_FIELDS = "alive,carrying,ch,crouched,k,pitch,sliding,squad,x,y,yaw,z"; // B16i: sliding
 
 describe("anonymous enemy bodies (B7b)", () => {
   it("enemies have no position in the roster; they come as keyed bodies, sorted, stable, all alike", () => {

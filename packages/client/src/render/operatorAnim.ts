@@ -9,7 +9,8 @@ import type { CharacterId } from "@echo/shared";
 
 export type OperatorClip =
   | "RifleIdle" | "RifleWalk" | "RifleWalkBack" | "RifleWalkLeft" | "RifleWalkRight" | "RifleRun" | "RifleSprint"
-  | "RifleCrouch" | "RifleCrouchWalk" | "RifleCrouchLeft" | "RifleCrouchRight" | "RifleJump" | "RifleFire" | "RifleReload" | "Death";
+  | "RifleCrouch" | "RifleCrouchWalk" | "RifleCrouchLeft" | "RifleCrouchRight" | "RifleJump" | "RifleFire" | "RifleReload" | "Death"
+  | "RifleSlide";
 
 /** m/s each moving clip was made for (the pack README; the rifle clips share the pistol column's speeds). */
 export const CLIP_SPEED: Partial<Record<OperatorClip, number>> = {
@@ -18,7 +19,7 @@ export const CLIP_SPEED: Partial<Record<OperatorClip, number>> = {
 };
 
 /** Clips that play once and hold their last frame; the rest loop. */
-export const ONCE: ReadonlySet<OperatorClip> = new Set(["RifleJump", "RifleFire", "RifleReload", "Death"]);
+export const ONCE: ReadonlySet<OperatorClip> = new Set(["RifleJump", "RifleFire", "RifleReload", "Death", "RifleSlide"]);
 
 /** Below this a body stands (m/s): interpolation and snapshot jitter make a still body creep a little. */
 export const STILL = 0.35;
@@ -39,6 +40,8 @@ export interface Motion {
   up: number;
   crouched: boolean;
   alive: boolean;
+  /** B16i: the sim says it is sliding (the clip is played as made: 1.2 s, the sim's own slide time). */
+  sliding?: boolean;
 }
 
 /** The body's velocity in its own frame. Yaw as the game has it: 0 faces -Z, the view turns left as yaw grows. */
@@ -51,6 +54,7 @@ export function localVelocity(vx: number, vz: number, yaw: number): { forward: n
 /** The clip for a motion, and its playback rate (1 = as made). */
 export function pickClip(m: Motion): { clip: OperatorClip; rate: number } {
   if (!m.alive) return { clip: "Death", rate: 1 };
+  if (m.sliding) return { clip: "RifleSlide", rate: 1 };
   if (!m.crouched && Math.abs(m.up) > AIR) return { clip: "RifleJump", rate: 1 };
   const speed = Math.hypot(m.forward, m.right);
   if (speed < STILL) return { clip: m.crouched ? "RifleCrouch" : "RifleIdle", rate: 1 };

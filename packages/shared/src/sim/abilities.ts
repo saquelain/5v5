@@ -21,6 +21,8 @@ export interface PoseSample {
   pitch: number;
   crouched: boolean;
   carrying: boolean;
+  /** B16i: mid-slide (a phantom replays the slide too). */
+  sliding: boolean;
   sounds: RecordedSound[];
 }
 
@@ -169,5 +171,5 @@ export interface Phantom {
    */
   peel?: { move: import("./movement.js").MoveState; steps: import("./sound.js").StepTracker; seq: number };
   alive: true;
-  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean };
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean; sliding: boolean };
 }

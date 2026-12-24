@@ -712,7 +712,7 @@ transport.onMessage((msg: ServerMsg) => {
         name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
         squad: ph.squad,
         alive: true,
-        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying },
+        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying, sliding: ph.sliding },
         ch: chOf(ph.ch),
       })),
     ];
@@ -1059,6 +1059,11 @@ function playShot(s: Shot): void {
 let acc = 0;
 let last = performance.now();
 let eye = PLAYER.eyeStand;
+/** B16i: the view's roll during a slide (radians, ~3°), eased; and the slide edge for its sound. */
+const SLIDE_ROLL = 0.05;
+let slideRoll = 0;
+let wasSliding = false;
+const slideLog = { cur: 0, done: [] as { ticks: number; cut: boolean }[] };
 let bobPhase = 0;
 let fpsAvg = 60;
 let frameMsAvg = 16;
@@ -1097,7 +1102,14 @@ function frame(now: number): void {
     // B8a: what the others look like on this screen now (never past the newest snapshot: that is drawn when the
     // buffer runs dry), so the server judges the shot against it
     const view = Math.min(renderTick(now), lastServerTick);
+    const slideWas = me.move.slide;
     const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() & tMask : 0, input.slot, view);
+    // test hook (B16i): each predicted slide, in ticks, and whether something (a jump) cut it short
+    if (me.move.slide > 0) slideLog.cur++;
+    else if (slideWas > 0) {
+      slideLog.done.push({ ticks: slideLog.cur + 1, cut: slideWas > TICK_DT + 1e-6 });
+      slideLog.cur = 0;
+    }
     transport.send({ t: "input", input: cmd });
     for (const s of tfx.shots) playShot(s);
     // B16e: an animated gun plays its own dry fire and reload, sounds included (viewmodel cues)
@@ -1137,8 +1149,13 @@ function frame(now: number): void {
   const bob = s.onGround ? Math.sin(bobPhase * 2) * 0.025 * Math.min(1, speed / PLAYER.speedRun) * (1 - ads * 0.8) : 0;
   const recoilP = gun && pg ? pg.recoilP + (gun.recoilP - pg.recoilP) * a : 0;
   const recoilY = gun && pg ? pg.recoilY + (gun.recoilY - pg.recoilY) * a : 0;
+  // B16i: a slide tilts the view a little (eased in and out; the crouch eye already takes it low)
+  const sliding = s.slide > 0;
+  slideRoll += ((sliding ? SLIDE_ROLL : 0) - slideRoll) * Math.min(1, dt * 8);
+  if (sliding && !wasSliding && me) sfx.slide(true);
+  wasSliding = sliding;
   camera.position.set(x, y + eye + bob, z);
-  camera.rotation.set(input.pitch + recoilP, input.yaw - recoilY, 0);
+  camera.rotation.set(input.pitch + recoilP, input.yaw - recoilY, slideRoll);
   const dead = !!mySnap && !mySnap.alive;
   let spectating = "";
   if (dead && mySnap) {
@@ -1209,7 +1226,7 @@ function frame(now: number): void {
 
   if (mySnap) hud.setHealth(mySnap.own.hp, mySnap.protected);
   if (gun && !dead) {
-    viewmodel.update(dt, gun, { lookDX: input.lookDX, lookDY: input.lookDY, speed, sprinting, onGround: s.onGround, bob: bobPhase });
+    viewmodel.update(dt, gun, { lookDX: input.lookDX, lookDY: input.lookDY, speed, sprinting, onGround: s.onGround, bob: bobPhase, sliding: s.slide > 0 });
     const spread = currentSpread(gun, s);
     const gapPx = (Math.tan(spread) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (window.innerHeight / 2);
     hud.setCrosshair(gapPx, gun.ads > 0.8 && def.pellets === 1);
@@ -1650,7 +1667,8 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
       return t;
     },
   }),
-  camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
+  slides: () => structuredClone(slideLog.done),
+  camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, roll: camera.rotation.z, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {
     peek = { x, y, z, yaw, pitch };

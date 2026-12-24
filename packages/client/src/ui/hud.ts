@@ -580,7 +580,7 @@ function keysHtml(label: (a: Action) => string): string {
   const wasd = move.every((m) => m === "") ? "WASD" : move.map((m, i) => m || "WASD"[i]).join("");
   return `
           <div class="kh">MOVE</div>
-          ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
+          ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch · sprinting: slide")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
           <div class="kh">FIGHT</div>
           ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary (range)")}${key(k("interact", "E"), "take core")}
           <div class="kh echo">ABILITIES</div>

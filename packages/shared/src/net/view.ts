@@ -117,7 +117,7 @@ function hears(ears: { x: number; y: number; z: number }[], e: SoundEvent): bool
 }
 
 /** A pose, quantized for the wire (B7b): cm and 1/10000 rad integers, yaw in [0, 2π). */
-function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean }, character: CharacterId): BodySnap {
+function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean; slide?: number; sliding?: boolean }, character: CharacterId): BodySnap {
   const TAU = Math.PI * 2;
   const yaw = ((m.yaw % TAU) + TAU) % TAU;
   return {
@@ -131,6 +131,7 @@ function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: n
     pitch: Math.round(m.pitch * BODY_ANG),
     crouched: m.crouched,
     carrying: m.carrying,
+    sliding: m.sliding ?? (m.slide ?? 0) > 0, // B16i: a player's MoveState has `slide`, a phantom's pose `sliding`
     ch: chIndex(character),
   };
 }

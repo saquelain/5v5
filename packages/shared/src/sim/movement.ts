@@ -1,4 +1,4 @@
-import { ADS_MOVE_MULT, BTN, BTN_COMBAT, MATCH, PLAYER } from "../constants.js";
+import { ADS_MOVE_MULT, BTN, BTN_COMBAT, MATCH, PLAYER, SLIDE } from "../constants.js";
 import type { AABB, BoxGrid } from "../math/aabb.js";
 
 /** Everything the movement step reads or writes. Must fully describe the player, so prediction can replay it. */
@@ -15,6 +15,11 @@ export interface MoveState {
   crouched: boolean;
   /** Carrying a core (B6a): 85 % speed, no sprint. Set by the authority, part of the predicted state. */
   carrying: boolean;
+  /** B16i: seconds of slide left (0: not sliding), the slide's direction (unit, x/z), and its cooldown left. */
+  slide: number;
+  slideX: number;
+  slideZ: number;
+  slideCd: number;
 }
 
 export interface PlayerInput {
@@ -36,7 +41,24 @@ export interface PlayerInput {
 }
 
 export function newMoveState(x: number, y: number, z: number, yaw = 0): MoveState {
-  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false, carrying: false };
+  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false, carrying: false, slide: 0, slideX: 0, slideZ: 0, slideCd: 0 };
+}
+
+/** B16i: the slide's speed `t` s into it (SLIDE.curve, straight lines between its points). */
+export function slideSpeed(t: number): number {
+  const c = SLIDE.curve;
+  if (t <= c[0]![0]) return c[0]![1];
+  for (let i = 1; i < c.length; i++) {
+    const [t1, v1] = c[i]!;
+    const [t0, v0] = c[i - 1]!;
+    if (t <= t1) return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  }
+  return c[c.length - 1]![1];
+}
+
+/** B16i: sliding now (the gun can't fire or aim; others see the slide). */
+export function sliding(s: Pick<MoveState, "slide">): boolean {
+  return s.slide > 0;
 }
 
 export function playerHeight(s: Pick<MoveState, "crouched">): number {
@@ -85,9 +107,22 @@ export function stepMovement(s: MoveState, input: PlayerInput, grid: BoxGrid, dt
   s.yaw = input.yaw;
   s.pitch = clampAbs(input.pitch, Math.PI / 2 - 0.01);
 
-  // --- crouch (stand up only if there's room)
+  // --- B16i slide: crouch pressed (you were standing) while sprinting on the ground, off cooldown
   const wantCrouch = (input.buttons & BTN.CROUCH) !== 0;
-  if (wantCrouch) s.crouched = true;
+  s.slideCd = Math.max(0, s.slideCd - dt);
+  if (s.slide === 0 && s.slideCd === 0 && wantCrouch && !s.crouched && s.onGround && !s.carrying) {
+    const v = Math.hypot(s.vx, s.vz);
+    if (v >= SLIDE.minSpeed) {
+      s.slide = SLIDE.time;
+      s.slideX = s.vx / v;
+      s.slideZ = s.vz / v;
+    }
+  }
+  // jump ends it early (the jump below still happens); so does leaving the ground
+  if (s.slide > 0 && (!s.onGround || input.buttons & BTN.JUMP)) endSlide(s);
+
+  // --- crouch (stand up only if there's room); a slide keeps you low
+  if (wantCrouch || s.slide > 0) s.crouched = true;
   else if (s.crouched && !grid.anyOverlap(bodyBox(s.x, s.y, s.z, PLAYER.heightStand))) s.crouched = false;
 
   // --- wish direction (yaw 0 looks toward -z)
@@ -106,20 +141,28 @@ export function stepMovement(s: MoveState, input: PlayerInput, grid: BoxGrid, dt
   const tvx = wishX * speed;
   const tvz = wishZ * speed;
 
-  // --- horizontal acceleration toward target velocity
+  // --- horizontal acceleration toward target velocity (a slide sets its own: straight on, by its curve)
   const hasInput = len > 0.01;
-  const accel = s.onGround ? (hasInput ? PLAYER.groundAccel : PLAYER.groundDecel) : PLAYER.airAccel;
-  const dvx = tvx - s.vx;
-  const dvz = tvz - s.vz;
-  const dvLen = Math.hypot(dvx, dvz);
-  const maxDv = accel * dt;
-  if (s.onGround || hasInput) {
-    if (dvLen <= maxDv) {
-      s.vx = tvx;
-      s.vz = tvz;
-    } else {
-      s.vx += (dvx / dvLen) * maxDv;
-      s.vz += (dvz / dvLen) * maxDv;
+  if (s.slide > 0) {
+    const v = slideSpeed(SLIDE.time - s.slide);
+    s.vx = s.slideX * v;
+    s.vz = s.slideZ * v;
+    s.slide = Math.max(0, s.slide - dt);
+    if (s.slide === 0) endSlide(s);
+  } else {
+    const accel = s.onGround ? (hasInput ? PLAYER.groundAccel : PLAYER.groundDecel) : PLAYER.airAccel;
+    const dvx = tvx - s.vx;
+    const dvz = tvz - s.vz;
+    const dvLen = Math.hypot(dvx, dvz);
+    const maxDv = accel * dt;
+    if (s.onGround || hasInput) {
+      if (dvLen <= maxDv) {
+        s.vx = tvx;
+        s.vz = tvz;
+      } else {
+        s.vx += (dvx / dvLen) * maxDv;
+        s.vz += (dvz / dvLen) * maxDv;
+      }
     }
   }
 
@@ -166,6 +209,12 @@ export function stepMovement(s: MoveState, input: PlayerInput, grid: BoxGrid, dt
     s.onGround = true;
     s.vy = 0;
   }
+}
+
+/** B16i: the slide is over (its time, a jump, or off the ground): the cooldown starts. */
+function endSlide(s: MoveState): void {
+  s.slide = 0;
+  s.slideCd = SLIDE.cooldown;
 }
 
 function moveAxis(s: MoveState, grid: BoxGrid, axis: "x" | "y" | "z", d: number, canStep: boolean): void {

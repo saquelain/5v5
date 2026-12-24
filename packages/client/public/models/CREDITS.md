@@ -21,6 +21,8 @@ Every model here except the five gun packs, the operator pack, the three charact
 
 *B16g:* `operator-tan.glb`, `ghost.glb`, `wraith.glb` and `spectre.glb` no longer carry the body clips they share with `operator-blue.glb` (the game takes those from it); each keeps only its own tracks.
 
+*B16i:* the user's updated packs add a sprint slide: `RifleSlide` (1.2 s) in every body file, kept as the 16th clip, and `Slide` (1.2 s) in each `anim-*.glb`. Compressed as before; every other clip and the arms are unchanged.
+
 ## The first-person arms pack (B16h)
 `arms-operator-blue.glb`, `arms-ghost.glb`, `arms-spectre.glb`, `arms-wraith.glb` and `anim-ar.glb`, `anim-smg.glb`, `anim-sniper.glb`, `anim-shotgun.glb`, `anim-pistol.glb` come from the "FIRST-PERSON ARMS" pack the user supplied. Its README: "Gloves, sleeves and pictures come from the five characters made for you earlier; nothing is copied from an existing game. The body under them starts from the free human model of the MakeHuman community (CC0). All animations were made for these arms. No Mixamo clip is in these files; only the bone names follow Mixamo. Free to use and change in your games, also in games that earn money." **Changed by us:** textures WebP 512 px, meshes and clips meshopt-compressed, clips resampled, `Inspect` left out; in the game the arms' colour is turned down to suit the first-person lights. The pack's `arms-operator-tan.glb` is not used (you are always in your own squad).
 

@@ -59,6 +59,8 @@ export interface InterpPose {
   crouched: boolean;
   carrying: boolean;
   alive: boolean;
+  /** B16i: mid-slide (switches at the sample's tick, like `crouched`). */
+  sliding?: boolean;
 }
 
 function lerpAngle(a: number, b: number, k: number): number {
@@ -140,6 +142,7 @@ export class InterpBuffer {
       crouched: A.crouched,
       carrying: A.carrying,
       alive: A.alive,
+      ...(A.sliding ? { sliding: true } : {}),
     };
   }
 }
