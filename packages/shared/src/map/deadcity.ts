@@ -1,6 +1,6 @@
 import { aabb } from "../math/aabb.js";
 import { placeConsoles } from "./consoles.js";
-import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, Material, Zone } from "./types.js";
+import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, MapProp, Material, PropModel, Zone } from "./types.js";
 
 /*
   DEAD CITY — greybox (B14a). An original, abandoned, sun-baked desert town (the user's pick, 2026-12-23).
@@ -40,9 +40,15 @@ const terminals: MapPoint[] = [];
 const lights: MapLight[] = [];
 const doors: MapDoor[] = [];
 
-function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Material, list: MapBox[] = boxes): void {
-  list.push({ ...aabb(Math.min(x0, x1), y0, Math.min(z0, z1), Math.max(x0, x1), y1, Math.max(z0, z1)), mat });
+/** B14b `look`: render only: the prop this box is drawn as, or the prop that already shows this decor box. */
+type Look = { prop?: MapProp; partOf?: PropModel };
+function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Material, list: MapBox[] = boxes, look?: Look): void {
+  list.push({ ...aabb(Math.min(x0, x1), y0, Math.min(z0, z1), Math.max(x0, x1), y1, Math.max(z0, z1)), mat, ...look });
 }
+
+/** B14b: a prop, as written in the north frame (yaw 0 = its front looks north, along -z). */
+const prop = (model: PropModel, yaw = 0, more?: Omit<MapProp, "model" | "yaw">): Look => ({ prop: { model, yaw, ...more } });
+const partOf = (model: PropModel): Look => ({ partOf: model });
 
 /** Rotate (x,z) by k quarter turns: (x,z) -> (-z,x). N -> E -> S -> W. */
 function rot(k: number, x: number, z: number): [number, number] {
@@ -52,10 +58,12 @@ function rot(k: number, x: number, z: number): [number, number] {
   return [a, b];
 }
 
-function rbox(k: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Material, list = boxes): void {
+function rbox(k: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, mat: Material, list = boxes, look?: Look): void {
   const [ax, az] = rot(k, x0, z0);
   const [bx, bz] = rot(k, x1, z1);
-  box(ax, y0, az, bx, y1, bz, mat, list);
+  // a quarter turn of the frame turns a prop the other way about Y (rot takes +z to -x: a yaw of -π/2)
+  const turned = look?.prop ? { ...look, prop: { ...look.prop, yaw: look.prop.yaw - (k * Math.PI) / 2 } } : look;
+  box(ax, y0, az, bx, y1, bz, mat, list, turned);
 }
 
 function rpoint(k: number, x: number, y: number, z: number, name?: string, yaw = 0): MapPoint {
@@ -179,8 +187,8 @@ for (let k = 0; k < 4; k++) {
   rstairs(k, "x", 24, 13, -21, -18, 0, ROOF); // 11 steps of 0.36 m; the top one sits against the wall
   // roof cover: a stair hut and a water tank
   rbox(k, -8, ROOF, -27, -4, ROOF + 2.4, -24, "concrete");
-  rbox(k, 8, ROOF, -21.6, 10.4, ROOF + 1.8, -19.2, "metal");
-  rbox(k, 1, ROOF, -20, 2.2, ROOF + 1.1, -18.8, "crate");
+  rbox(k, 8, ROOF, -21.6, 10.4, ROOF + 1.8, -19.2, "metal", boxes, prop("prop-watertank"));
+  rbox(k, 1, ROOF, -20, 2.2, ROOF + 1.1, -18.8, "crate", boxes, prop("prop-crate"));
   // an awning over the front doors (decor: walk-under, no collision)
   rbox(k, -10, 3.1, -17.6, 7, 3.25, -16.2, "crate", decor);
   // one lamp inside
@@ -193,35 +201,36 @@ for (let k = 0; k < 4; k++) {
   zones.push(rzone(k, ALLEYS[k]!, -13, -OUTER, 13, -32, -1, WALL_TOP + 1));
 
   // ---- the back alley: a cart and crates
-  rbox(k, -5, 0, -36.6, -2.6, 1.3, -35.2, "crate");
-  rbox(k, 7, 0, -37.6, 8.2, 1.2, -36.4, "crate");
-  rbox(k, 8.2, 0, -37.6, 9.4, 2.4, -36.4, "crate");
+  rbox(k, -5, 0, -36.6, -2.6, 1.3, -35.2, "crate", boxes, prop("prop-handcart", Math.PI)); // handles toward the courtyard
+  rbox(k, 7, 0, -37.6, 8.2, 1.2, -36.4, "crate", boxes, prop("prop-barrels"));
+  rbox(k, 8.2, 0, -37.6, 9.4, 2.4, -36.4, "crate", boxes, prop("prop-crate", Math.PI / 2, { stack: 2 }));
 
   // ---- the courtyard (north-frame x < -13, z < -13): the squad's spawn
-  rbox(k, -25, 0, -25, -23, 0.9, -23, "concrete"); // a stone well (low cover)
-  rbox(k, -33, 0, -20, -30, 1.1, -19.4, "wall"); // low wall
-  rbox(k, -20, 0, -33, -19.4, 1.1, -30, "wall");
-  rbox(k, -17.6, 0, -18.8, -16.4, 1.2, -17.6, "crate");
-  rbox(k, -29, 0, -35.5, -27.8, 2.4, -34.3, "crate");
-  rbox(k, -27.3, 0, -17.3, -26.7, 5.5, -16.7, "crate"); // a palm trunk (clear of the next courtyard's roof stair)
-  rbox(k, -29, 5.3, -19, -25, 5.5, -15, "accent", decor); // its fronds (placeholder)
+  rbox(k, -25, 0, -25, -23, 0.9, -23, "concrete", boxes, prop("prop-well")); // a stone well (low cover)
+  rbox(k, -33, 0, -20, -30, 1.1, -19.4, "wall", boxes, prop("prop-sandbags")); // low wall: sandbags, facing the spawn
+  rbox(k, -20, 0, -33, -19.4, 1.1, -30, "wall", boxes, prop("prop-sandbags", Math.PI / 2));
+  rbox(k, -17.6, 0, -18.8, -16.4, 1.2, -17.6, "crate", boxes, prop("prop-barrels", Math.PI));
+  rbox(k, -29, 0, -35.5, -27.8, 2.4, -34.3, "crate", boxes, prop("prop-crate", 0, { stack: 2 }));
+  rbox(k, -27.3, 0, -17.3, -26.7, 5.5, -16.7, "crate", boxes, prop("prop-palm", 0, { fit: false })); // a palm trunk (clear of the next courtyard's roof stair)
+  rbox(k, -29, 5.3, -19, -25, 5.5, -15, "accent", decor, partOf("prop-palm")); // its fronds (placeholder)
   // B14a: 40% of the fights were in the courtyards (25 m squares with 1 m cover): a wagon and a crate stack
   // (2.4 m, mirrored on the courtyard's diagonal) screen the spawn from the gate, the doors and the alleys
-  rbox(k, -24, 0, -30, -21, 2.4, -28.5, "crate"); // the wagon
-  rbox(k, -30, 0, -24, -28.5, 2.4, -21, "crate"); // the crate stack
+  rbox(k, -24, 0, -30, -21, 2.4, -28.5, "crate", boxes, prop("prop-wagon")); // the wagon
+  rbox(k, -30, 0, -24, -28.5, 2.4, -21, "crate", boxes, prop("prop-crates-tall")); // the crate stack
   spawns.push([rpoint(k, -30, 0, -28.5, undefined, (-3 * Math.PI) / 4), rpoint(k, -28.5, 0, -30, undefined, (-3 * Math.PI) / 4)]);
   zones.push(rzone(k, COURTS[k]!, -OUTER, -OUTER, -13, -13, -1, WALL_TOP + 1));
 
   // ---- the Market Ring in front of the building: stalls (low cover) under awnings
-  rbox(k, -11, 0, -13.4, -8.6, 1.0, -12.6, "crate");
-  rbox(k, 8.6, 0, -13.4, 11, 1.0, -12.6, "crate");
-  rbox(k, -11.2, 2.4, -14, -8.4, 2.55, -12, "crate", decor);
-  rbox(k, 8.4, 2.4, -14, 11.2, 2.55, -12, "crate", decor);
+  // (the stalls face the plaza: their fronts look south in the north frame)
+  rbox(k, -11, 0, -13.4, -8.6, 1.0, -12.6, "crate", boxes, prop("prop-stall", Math.PI, { fit: false }));
+  rbox(k, 8.6, 0, -13.4, 11, 1.0, -12.6, "crate", boxes, prop("prop-stall", Math.PI, { fit: false }));
+  rbox(k, -11.2, 2.4, -14, -8.4, 2.55, -12, "crate", decor, partOf("prop-stall"));
+  rbox(k, 8.4, 2.4, -14, 11.2, 2.55, -12, "crate", decor, partOf("prop-stall"));
   // B14a: sightline breakers. Bots measured 48% of their time in a fight here (31% on the Blacksite) and barely
   // carried: a kiosk splits each 32 m ring lane (1 m to pass either side), a crate stack stands in each plaza quarter
-  rbox(k, -2, 0, -15, 2, 2.6, -11, "wall"); // the kiosk
-  rbox(k, -2.3, 2.6, -15.3, 2.3, 2.75, -10.7, "accent", decor); // its awning
-  rbox(k, -7, 0, -5, -5, 2.2, -3, "crate"); // the plaza crate stack
+  rbox(k, -2, 0, -15, 2, 2.6, -11, "wall", boxes, prop("prop-kiosk", Math.PI, { fit: false })); // the kiosk (its door at the back)
+  rbox(k, -2.3, 2.6, -15.3, 2.3, 2.75, -10.7, "accent", decor, partOf("prop-kiosk")); // its awning
+  rbox(k, -7, 0, -5, -5, 2.2, -3, "crate", boxes, prop("prop-crates-plaza")); // the plaza crate stack
 
   // ---- a stairwell down to the Cisterns (hole x 0..8 × z -10..-8 in the plaza slab), rising to the plaza at +x
   rstairs(k, "x", 0, 8, -10, -8, CIS, 0, "concrete"); // 8 steps of 0.425 m
@@ -235,10 +244,11 @@ for (let k = 0; k < 4; k++) {
 
 // ---- building interiors (each its own identity)
 // N Covered Bazaar: two rows of stall counters
-box(-10, 0, -22.5, -4, 1.0, -21.5, "crate");
-box(4, 0, -22.5, 10, 1.0, -21.5, "crate");
-box(-10, 0, -27.5, -4, 1.0, -26.5, "crate");
-box(4, 0, -27.5, 10, 1.0, -26.5, "crate");
+// (the two rows face each other across the aisle)
+box(-10, 0, -22.5, -4, 1.0, -21.5, "crate", boxes, prop("prop-counter-long"));
+box(4, 0, -22.5, 10, 1.0, -21.5, "crate", boxes, prop("prop-counter-long"));
+box(-10, 0, -27.5, -4, 1.0, -26.5, "crate", boxes, prop("prop-counter-long", Math.PI));
+box(4, 0, -27.5, 10, 1.0, -26.5, "crate", boxes, prop("prop-counter-long", Math.PI));
 // E Old Hotel (x 16..32, z -13..13): a reception desk and pillars
 box(21, 0, -6, 22, 1.1, 2, "wall");
 for (const [x, z] of [[19, -9], [19, 9], [28, -9], [28, 9]] as const) box(x - 0.5, 0, z - 0.5, x + 0.5, ROOF - SLAB, z + 0.5, "concrete");

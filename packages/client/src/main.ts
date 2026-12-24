@@ -63,6 +63,7 @@ import { Input } from "./input/input";
 import { LocalTransport, ReconnectingSocket, type Transport } from "./net/transport";
 import { DummyView, WorldFx } from "./render/fx";
 import { buildMapMeshes, type Quality } from "./render/mapMesh";
+import { PropView } from "./render/props";
 import { Atmosphere, SUN_DIR } from "./render/atmosphere";
 import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
@@ -163,6 +164,9 @@ for (const l of map.lights.slice(0, 6)) {
 }
 const mapMeshes = buildMapMeshes(map);
 scene.add(mapMeshes.group);
+// B14b: the user's props in place of their boxes (DEAD CITY), each once its model is in
+const propView = map.boxes.some((b) => b.prop) ? new PropView(map, (m) => mapMeshes.hideProp(m)) : null;
+if (propView) scene.add(propView.group);
 /**
  * B16a lighting. "High": a dark night facility (GDD §13): little ambient, pools of lamp light with real falloff,
  * a cool moon over the yards, a dim reflection environment for floors and steel. "Low": the original values.
@@ -227,6 +231,7 @@ function applyLook(q: Quality): void {
   fog.far = L.fogFar;
   scene.environment = q === "high" ? (environment ??= makeEnvironment()) : null;
   mapMeshes.setQuality(q);
+  propView?.setQuality(q); // B14b
   if (q === "high") atmosphere ??= new Atmosphere(map, scene, daylight); // its point size is set by the callers (they know the camera)
   if (atmosphere) atmosphere.group.visible = q === "high";
   // post-processing tone-maps "high" itself; "low" keeps the renderer's
@@ -1511,7 +1516,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   },
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
   /** B16d: the user's models: asked for, loaded, failed, and which guns and objectives now draw them. */
-  models: () => ({ ...modelStats, realGuns: viewmodel.realGuns, terminals: objectiveView.terminalModels, cores: objectiveView.coreModels, coresShown: objectiveView.coresShown, doors: eventView.doorModels }),
+  models: () => ({ ...modelStats, props: propView ? { drawn: [...propView.drawn], copies: propView.copies, boxesHidden: mapMeshes.stats.propsHidden } : null, realGuns: viewmodel.realGuns, terminals: objectiveView.terminalModels, cores: objectiveView.coreModels, coresShown: objectiveView.coresShown, doors: eventView.doorModels }),
   /** B11a: the loadout pick, the gun you hold, the scope. */
   weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, scopeImage: hud.scopeImage, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
   /** B10a: the pick, and the kit the sim says you have now. */

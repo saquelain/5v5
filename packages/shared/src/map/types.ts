@@ -5,6 +5,28 @@ export type Material = "floor" | "wall" | "concrete" | "metal" | "grate" | "acce
 
 export interface MapBox extends AABB {
   mat: Material;
+  /** B14b: render only (the sim ignores it): the client draws this box as one of the user's props. */
+  prop?: MapProp;
+  /** B14b: render only: a decor box the named prop's model already shows (an awning, a palm's crown). */
+  partOf?: PropModel;
+}
+
+/** B14b: the user's DEAD CITY props (`public/models/prop-*.glb`). */
+export type PropModel =
+  | "prop-stall" | "prop-counter-long" | "prop-kiosk" | "prop-wagon" | "prop-handcart" | "prop-crates-tall"
+  | "prop-crates-plaza" | "prop-crate" | "prop-barrels" | "prop-well" | "prop-palm" | "prop-watertank" | "prop-sandbags";
+
+/**
+ * B14b: how a box is drawn as a prop. `yaw`: the turn about Y (radians; a model's front looks along -Z). `fit`
+ * (default true): the model is stretched to fill the box exactly (the files are made to these sizes, so it is
+ * at most a few per cent); false: placed as made, its origin at the box's bottom centre (the stall, kiosk and palm:
+ * the box is only their solid part). `stack`: that many copies one above the other (crates two high).
+ */
+export interface MapProp {
+  model: PropModel;
+  yaw: number;
+  fit?: boolean;
+  stack?: number;
 }
 
 export interface Zone {

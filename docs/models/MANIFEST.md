@@ -1,5 +1,7 @@
 # echo-models manifest
 
+*2026-12-24 (B14b): the three desert props below (`prop-market`, `prop-barrel`, `prop-sandbags`) were replaced by the user's own DEAD CITY props pack; the first two files were removed, the third name now holds the user's sandbag wall.*
+
 Checked 24 December 2026. Every file is free, in GLB format, from Sketchfab, under **CC Attribution (CC-BY-4.0)**: commercial use is allowed and the author must be credited. Triangle, rig, animation and texture details were read from the GLB files themselves.
 
 | File | Model title | Page URL | Author | Licence | Triangles | Format | Rigged? Animations? | Notes |

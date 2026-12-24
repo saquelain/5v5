@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { GameMap, MapBox, Material } from "@echo/shared";
+import type { GameMap, MapBox, Material, PropModel } from "@echo/shared";
 import { Occluders } from "./bake";
 import { makeTextures, normalFrom, roughnessFrom } from "./textures";
 
@@ -60,7 +60,9 @@ export interface MapMeshes {
   group: THREE.Group;
   setQuality(q: Quality): void;
   /** The High mesh's vertices and bake time (0 until High is first shown), for the F3 overlay and the batch log. */
-  stats: { vertices: number; bakeMs: number };
+  stats: { vertices: number; bakeMs: number; propsHidden: number };
+  /** B14b: stop drawing a prop's boxes (its model is in); on both looks, now and when High is first built. */
+  hideProp(model: PropModel): void;
 }
 
 export function buildMapMeshes(map: GameMap): MapMeshes {
@@ -69,23 +71,31 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
   const tint = (m: Material): number => (desert ? DESERT_TINT[m] : undefined) ?? MATERIAL_TINT[m];
   const pbrTint = (m: Material): number => (desert ? DESERT_PBR[m] : undefined) ?? PBR[m]?.tint ?? tint(m);
   const lowTex = makeTextures(128);
-  const byMat = new Map<Material, MapBox[]>();
+  // one mesh per material; B14b: a prop's boxes (and the decor its model shows) get their own, to hide once it is in
+  const byKey = new Map<string, { mat: Material; prop?: PropModel; list: MapBox[] }>();
   for (const b of [...map.boxes, ...map.decor]) {
     if (b.mat === "console") continue; // B16d: the terminal console is ObjectiveView's
-    let list = byMat.get(b.mat);
-    if (!list) byMat.set(b.mat, (list = []));
-    list.push(b);
+    const prop = b.prop?.model ?? b.partOf;
+    const key = prop ? `${b.mat}@${prop}` : b.mat;
+    let e = byKey.get(key);
+    if (!e) byKey.set(key, (e = { mat: b.mat, prop, list: [] }));
+    e.list.push(b);
   }
-  const add = (into: THREE.Group, mat: Material, g: THREE.BufferGeometry, m: THREE.Material): void => {
+  const hidden = new Set<PropModel>();
+  const add = (into: THREE.Group, mat: Material, g: THREE.BufferGeometry, m: THREE.Material, prop?: PropModel): void => {
     const mesh = new THREE.Mesh(g, m);
-    mesh.name = `map:${mat}`;
+    mesh.name = prop ? `map:${mat}@${prop}` : `map:${mat}`;
     mesh.matrixAutoUpdate = false;
+    if (prop) {
+      mesh.userData.prop = prop;
+      mesh.visible = !hidden.has(prop);
+    }
     into.add(mesh);
   };
 
   // Low: plain boxes (2 triangles a face, as before B16a). Built now: it is cheap.
   const lowGroup = new THREE.Group();
-  for (const [mat, list] of byMat) {
+  for (const { mat, prop, list } of byKey.values()) {
     const low =
       mat === "accent"
         ? desert
@@ -94,19 +104,19 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
         : mat === "glass"
           ? new THREE.MeshLambertMaterial({ color: tint("glass"), transparent: true, opacity: 0.28, depthWrite: false, emissive: 0x0b3040 })
           : new THREE.MeshLambertMaterial({ map: lowTex[mat] as THREE.CanvasTexture, color: tint(mat) });
-    add(lowGroup, mat, boxesGeometry(list, null), low);
+    add(lowGroup, mat, boxesGeometry(list, null), low, prop);
   }
 
   // High: the AO-baked grid (~80k triangles) and PBR maps: ~0.5 s of CPU, so built the first time High is shown. A
   // device that runs on Low (chosen, or dropped to it and remembered) never pays for it.
-  const stats = { vertices: 0, bakeMs: 0 };
+  const stats = { vertices: 0, bakeMs: 0, propsHidden: 0 };
   let highGroup: THREE.Group | null = null;
   const buildHigh = (): THREE.Group => {
     const t0 = performance.now();
     const tex = makeTextures(256);
     const g = new THREE.Group();
     const occ = new Occluders(map.boxes.filter((b) => b.mat !== "glass"));
-    for (const [mat, list] of byMat) {
+    for (const { mat, prop, list } of byKey.values()) {
       const geo = boxesGeometry(list, mat === "accent" || mat === "glass" ? null : occ);
       stats.vertices += geo.getAttribute("position").count;
       let high: THREE.Material;
@@ -130,7 +140,7 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
           envMapIntensity: p.env,
         });
       }
-      add(g, mat, geo, high);
+      add(g, mat, geo, high, prop);
     }
     stats.bakeMs = Math.round(performance.now() - t0);
     group.add(g);
@@ -146,6 +156,13 @@ export function buildMapMeshes(map: GameMap): MapMeshes {
       lowGroup.visible = q === "low";
     },
     stats,
+    hideProp: (model) => {
+      hidden.add(model);
+      stats.propsHidden = hidden.size;
+      group.traverse((o) => {
+        if (o.userData.prop === model) o.visible = false;
+      });
+    },
   };
 }
 
