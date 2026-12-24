@@ -24,7 +24,8 @@ export function cleanCode(raw: unknown): string | null {
 
 /**
  * Routes each connection's first `join` (B8c):
- * - a token held by a room → that room (a reconnect always finds its seat, wherever it is);
+ * - a token whose seat is in a room (held, or still connected: a reload can beat the old close) → that room
+ *   (a reconnect always finds its seat, wherever it is);
  * - `room: "new"` → a new private room (quick play never fills it; its code is the invite);
  * - `room: CODE` → that room (4004 if there is none);
  * - nothing → quick play: the public room with a match on and the most players that still has a seat, else a new one.

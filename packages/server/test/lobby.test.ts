@@ -97,6 +97,35 @@ describe("rooms and matchmaking (B8c)", () => {
     expect(l.rooms.size).toBe(2);
   });
 
+  it("a page reload in quick play gets its seat back whether the old socket's close comes before or after the new join", () => {
+    const { l, join, step, roomOf } = lobby();
+    // a full room, so quick play would send any newcomer to the other one: only the token can find the seat
+    const first = Array.from({ length: MAX_HUMANS }, (_, i) => join(`p${i}`));
+    const other = join("p8");
+    step(2);
+    const code = roomOf(first[0]!)!;
+    expect(roomOf(other)).not.toBe(code);
+    const w1 = first[0]!.last("welcome")!;
+    // the new page's join arrives first: it takes the seat over from the still-open old socket
+    const back = join("p0", { token: w1.token! });
+    step(2);
+    expect(back.last("welcome")).toMatchObject({ room: code, id: w1.id, resumed: true });
+    expect(first[0]!.closed?.code).toBe(4005); // the old page is told why (the client doesn't retry it)
+    expect(l.humans).toBe(MAX_HUMANS + 1);
+    l.disconnect(first[0]!); // its close, late: changes nothing
+    step(2);
+    expect([l.humans, l.away]).toEqual([MAX_HUMANS + 1, 0]);
+    expect(l.rooms.get(code)!.seatsFree).toBe(0);
+    // the next reload's close comes first: the seat is held, and the join resumes it as before (B8b)
+    const w2 = back.last("welcome")!;
+    l.disconnect(back);
+    step(2);
+    const again = join("p0", { token: w2.token! });
+    step(2);
+    expect(again.last("welcome")).toMatchObject({ room: code, id: w1.id, resumed: true });
+    expect([l.humans, l.away, l.rooms.size]).toEqual([MAX_HUMANS + 1, 0, 2]);
+  });
+
   it("an empty public room closes at once; an empty private room keeps its code 10 min; held seats keep a room open", () => {
     const { l, join, step, wait } = lobby({ holdMs: 2000 });
     const pub = join("a");

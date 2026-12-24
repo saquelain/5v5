@@ -292,6 +292,44 @@ describe("online room (B7a)", () => {
     expect(r.world!.players.get(next!.t === "welcome" ? next!.id : 0)?.name).toBe("bob");
   });
 
+  it("a join with a still-connected seat's token takes the seat over (a reload's join can beat the old close)", () => {
+    const { r, join, step } = room(true);
+    join("alice");
+    const b = join("bob");
+    step(3);
+    const w1 = b.last("welcome")!;
+    const id = w1.id;
+    r.world!.players.get(id)!.protectT = 600; // bots must not decide this test (LESSONS 58)
+    // no token, or an empty one, takes nothing (a socket that hasn't joined has token "")
+    const nobody = join("x", { token: "" });
+    expect(nobody.last("welcome")!.id).not.toBe(id);
+    expect(b.closed).toBeNull();
+    const back = join("someone else", { token: w1.token });
+    expect(back.last("welcome")).toMatchObject({ id, resumed: true });
+    expect(b.closed?.code).toBe(4005);
+    expect(r.world!.players.get(id)!.name).toBe("bob");
+    expect([r.humans, r.away, r.connections]).toEqual([3, 0, 3]);
+    const seen = b.got.length;
+    step(3);
+    expect(b.got.length).toBe(seen); // the old connection gets nothing more
+    const firstSnap = back.got.find((m) => m.t === "snapshot");
+    expect(firstSnap?.t === "snapshot" && firstSnap.roster?.length).toBe(8); // a fresh view: everything again
+    // its close comes now: the seat stays with the new connection
+    r.disconnect(b);
+    step(3);
+    expect([r.humans, r.away]).toEqual([3, 0]);
+    const x0 = r.world!.players.get(id)!.move.x;
+    for (let i = 1; i <= 15; i++) {
+      r.message(back, { t: "input", input: { seq: i, moveX: 1, moveZ: 0, yaw: 0, pitch: 0, buttons: 0, slot: 0 } });
+      step(1);
+    }
+    expect(Math.abs(r.world!.players.get(id)!.move.x - x0)).toBeGreaterThan(1);
+    // the taken-over token is spent: the old page's token is a new player now
+    const stale = join("bob2", { token: w1.token });
+    expect(stale.last("welcome")!.id).not.toBe(id);
+    expect(back.closed).toBeNull();
+  });
+
   it("held seats count toward the 8 (a returning player always fits); a joiner replaces a dead bot first, never a carrier if it can help it (B8b)", () => {
     const { r, join, step } = room();
     const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(`p${i}`));

@@ -128,9 +128,19 @@ export class Room {
     return !!this.world && !this.world.match?.over;
   }
 
-  /** B8c: the seat this token holds is in this room. */
+  /**
+   * B8c: the seat this token belongs to is in this room: held (its connection dropped) or still connected. A page
+   * reload's new `join` can reach the server before the old tab's close does; the join then takes the seat over.
+   */
   holds(token: unknown): boolean {
-    return typeof token === "string" && this.held.has(token);
+    return typeof token === "string" && (this.held.has(token) || this.liveSeat(token) !== undefined);
+  }
+
+  /** The connected member whose seat this token takes back (watchers and not-yet-joined sockets have no token). */
+  private liveSeat(token: string): Member | undefined {
+    if (!token) return undefined;
+    for (const m of this.members.values()) if (m.id && m.token === token) return m;
+    return undefined;
   }
 
   get connections(): number {
@@ -210,6 +220,13 @@ export class Room {
           // before the seat is chosen: a resumed seat is as lagged as a new one (its welcome too)
           m.lagIn = new LagQueue<ClientMsg>(lag, 11);
           m.lagOut = new LagQueue<Uint8Array>(lag, 23);
+        }
+        // the seat's old connection is still open (a reload's join beat its close): drop it as if it had closed, so
+        // the seat is held and resumed below. Its close, when it comes, finds no member.
+        const old = typeof msg.token === "string" && this.world ? this.liveSeat(msg.token) : undefined;
+        if (old && old !== m) {
+          this.disconnect(old.conn);
+          old.conn.close(4005, "playing in another tab");
         }
         const seat = typeof msg.token === "string" && this.world ? this.held.get(msg.token) : undefined;
         if (seat && msg.token) {
