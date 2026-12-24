@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 /*
   B16d: the user's models (packages/client/public/models, credits in CREDITS.md beside them).
@@ -7,15 +8,21 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
   drawing its box placeholders until a model arrives, or for good if it fails. Nothing waits on a model.
 */
 
-export type ModelName = "rifle" | "rifle-magazine" | "rifle-case" | "smg" | "shotgun" | "pistol" | "sniper" | "datacore" | "terminal" | "blastdoor";
+/** B16e/B16f: the five guns are the user's gun packs, each with its spent case and (not the shotgun) its magazine. */
+const GUN_FILES = [
+  "rifle", "rifle-magazine", "rifle-case", "smg", "smg-magazine", "smg-case", "pistol", "pistol-magazine", "pistol-case",
+  "sniper", "sniper-magazine", "sniper-case", "shotgun", "shotgun-shell",
+] as const;
+export type ModelName = (typeof GUN_FILES)[number] | "datacore" | "terminal" | "blastdoor";
 
 /**
- * B16e: models drawn with their real PBR metal: the viewmodel scene now has a reflection map (Viewmodel.setEnvironment),
- * which the user's rifle pack asks for ("without an environment map it looks black").
+ * B16e: models drawn with their real PBR metal: the viewmodel scene has a reflection map (Viewmodel.setEnvironment),
+ * which the user's gun packs ask for ("without an environment map it looks black").
  */
-const TRUE_METAL: ReadonlySet<ModelName> = new Set(["rifle", "rifle-magazine", "rifle-case"]);
+const TRUE_METAL: ReadonlySet<ModelName> = new Set(GUN_FILES);
 
-const loader = new GLTFLoader();
+/** B16f: the gun packs' meshes are meshopt-compressed (EXT_meshopt_compression, about 40% smaller). */
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const cache = new Map<ModelName, Promise<THREE.Group | null>>();
 const ready = new Map<ModelName, THREE.Group>();
 
@@ -38,7 +45,7 @@ export function loadModel(name: ModelName): Promise<THREE.Group | null> {
       .loadAsync(`${import.meta.env.BASE_URL}models/${name}.glb`)
       .then((g) => {
         prepare(g.scene, !TRUE_METAL.has(name));
-        g.scene.animations = g.animations; // B16e: the rifle's clips travel with its scene
+        g.scene.animations = g.animations; // B16e: a gun's clips travel with its scene
         ready.set(name, g.scene);
         modelStats.loaded.push(name);
         return g.scene;
@@ -102,19 +109,6 @@ export interface Bounds {
 }
 
 /**
- * Place a gun model that lies along +X (muzzle at +X, up +Y, as all five files do) into viewmodel space,
- * where the barrel points -Z: turned 90° about Y, so (x, y, z) → s·(z, y, -x) + position.
- * `barrelY` is the model's barrel height at the muzzle. The result puts the muzzle at (0, muzzleY, muzzleZ),
- * the gun `length` long, centred left-right. `top` is the model's top in viewmodel space (the aim line).
- */
-export function gunFit(b: Bounds, barrelY: number, target: { length: number; muzzleZ: number; muzzleY: number }): { scale: number; position: [number, number, number]; top: number; rearZ: number } {
-  const s = target.length / (b.max[0] - b.min[0]);
-  const cz = (b.min[2] + b.max[2]) / 2;
-  const position: [number, number, number] = [-s * cz, target.muzzleY - s * barrelY, target.muzzleZ + s * b.max[0]];
-  return { scale: s, position, top: s * b.max[1] + position[1], rearZ: -s * b.min[0] + position[2] };
-}
-
-/**
  * Fit a prop so its bounding box fills `size` (x, y, z, metres) with its bottom centre at the origin.
  * `uniform`: one scale for all axes, the largest that fits (keeps proportions). Otherwise each axis stretches.
  */
@@ -134,26 +128,4 @@ export function boundsOf(root: THREE.Object3D): Bounds {
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(root, true);
   return { min: box.min.toArray(), max: box.max.toArray() };
-}
-
-/** The mean height of the vertices in the front `frac` of a gun lying along +X: its barrel line at the muzzle. */
-export function barrelHeight(root: THREE.Object3D, b: Bounds, frac = 0.03): number {
-  const x0 = b.max[0] - (b.max[0] - b.min[0]) * frac;
-  const v = new THREE.Vector3();
-  let sum = 0;
-  let n = 0;
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const pos = mesh.geometry.attributes.position!;
-    for (let i = 0; i < pos.count; i++) {
-      mesh.getVertexPosition(i, v);
-      v.applyMatrix4(mesh.matrixWorld);
-      if (v.x >= x0) {
-        sum += v.y;
-        n++;
-      }
-    }
-  });
-  return n ? sum / n : (b.min[1] + b.max[1]) / 2;
 }

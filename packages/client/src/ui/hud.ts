@@ -295,15 +295,33 @@ export class Hud {
   }
 
   private scopeEl: HTMLElement | null = null;
+  /** B16f: the sniper pack's scope image is in (until then, and if it fails, the drawn B11a reticle). */
+  scopeImage = false;
+  private makeScope(): HTMLElement {
+    if (this.scopeEl) return this.scopeEl;
+    const s = el("div", "scope");
+    s.innerHTML = "<i></i><i></i><b></b>";
+    s.hidden = true;
+    this.root.prepend(s);
+    const url = `${import.meta.env.BASE_URL}fx/sniper/scope-overlay.webp`;
+    const img = new Image();
+    img.onload = () => {
+      // absolute: a relative url() in a custom property resolves against the stylesheet (assets/), not the page
+      s.style.setProperty("--scope-img", `url("${new URL(url, document.baseURI).href}")`);
+      s.classList.add("img");
+      this.scopeImage = true;
+    };
+    img.src = url;
+    return (this.scopeEl = s);
+  }
+  /** B16f: fetch the scope image ahead of the first aim (main calls it once the Longline is in your loadout). */
+  preloadScope(): void {
+    this.makeScope();
+  }
   /** B11a: the scope reticle (a dark ring with thin lines); the normal crosshair hides under it. */
   setScope(on: boolean): void {
-    if (!this.scopeEl) {
-      if (!on) return;
-      this.scopeEl = el("div", "scope");
-      this.scopeEl.innerHTML = "<i></i><i></i><b></b>";
-      this.root.prepend(this.scopeEl);
-    }
-    this.scopeEl.hidden = !on;
+    if (!this.scopeEl && !on) return;
+    this.makeScope().hidden = !on;
     this.root.classList.toggle("scoped", on);
   }
 

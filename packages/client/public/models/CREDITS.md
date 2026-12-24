@@ -1,6 +1,6 @@
 # Model credits
 
-Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (https://creativecommons.org/licenses/by/4.0/).
+Every model here except the five gun packs (below) is from Sketchfab under **Creative Commons Attribution 4.0** (https://creativecommons.org/licenses/by/4.0/).
 **Changed by us:** textures recompressed to WebP and resized (1024 px; 512 px for props, the Data Core and the terminal), duplicate data and unused nodes removed; operative.glb also lost a stray 12-triangle box that sat under its feet. Shapes are otherwise unchanged. In the game the guns use our own names. In the game (B16d) every model is rescaled, and fully metallic materials are made semi-metallic (metalness 0.45), with plain white metal tinted steel grey (the shotgun and pistol); the terminal's screens are recoloured to show which terminal is active.
 
 | File | Title | Author | Source |
@@ -9,10 +9,6 @@ Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (h
 | ghost.glb | Cultist armed | DJMaesen (bumstrum) | https://sketchfab.com/3d-models/63af0c04ad5d4d6180c15dd0c09d6a3a |
 | spectre.glb | Futuristic soldier (lowpoly) | SlagPerch 3D | https://sketchfab.com/3d-models/5ebade1ccbff4adb91ddd3a4d1fcd541 |
 | wraith.glb | Sci-fi Warrior | po (ChocoCookie) | https://sketchfab.com/3d-models/9f24ee45683e40358c0392501ba681be |
-| smg.glb | Low-Poly HK MP5K | TastyTony | https://sketchfab.com/3d-models/091b4f73c00b4605b754f5c0b3fcdd26 |
-| shotgun.glb | Low-Poly Mossberg 590 | TastyTony | https://sketchfab.com/3d-models/c0551a6b841145f7a8e59e9304728f1f |
-| pistol.glb | Low-Poly G17 | TastyTony | https://sketchfab.com/3d-models/60efc54ac59e47d18bdff94b2f5144ff |
-| sniper.glb | Low-Poly M24a2 | TastyTony | https://sketchfab.com/3d-models/92a68245d813405f849fd0f023c09bfe |
 | datacore.glb | Sci Fi Power Cell | roger.soucy | https://sketchfab.com/3d-models/814eedf8b7b345948d733f4f923cbecf |
 | terminal.glb | Futuristic Free-Standing Terminal | Inditrion Dradnon | https://sketchfab.com/3d-models/9a1a7f78cd4e4f709b59f070ac5bd48a |
 | blastdoor.glb | Low poly old Sci-fi gate | GTKima | https://sketchfab.com/3d-models/034f8114453547b6887fcfeb7815e0a2 |
@@ -20,5 +16,5 @@ Every model here is from Sketchfab under **Creative Commons Attribution 4.0** (h
 | prop-barrel.glb | Low Poly Barrel | luckyshotlayne | https://sketchfab.com/3d-models/04d6ac03ae3f4857969599e550dc4149 |
 | prop-sandbags.glb | Sandbags or Ricebags | BytesCrafter | https://sketchfab.com/3d-models/1cd530f94d6c4c87a99712e5dae4ce33 |
 
-## The rifle pack (B16e)
-`rifle.glb`, `rifle-case.glb`, `rifle-magazine.glb`, `../sounds/rifle/*.wav` and `../fx/muzzle-flash.png`, `../fx/muzzle-star.png` come from an "AR-style rifle" game pack the user supplied. Its README: "Name, markings and shape are made up. Free to use in your games." No author is named. **Changed by us:** the light rifle (39,000 triangles) and the case and magazine compressed (WebP 512 px textures, quantized vertices, duplicates removed; the marker nodes kept); in the game its Recoil and EmptyCase animation tracks are not played, its clips are slowed to the game's reload times, and the sounds play at 0.6 gain. The pack's full-detail rifle, loose round and smoke sprite are not used. B16d's `carbine.glb` (Daewoo K1A, TastyTony, CC-BY-4.0) was removed.
+## The gun packs (B16e rifle, B16f SMG, shotgun, pistol, sniper)
+`rifle*.glb`, `smg*.glb`, `shotgun*.glb`, `pistol*.glb`, `sniper*.glb`, `../sounds/<gun>/*.wav` and `../fx/<gun>/*` come from five game packs the user supplied (B16e the rifle; B16f the other four, in the same layout). B16f, every gun file: meshes meshopt-compressed (EXT_meshopt_compression); the SMG's loose magazine simplified (30,900 → 16,700 triangles); the sniper's scope image recompressed to WebP. For the rifle: Its README: "Name, markings and shape are made up. Free to use in your games." No author is named. **Changed by us:** the light rifle (39,000 triangles) and the case and magazine compressed (WebP 512 px textures, quantized vertices, duplicates removed; the marker nodes kept); in the game its Recoil and EmptyCase animation tracks are not played, its clips are slowed to the game's reload times, and the sounds play at 0.6 gain. The pack's full-detail rifle, loose round and smoke sprite are not used. B16d's `carbine.glb` (Daewoo K1A, TastyTony, CC-BY-4.0) was removed; B16f also replaced B16d's `smg.glb`, `shotgun.glb`, `pistol.glb` and `sniper.glb` (TastyTony's HK MP5K, Mossberg 590, G17 and M24a2, CC-BY-4.0) under the same names. Each pack's README says the same: "Name, markings and shape are made up. Free to use in your games." No author is named.

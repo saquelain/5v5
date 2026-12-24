@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { readyModel } from "./models";
+import { readyModel, type ModelName } from "./models";
 
 /*
-  B16e: the old magazine falls out of your rifle and lies on the floor for a while (the user's rifle pack ships it,
-  "to drop on the ground"). Render only: nobody else sees it and nothing collides with it.
+  B16e/B16f: the old magazine falls out of your gun and lies on the floor for a while (the user's gun packs ship
+  one each, "to drop on the ground"; the shotgun has none). Render only: nobody else sees it and nothing collides with it.
 */
 
 /** How long a dropped magazine stays, and the most lying about at once (the oldest goes first). */
@@ -52,9 +52,9 @@ export class MagDrops {
     return this.drops.length;
   }
 
-  /** Drop a magazine at `pos` moving at `vel`, onto the floor at `floorY`, coming to rest turned to `yaw`. */
-  drop(pos: THREE.Vector3, vel: THREE.Vector3, floorY: number, yaw: number): boolean {
-    const src = readyModel("rifle-magazine");
+  /** Drop magazine `model` at `pos` moving at `vel`, onto the floor at `floorY`, coming to rest turned to `yaw`. */
+  drop(model: ModelName, pos: THREE.Vector3, vel: THREE.Vector3, floorY: number, yaw: number): boolean {
+    const src = readyModel(model);
     if (!src) return false;
     if (this.drops.length >= MAX_DROPS) this.remove(this.drops[0]!);
     const obj = src.clone();

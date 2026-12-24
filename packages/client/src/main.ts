@@ -77,7 +77,7 @@ import { menuPose, menuShotsFor } from "./render/menuCam";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel, type GunCue } from "./render/viewmodel";
-import { RIFLE_SOUNDS } from "./render/rifle";
+import { GUN_PACKS } from "./render/gunpacks";
 import { MagDrops } from "./render/drops";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { modelStats } from "./render/models";
@@ -252,7 +252,7 @@ viewmodel.resize(camera.aspect);
   viewmodel.setEnvironment(pm.fromScene(new RoomEnvironment(), 0.04).texture);
   pm.dispose();
 }
-/** B16e: magazines dropped by your rifle reloads, lying on the floor. */
+/** B16e: magazines dropped by your reloads, lying on the floor. */
 const magDrops = new MagDrops(scene);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
@@ -280,24 +280,34 @@ function setQuality(q: Quality): void {
 }
 const autoQuality = new AutoQuality(() => setQuality("low"), !startQuality.forced && quality === "high");
 const sfx = new Sfx();
-sfx.loadSamples("rifle", RIFLE_SOUNDS); // B16e: the rifle pack's recordings (synthesized sounds until they decode)
+// B16e/B16f: the gun packs' recordings (synthesized sounds until they decode): every gun's shot now, since other
+// players fire them too; a gun's other sounds when it is first in your loadout (Viewmodel.need)
+for (const p of Object.values(GUN_PACKS)) sfx.loadSamples(p.dir, ["shot"]);
+viewmodel.onNeed = (id) => {
+  sfx.loadSamples(GUN_PACKS[id].dir, GUN_PACKS[id].sounds);
+  if (id === "longline") hud.preloadScope(); // B16f: the pack's scope image
+};
 
-/** B16e: a timed moment in the rifle's clips: its recorded sound (the drawn one if it isn't ready), or the old magazine falling out. */
-function rifleCue(cue: GunCue): void {
-  if (cue === "mag-drop") {
+/** B16e: a timed moment in a gun's clips: its recorded sound (the drawn one if it isn't ready), or the old magazine falling out. */
+function gunCue(cue: GunCue): void {
+  const pack = GUN_PACKS[cue.gun];
+  if (cue.what === "mag-drop") {
+    if (!pack.magModel) return;
     const at = camera.localToWorld(tmpA.set(0.1, -0.32, -0.3));
     const floor = trace(solids, [], -1, at.x, at.y, at.z, 0, -1, 0, 6);
     const v = me ? tmpB.set(me.move.vx, 0, me.move.vz).multiplyScalar(0.6) : tmpB.set(0, 0, 0);
     v.y = -0.5;
-    magDrops.drop(at, v, floor ? floor.y : at.y - 1.5, input.yaw);
+    magDrops.drop(pack.magModel, at, v, floor ? floor.y : at.y - 1.5, input.yaw);
     return;
   }
-  if (sfx.sample(`rifle/${cue}`, cue === "case-hits-ground" ? 0.5 + Math.random() * 0.3 : 1, cue === "case-hits-ground" ? 0.9 + Math.random() * 0.25 : 1)) return;
-  if (cue === "magazine-out") sfx.magOut();
-  else if (cue === "magazine-in") sfx.magIn();
-  else if (cue === "empty-click") sfx.dry();
+  const landing = cue.what === pack.landSound;
+  if (sfx.sample(`${pack.dir}/${cue.what}`, landing ? 0.5 + Math.random() * 0.3 : 1, landing ? 0.9 + Math.random() * 0.25 : 1)) return;
+  if (cue.what === "magazine-out") sfx.magOut();
+  else if (cue.what === "magazine-in") sfx.magIn();
+  else if (cue.what === "shell-in") sfx.shell();
+  else if (cue.what === "empty-click") sfx.dry();
 }
-viewmodel.onCue = rifleCue;
+viewmodel.onCue = gunCue;
 
 window.addEventListener("resize", () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -364,8 +374,15 @@ hud.mountCharacters(picked, (c) => {
 /** B11a: the primary picked on the loadout row (this browser remembers it). */
 const PRIMARY_KEY = "echo.primary";
 let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
+// B16f: fetch the guns you will spawn with while the menu is up (loading them on the first frames of play stalls
+// a slow machine for about a second); the others load when they first reach your hands
+const preloadGuns = (): void => {
+  viewmodel.need(mode === "tutorial" ? "carbine" : pickedPrimary);
+  viewmodel.need("sidewinder");
+};
 hud.mountLoadout(pickedPrimary, (w) => {
   pickedPrimary = w;
+  preloadGuns();
   localStorage.setItem(PRIMARY_KEY, w);
   transport.send({ t: "loadout", primary: w });
   hud.setLoadout(pickedPrimary, mySnap?.own?.gun.loadout[0] ?? null);
@@ -791,6 +808,7 @@ matchHud.setVisible(mode !== "range"); // training shows the objective too (B9b)
 
 // ---------------------------------------------------------------- B9b training (game/tutorial.ts)
 const tutorial = mode === "tutorial" ? new Tutorial() : null;
+preloadGuns();
 const tutorialHud = tutorial
   ? new TutorialHud(
       hud.root,
@@ -983,7 +1001,7 @@ let shotsFired = 0;
 function playShot(s: Shot): void {
   shotsFired++;
   sfx.gunshot(s.weapon);
-  viewmodel.fire(s.weapon, me ? me.gun.mag[me.gun.slot]! : 1); // B16e: the rifle's last round locks its bolt back
+  viewmodel.fire(s.weapon, me ? me.gun.mag[me.gun.slot]! : 1); // B16e: the last round locks the bolt, slide or pump back
   shake.add(SHAKE.fire[s.weapon] ?? 0.1);
   const muzzle = camera.localToWorld(viewmodel.muzzleCameraSpace(tmpA.set(0, 0, 0)));
   fx.muzzleLight(muzzle);
@@ -1043,7 +1061,7 @@ function frame(now: number): void {
     const { input: cmd, fx: tfx } = me.tick(moveX, moveZ, input.yaw, input.pitch, active ? input.buttons() & tMask : 0, input.slot, view);
     transport.send({ t: "input", input: cmd });
     for (const s of tfx.shots) playShot(s);
-    // B16e: an animated gun (the rifle) plays its own dry fire and reload, sounds included (viewmodel cues)
+    // B16e: an animated gun plays its own dry fire and reload, sounds included (viewmodel cues)
     const held = me.gun.loadout[me.gun.slot];
     const animated = viewmodel.animated(held);
     if (tfx.dry) animated ? viewmodel.dryFire(held) : sfx.dry();
@@ -1053,6 +1071,11 @@ function frame(now: number): void {
       else sfx.magOut();
     }
     if (tfx.ammoIn && !animated) (WEAPONS[held].shellReload ? sfx.shell() : sfx.magIn());
+    // B16f: the shotgun's next shell (the reload goes on after one went in)
+    if (tfx.ammoIn && animated && WEAPONS[held].shellReload && me.gun.reload > 0) {
+      const left = me.gun.mag[me.gun.slot]!;
+      viewmodel.shellIn(held, left, reloadTime(WEAPONS[held], left));
+    }
     if (tfx.switched) sfx.draw();
     if (tfx.step) sfx.step(tfx.step === "quiet", true);
     if (tfx.land) sfx.land(true);
@@ -1475,7 +1498,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   /** B16d: the user's models: asked for, loaded, failed, and which guns and objectives now draw them. */
   models: () => ({ ...modelStats, realGuns: viewmodel.realGuns, terminals: objectiveView.terminalModels, cores: objectiveView.coreModels, coresShown: objectiveView.coresShown, doors: eventView.doorModels }),
   /** B11a: the loadout pick, the gun you hold, the scope. */
-  weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
+  weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, scopeImage: hud.scopeImage, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
   /** B10a: the pick, and the kit the sim says you have now. */
   character: () => ({ picked, own: mySnap?.own.character ?? null, silentT: mySnap?.own.silentT ?? 0, peelable: mySnap?.own.peelable ?? false, scanCharges: mySnap?.own.scanCharges ?? 0 }),
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
@@ -1570,8 +1593,12 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     ...((t: number) => ({ t, drawn: operatives.drawn(t) }))(performance.now()),
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount, samples: sfx.sampleStats }),
-  /** B16e: the rifle: clips played, flash images in use, magazines dropped and lying about. */
-  rifle: () => ({ animated: viewmodel.animated("carbine"), clips: { ...viewmodel.clipsPlayed }, flashImages: viewmodel.flashImages, magsDropped: magDrops.dropped, magsLying: magDrops.count }),
+  /** B16e/B16f: the gun packs: which guns are animated, clips played per gun, flash images in use, magazines dropped and lying about. */
+  guns: () => ({
+    animated: (Object.keys(WEAPONS) as WeaponId[]).filter((id) => viewmodel.animated(id)),
+    clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,
+    flashImages: viewmodel.flashImages, magsDropped: magDrops.dropped, magsLying: magDrops.count,
+  }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),
   peek: (x: number, y: number, z: number, yaw: number, pitch = 0) => {

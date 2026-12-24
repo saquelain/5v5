@@ -1,4 +1,5 @@
 import { soundRadius, type SoundEvent, type WeaponId } from "@echo/shared";
+import { shotSample } from "../render/gunpacks";
 
 /**
  * Synthesized sounds (TECH.md: no audio downloads in the MVP). B16e: plus the user's recorded sounds for guns that
@@ -59,6 +60,7 @@ export class Sfx {
   volume = 0.8;
   /** B16e: recorded sounds: fetched files waiting for the audio context, and decoded ones. */
   private readonly raw = new Map<string, ArrayBuffer>();
+  private readonly asked = new Set<string>();
   private readonly samples = new Map<string, AudioBuffer>();
   /** B16e: recorded sounds ready, failed, and played (tests). */
   readonly sampleStats = { ready: [] as string[], failed: [] as string[], played: {} as Record<string, number> };
@@ -93,6 +95,8 @@ export class Sfx {
   loadSamples(dir: string, names: readonly string[]): void {
     for (const name of names) {
       const key = `${dir}/${name}`;
+      if (this.asked.has(key)) continue; // B16f: a gun's shot is fetched at the start, its other sounds later
+      this.asked.add(key);
       fetch(`${import.meta.env.BASE_URL}sounds/${key}.wav`)
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
         .then((buf) => {
@@ -279,7 +283,7 @@ export class Sfx {
   gunshot(w: WeaponId): void {
     if (!this.ready) return;
     // B16e: the rifle pack's recorded shot, a touch of pitch variety so full auto doesn't machine-gun one sample
-    if (w === "carbine" && this.sample("rifle/shot", 1, 0.97 + Math.random() * 0.06)) return;
+    if (this.sample(shotSample(w), 1, 0.97 + Math.random() * 0.06)) return; // B16f: every gun's pack
     const c = this.ctx!;
     const out = this.out;
     const v = VOICES[w];

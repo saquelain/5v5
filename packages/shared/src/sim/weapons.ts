@@ -91,7 +91,7 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
         if (def.shellReload) {
           g.mag[i]++;
           g.reserve[i]--;
-          g.reload = g.mag[i] < def.mag && g.reserve[i] > 0 ? g.reload + def.reload : 0;
+          g.reload = g.mag[i] < def.mag && g.reserve[i] > 0 ? g.reload + reloadTime(def, g.mag[i]!) : 0;
         } else {
           const take = Math.min(def.mag - g.mag[i], g.reserve[i]);
           g.mag[i] += take;
@@ -131,11 +131,13 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
 
 /**
  * B16e: how long a magazine reload takes with `magLeft` rounds in it: `reloadPartial` if rounds are left (nothing to
- * chamber), else `reload`. Shell reloads are per shell and ignore it. The magazine only changes when the reload ends,
- * so the client can call this during a reload with the current count and get the time it started with.
+ * chamber), else `reload`. Shell reloads (B16f) are per shell: `reload`, plus `shellChamber` for the first shell into an
+ * empty gun. The magazine only changes when the reload (or shell) ends, so the client can call this during a reload
+ * with the current count and get the time it started with.
  */
 export function reloadTime(def: WeaponDef, magLeft: number): number {
-  return !def.shellReload && magLeft > 0 && def.reloadPartial !== undefined ? def.reloadPartial : def.reload;
+  if (def.shellReload) return def.reload + (magLeft === 0 ? def.shellChamber ?? 0 : 0);
+  return magLeft > 0 && def.reloadPartial !== undefined ? def.reloadPartial : def.reload;
 }
 
 function beginSwitch(g: GunState): void {

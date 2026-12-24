@@ -297,6 +297,8 @@ const path = require("node:path");
     await B.page.reload();
     await B.page.waitForFunction(() => window.__echo && window.__echo.ready && window.__echo.net().myId > 0, null, { timeout: 20000, polling: 100 }).catch(() => {});
     const reload = await B.page.evaluate(() => window.__echo.net());
+    const reloadReady = await B.page.evaluate(() => !!(window.__echo && window.__echo.ready));
+    const reloadPlaying = await B.page.evaluate(() => !!(window.__echo && window.__echo.playing));
     const reconnect = {
       bobId,
       afterDrop: { id: drop.myId, resumes: drop.resumes, reconnects: drop.reconnects, status: drop.status, backInMs },
@@ -305,7 +307,7 @@ const path = require("node:path");
       walkFrom: bx0 ? [+bx0.x.toFixed(1), +bx0.z.toFixed(1)] : null,
       walkTo: bx1 ? [+bx1.x.toFixed(1), +bx1.z.toFixed(1)] : null,
       bobAfterWalk,
-      afterReload: { id: reload.myId, resumes: reload.resumes },
+      afterReload: { id: reload.myId, resumes: reload.resumes, status: reload.status, disconnected: reload.disconnected, room: reload.room, messagesIn: reload.messagesIn, reconnects: reload.reconnects, ready: reloadReady, playing: reloadPlaying },
     };
 
     // Bob leaves for good: his seat is held (HOLD_MS = 3 s here, 30 s normally), then a [BOT] drives his operative

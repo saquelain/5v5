@@ -27,7 +27,8 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo.playing, null, { timeout: 15000 }).catch(() => {}); // B9a: the click takes the seat
   const start = await page.evaluate(() => window.__echo.state());
   await page.keyboard.down("KeyW");
-  await page.waitForTimeout(1500);
+  // until 3.2 m walked, at most 4 s (a fixed 1.5 s gave 2.88 or 3.15 m on this page, before and after B16f: LESSONS 27)
+  await page.waitForFunction((p0) => { const s = window.__echo.state(); return Math.hypot(s.x - p0.x, s.z - p0.z) > 3.2; }, start, { timeout: 4000, polling: 50 }).catch(() => {});
   await page.keyboard.up("KeyW");
   await page.waitForTimeout(300);
   const end = await page.evaluate(() => window.__echo.state());
@@ -182,6 +183,9 @@ const { chromium } = require("playwright");
   const skirmishOk = overlayHard && skirmish.botStyles.length === 5 && !skirmish.botStyles.includes(null) && botsMoved >= 4 && enemyAnon && audioOk && roster.length === 8 && bots.length === 7 && skirmish.botsTagged && killfeedOk && deathOk;
   // ---- Part 3 (B6a): the BLACKSITE loop. Teleport (debug hook) onto a free core, hold E, carry it to the active
   // terminal, upload, score; then end the match, check the results panel, and Play again in one click.
+  // bots have been playing since part 2: wait (≤ 20 s) for a moment the cores are on the floor, not snapshot one
+  // instant (B16f: 2 of 4 runs caught both cores carried and 1 marker)
+  await page.waitForFunction(() => window.__echo.match().markers >= 2, null, { timeout: 20000, polling: 100 }).catch(() => {});
   const m0 = await page.evaluate(() => window.__echo.match());
   let pickedUp = false;
   let extracted = false;

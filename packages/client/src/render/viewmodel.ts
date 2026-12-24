@@ -1,24 +1,20 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { WEAPONS, reloadTime, type GunState, type WeaponId } from "@echo/shared";
-import { barrelHeight, boundsOf, gunFit, loadModel, type ModelName } from "./models";
-import { CLIP_LENGTH, MAG_DROP_AT, clipCues, clipSpeed, droppedTrack, fireClip, reloadClip, type RifleClip, type RifleSound } from "./rifle";
+import { loadModel } from "./models";
+import {
+  GUN_PACKS, HIDDEN_PARTS, MAG_DROP_AT, clipCues, clipSpeed, droppedTrack, fireClip, fireSpeed, reloadClip, reloadSpeed, shellClips,
+  type GunClip, type GunPack,
+} from "./gunpacks";
 
 /*
   First-person weapons. Rendered in their own scene with their own camera after the world, so they never clip
-  into walls and keep a stable FOV. B16d: the user's gun models replace the box placeholders as each one loads
-  (the boxes stay if one fails). Each model is fitted to its gun's length with its muzzle where the box gun's
-  was, so flashes, tracers and casings line up with either.
-  B16e: the carbine is the user's animated rifle (render/rifle.ts): placed by its own markers (Muzzle on the box
-  gun's muzzle, SightEye on the eye when aiming, CaseEject for casings), its clips played on shots and reloads.
+  into walls and keep a stable FOV. Box placeholders until a gun's model loads (and for good if it fails).
+  B16e/B16f: every gun is one of the user's animated gun packs (render/gunpacks.ts): placed by its own markers
+  (Muzzle on the box gun's muzzle, so flashes, tracers and casings line up with either; SightEye on the eye when
+  aiming; CaseEject for casings), its clips played on shots, reloads and dry fire, its own flash images and cases.
+  A gun's files load when it is first in your hands' loadout, not before (a match uses two guns of five).
 */
-
-/** B16d: which file is which gun (in game the guns keep our own names), and each one's length in metres. */
-const GUN_MODELS: Record<Exclude<WeaponId, "carbine">, { file: ModelName; length: number }> = {
-  wasp: { file: "smg", length: 0.4 },
-  breacher: { file: "shotgun", length: 0.92 },
-  sidewinder: { file: "pistol", length: 0.2 },
-  longline: { file: "sniper", length: 1.12 },
-};
 
 const DARK = new THREE.MeshLambertMaterial({ color: 0x343b44 });
 const MID = new THREE.MeshLambertMaterial({ color: 0x56606c });
@@ -41,22 +37,40 @@ interface Model {
   real?: boolean;
   /** B16e: the eye when aiming down the sights (local), if the model marks it; else the sight line `sightY`. */
   adsEye?: THREE.Vector3;
-  /** B16e: an animated model (the rifle). */
+  /** B16e: an animated model. */
   rig?: Rig;
+  /** B16f: the pack's flash images, once loaded. */
+  flashTex?: { star?: THREE.Texture; flame?: THREE.Texture };
+  /** B16f: its files were asked for. */
+  loading?: boolean;
 }
 
 /** B16e: an animated gun: its clips, the pose to go back to, and what its casings look like. */
 interface Rig {
+  pack: GunPack;
   mixer: THREE.AnimationMixer;
-  actions: Map<RifleClip, THREE.AnimationAction>;
+  actions: Map<GunClip, THREE.AnimationAction>;
   rest: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[];
   caseGeo?: THREE.BufferGeometry;
-  caseMat?: THREE.Material;
-  playing: RifleClip | null;
+  caseMat?: THREE.Material[];
+  playing: GunClip | null;
 }
 
-/** B16e: something the rifle's clips do at a set time: a sound, or the old magazine leaving the gun. */
-export type GunCue = RifleSound | "mag-drop";
+/** B16e: something a gun's clips do at a set time: one of its sounds, or the old magazine leaving the gun. */
+export interface GunCue {
+  gun: WeaponId;
+  /** a sound of the gun's pack (`sounds/<dir>/<sound>.wav`), or "mag-drop" */
+  what: string;
+}
+
+/** A cue waiting to come due; "eject" (a casing, B16f: when the pump or bolt goes back) and "clip" stay inside. */
+interface Pending {
+  gun: WeaponId;
+  what: string;
+  t: number;
+  clip?: GunClip;
+  speed?: number;
+}
 
 function build(id: WeaponId): Model {
   const g = new THREE.Group();
@@ -142,9 +156,42 @@ function flashTexture(long: boolean): THREE.Texture {
   return t;
 }
 
-/** Spent casings (B16b): brass for bullets, red for shotgun shells. */
+/** Spent casings (B16b): brass for bullets, red for shotgun shells (until a pack's own case loads). */
 const BRASS = new THREE.MeshLambertMaterial({ color: 0xc9a043, emissive: 0x2a1e06 });
 const SHELL = new THREE.MeshLambertMaterial({ color: 0xa8281e, emissive: 0x200404 });
+
+/**
+ * B16f: a pack's spent case as one geometry (the shotgun shell is two meshes, hull and head), in plain floats with
+ * each mesh's node transform baked in (meshopt-quantized files keep their size on the node), centred to spin.
+ */
+function bakeCase(root: THREE.Object3D): { geo: THREE.BufferGeometry; mats: THREE.Material[] } | null {
+  root.updateMatrixWorld(true);
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const g = new THREE.BufferGeometry();
+    for (const name of ["position", "normal"]) {
+      const a = mesh.geometry.getAttribute(name);
+      if (!a) continue;
+      const arr = new Float32Array(a.count * 3);
+      for (let i = 0; i < a.count; i++) arr.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
+      g.setAttribute(name, new THREE.BufferAttribute(arr, 3));
+    }
+    const idx = mesh.geometry.index;
+    if (idx) g.setIndex(Array.from(idx.array as ArrayLike<number>));
+    g.applyMatrix4(mesh.matrixWorld);
+    geos.push(g);
+    mats.push(mesh.material as THREE.Material);
+  });
+  if (!geos.length) return null;
+  const geo = geos.length === 1 ? geos[0]! : mergeGeometries(geos, true);
+  if (!geo) return null;
+  if (geos.length === 1) geo.addGroup(0, geo.index ? geo.index.count : geo.attributes.position!.count, 0);
+  geo.center();
+  return { geo, mats };
+}
 
 export class Viewmodel {
   readonly scene = new THREE.Scene();
@@ -152,17 +199,24 @@ export class Viewmodel {
   private readonly models = new Map<WeaponId, Model>();
   private readonly rig = new THREE.Group();
   private current: Model | null = null;
+  private currentId: WeaponId | null = null;
   private readonly flash: THREE.Mesh;
   private readonly flame: THREE.Group;
-  /** B16e: flash images from the rifle pack in use (tests). */
+  private readonly starMat: THREE.MeshBasicMaterial;
+  private readonly flameMat: THREE.MeshBasicMaterial;
+  private readonly drawnStar: THREE.Texture;
+  private readonly drawnFlame: THREE.Texture;
+  /** B16e: flash images from the gun packs in use (tests). */
   flashImages = 0;
-  /** B16e: the rifle's timed sounds and magazine drop, in seconds from now; cleared when the gun is put away. */
-  private cues: { cue: GunCue; t: number }[] = [];
+  /** B16e: the guns' timed sounds, casings and magazine drops, in seconds from now; cleared when the gun is put away. */
+  private cues: Pending[] = [];
   private caseSoundT = 0;
   /** B16e: called when a cue comes due (main plays the sound or drops the magazine). */
   onCue: ((cue: GunCue) => void) | null = null;
-  /** B16e: clips started, by name (tests). */
-  readonly clipsPlayed: Partial<Record<RifleClip, number>> = {};
+  /** B16f: called when a gun's files are first needed (main loads its sounds). */
+  onNeed: ((id: WeaponId) => void) | null = null;
+  /** B16e: clips started, by gun and name (tests). */
+  readonly clipsPlayed: Partial<Record<WeaponId, Partial<Record<GunClip, number>>>> = {};
   private readonly flashLight = new THREE.PointLight(0xffb060, 0, 1.2, 1.5);
   private flashT = 0;
   private readonly casings: { mesh: THREE.Mesh; v: THREE.Vector3; spin: THREE.Vector3; life: number }[] = [];
@@ -192,22 +246,23 @@ export class Viewmodel {
       m.group.visible = false;
       this.rig.add(m.group);
       this.models.set(id, m);
-      if (id === "carbine") void this.loadRifle(m);
-      else void this.loadGun(id, m);
     }
     // B16b: a star facing the camera plus a long flame seen from the side; HDR colour so the High look blooms it
-    const flashMat = (long: boolean): THREE.MeshBasicMaterial =>
-      new THREE.MeshBasicMaterial({ map: flashTexture(long), color: new THREE.Color(3, 2.6, 2.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), flashMat(false));
+    const flashMat = (tex: THREE.Texture): THREE.MeshBasicMaterial =>
+      new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(3, 2.6, 2.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    this.drawnStar = flashTexture(false);
+    this.drawnFlame = flashTexture(true);
+    this.starMat = flashMat(this.drawnStar);
+    this.flameMat = flashMat(this.drawnFlame);
+    this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), this.starMat);
     this.flash.visible = false;
     this.scene.add(this.flash);
-    // B16e: three flame planes in a star round the barrel (the rifle pack's advice), base at the muzzle
-    const flameMat = flashMat(true);
+    // B16e: three flame planes in a star round the barrel (the packs' advice), base at the muzzle
     this.flame = new THREE.Group();
     for (let k = 0; k < 3; k++) {
       const arm = new THREE.Group();
       arm.rotation.z = (k * Math.PI) / 3;
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.15), flameMat);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.15), this.flameMat);
       plane.rotation.y = Math.PI / 2; // edge-on to the barrel: the texture's left edge (its base) toward the camera
       plane.position.z = -0.15;
       arm.add(plane);
@@ -215,18 +270,6 @@ export class Viewmodel {
     }
     this.flame.visible = false;
     this.scene.add(this.flame);
-    // B16e: the pack's flash images replace the drawn ones once they load (the drawn ones stay if they fail)
-    const tl = new THREE.TextureLoader();
-    const swap = (file: string, mat: THREE.MeshBasicMaterial): void => {
-      tl.load(`${import.meta.env.BASE_URL}fx/${file}`, (t) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        mat.map = t;
-        mat.needsUpdate = true;
-        this.flashImages++;
-      });
-    };
-    swap("muzzle-star.png", this.flash.material as THREE.MeshBasicMaterial);
-    swap("muzzle-flash.png", flameMat);
     this.scene.add(this.flashLight);
     for (let i = 0; i < 12; i++) {
       const mesh = new THREE.Mesh(this.casingGeo, BRASS);
@@ -236,35 +279,34 @@ export class Viewmodel {
     }
   }
 
-  /** B16d: swap a gun's boxes for the user's model once it loads. */
-  private async loadGun(id: Exclude<WeaponId, "carbine">, m: Model): Promise<void> {
-    const spec = GUN_MODELS[id];
-    const scene = await loadModel(spec.file);
-    if (!scene) return;
-    const b = boundsOf(scene);
-    const fit = gunFit(b, barrelHeight(scene, b), { length: spec.length, muzzleZ: m.muzzle.z, muzzleY: m.muzzle.y });
-    const holder = new THREE.Group();
-    holder.position.set(...fit.position);
-    holder.rotation.y = Math.PI / 2;
-    holder.scale.setScalar(fit.scale);
-    holder.add(scene);
-    scene.traverse((o) => {
-      o.frustumCulled = false; // skinned parts keep their file-scale bounds: never cull them in this tiny scene
-    });
-    for (const c of m.group.children) c.visible = false;
-    m.group.add(holder);
-    m.sightY = fit.top;
-    m.real = true;
+  /** B16f: start loading a gun's files (model, case, magazine, flash images; main its sounds), once. */
+  need(id: WeaponId): void {
+    const m = this.models.get(id);
+    if (!m || m.loading) return;
+    m.loading = true;
+    this.onNeed?.(id);
+    void this.loadPack(id, m);
+    const dir = GUN_PACKS[id].dir;
+    const tl = new THREE.TextureLoader();
+    m.flashTex = {};
+    for (const [key, file] of [["star", "muzzle-star.png"], ["flame", "muzzle-flash.png"]] as const) {
+      tl.load(`${import.meta.env.BASE_URL}fx/${dir}/${file}`, (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        m.flashTex![key] = t;
+        this.flashImages++;
+      });
+    }
   }
 
   /**
-   * B16e: the rifle. The file is in metres along +Z (zero at the grip): turn it to face -Z and put its Muzzle marker
+   * B16e: a gun pack. The file is in metres along +Z (zero at the grip): turn it to face -Z and put its Muzzle marker
    * on the box gun's muzzle, so flashes, tracers and casings come from the same place. Its clips lose the tracks
-   * the game does itself (render/rifle.ts) and play in place.
+   * the game does itself (render/gunpacks.ts) and play in place.
    */
-  private async loadRifle(m: Model): Promise<void> {
+  private async loadPack(id: WeaponId, m: Model): Promise<void> {
+    const pack = GUN_PACKS[id];
     // the magazine is for the one that falls out on a reload (render/drops.ts reads it when it's needed)
-    const [scene, kase] = await Promise.all([loadModel("rifle"), loadModel("rifle-case"), loadModel("rifle-magazine")]);
+    const [scene, kase] = await Promise.all([loadModel(pack.model), loadModel(pack.caseModel), pack.magModel ? loadModel(pack.magModel) : null]);
     if (!scene) return;
     const holder = new THREE.Group();
     holder.rotation.y = Math.PI;
@@ -279,7 +321,7 @@ export class Viewmodel {
     const muzzle = at("Muzzle");
     if (!muzzle) {
       m.group.remove(holder);
-      console.warn("rifle model has no Muzzle marker; keeping the placeholder");
+      console.warn(`${pack.model} model has no Muzzle marker; keeping the placeholder`);
       return;
     }
     holder.position.copy(m.muzzle).sub(muzzle);
@@ -287,48 +329,39 @@ export class Viewmodel {
     m.adsEye = at("SightEye") ?? undefined;
     scene.traverse((o) => {
       o.frustumCulled = false;
+      if (HIDDEN_PARTS.includes(o.name)) o.visible = false; // the game throws its own case
     });
     const mixer = new THREE.AnimationMixer(scene);
-    const actions = new Map<RifleClip, THREE.AnimationAction>();
+    const actions = new Map<GunClip, THREE.AnimationAction>();
     const animated = new Set<string>();
-    for (const name of Object.keys(CLIP_LENGTH) as RifleClip[]) {
+    for (const name of Object.keys(pack.clips) as GunClip[]) {
       const src = THREE.AnimationClip.findByName(scene.animations, name);
       if (!src) continue;
       const tracks = src.tracks.filter((t) => !droppedTrack(t.name));
       for (const t of tracks) animated.add(t.name.slice(0, t.name.lastIndexOf(".")));
       const a = mixer.clipAction(new THREE.AnimationClip(name, src.duration, tracks));
       a.setLoop(THREE.LoopOnce, 1);
-      a.clampWhenFinished = true; // the README: play once and keep the last frame
+      a.clampWhenFinished = true; // the READMEs: play once and keep the last frame
       actions.set(name, a);
     }
     const rest = [...animated].flatMap((n) => {
       const o = scene.getObjectByName(n);
       return o ? [{ o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }] : [];
     });
-    let caseGeo: THREE.BufferGeometry | undefined;
-    let caseMat: THREE.Material | undefined;
-    kase?.updateMatrixWorld(true);
-    kase?.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.isMesh && !caseGeo) {
-        // the compressed file keeps its size on the node (quantized vertices): bake it in, and spin round the middle
-        caseGeo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld).center();
-        caseMat = mesh.material as THREE.Material;
-      }
-    });
-    m.rig = { mixer, actions, rest, caseGeo, caseMat, playing: null };
+    const baked = kase ? bakeCase(kase) : null;
+    m.rig = { pack, mixer, actions, rest, caseGeo: baked?.geo, caseMat: baked?.mats, playing: null };
     for (const c of m.group.children) if (c !== holder) c.visible = false;
     m.real = true;
   }
 
-  /** B16e: a reflection map for the guns' metal (the rifle is real PBR metal: without one it renders black). */
+  /** B16e: a reflection map for the guns' metal (real PBR metal: without one it renders black). */
   setEnvironment(t: THREE.Texture): void {
     this.scene.environment = t;
     this.scene.environmentIntensity = 0.45; // a white studio room at full strength turns the sight into chrome
   }
 
-  /** B16e: play one of the rifle's clips at `speed`, with its sounds. */
-  private play(m: Model, clip: RifleClip, speed: number): void {
+  /** B16e: play one of a gun's clips at `speed`, with its sounds. */
+  private play(id: WeaponId, m: Model, clip: GunClip, speed: number): void {
     const rig = m.rig;
     const a = rig?.actions.get(clip);
     if (!rig || !a) return;
@@ -337,8 +370,9 @@ export class Viewmodel {
     a.timeScale = speed;
     a.play();
     rig.playing = clip;
-    this.clipsPlayed[clip] = (this.clipsPlayed[clip] ?? 0) + 1;
-    for (const c of clipCues(clip, speed)) this.cues.push({ cue: c.sound, t: c.at });
+    const n = (this.clipsPlayed[id] ??= {});
+    n[clip] = (n[clip] ?? 0) + 1;
+    for (const c of clipCues(rig.pack, clip, speed)) this.cues.push({ gun: id, what: c.sound, t: c.at });
   }
 
   /** B16e: back to the file's pose (bolt forward, magazine in), and no pending cues: the gun was put away. */
@@ -355,25 +389,46 @@ export class Viewmodel {
     rig.playing = null;
   }
 
-  /** B16e: the held gun is animated (its own reload and dry-fire sounds play from cues, not the drawn ones). */
+  /** B16e: the gun is animated (its own reload and dry-fire sounds play from cues, not the drawn ones). */
   animated(id: WeaponId): boolean {
     return !!this.models.get(id)?.rig;
   }
 
-  /** B16e: a reload started with `magLeft` rounds in, lasting `seconds` (the game's time for it). */
-  reloadStart(id: WeaponId, magLeft: number, seconds: number): void {
+  /** The held gun's model, if `id` is held and animated. */
+  private held(id: WeaponId): Model | null {
     const m = this.models.get(id);
-    if (!m?.rig || m !== this.current) return;
+    return m?.rig && m === this.current ? m : null;
+  }
+
+  /** B16e: a reload started with `magLeft` rounds in, lasting `seconds` (the game's time for it, or its first shell). */
+  reloadStart(id: WeaponId, magLeft: number, seconds: number): void {
+    const m = this.held(id);
+    if (!m) return;
+    if (WEAPONS[id].shellReload) return this.shellIn(id, magLeft, seconds);
     const clip = reloadClip(magLeft);
-    const speed = clipSpeed(clip, seconds);
-    this.play(m, clip, speed);
-    this.cues.push({ cue: "mag-drop", t: MAG_DROP_AT / speed });
+    const speed = reloadSpeed(m.rig!.pack, clip, seconds);
+    this.play(id, m, clip, speed);
+    if (m.rig!.pack.magModel) this.cues.push({ gun: id, what: "mag-drop", t: MAG_DROP_AT / speed });
+  }
+
+  /**
+   * B16f: the shotgun loads a shell lasting `seconds`, with `magLeft` in the gun: one LoadShell, or into an empty
+   * gun LoadShellOpen then PumpClose (the shell goes into the chamber). Called for each shell of a reload.
+   */
+  shellIn(id: WeaponId, magLeft: number, seconds: number): void {
+    const m = this.held(id);
+    if (!m) return;
+    const pack = m.rig!.pack;
+    const clips = shellClips(magLeft);
+    const speed = clipSpeed(pack, clips, seconds);
+    this.play(id, m, clips[0]!, speed);
+    if (clips[1]) this.cues.push({ gun: id, what: "clip", clip: clips[1], speed, t: (pack.clips[clips[0]!] ?? 0) / speed });
   }
 
   /** B16e: the trigger on an empty gun. With rounds in reserve a reload starts on the same tick and takes over. */
   dryFire(id: WeaponId): void {
-    const m = this.models.get(id);
-    if (m?.rig && m === this.current) this.play(m, "DryFire", 1);
+    const m = this.held(id);
+    if (m) this.play(id, m, "DryFire", 1);
   }
 
   /** B16d: the guns now drawn with the user's models (for the smoke test). */
@@ -386,12 +441,23 @@ export class Viewmodel {
     this.camera.updateProjectionMatrix();
   }
 
-  /** A shot from the held gun; `magLeft` is what is left in the magazine after it (B16e: the rifle's last round). */
+  /** A shot from the held gun; `magLeft` is what is left in the magazine after it (B16e: the last round). */
   fire(id: WeaponId, magLeft = 1): void {
-    const m = this.models.get(id);
-    if (m?.rig && m === this.current) this.play(m, fireClip(magLeft), 1);
+    const m = this.held(id);
+    let caseDelay = 0;
+    if (m) {
+      const pack = m.rig!.pack;
+      const clip = fireClip(magLeft);
+      const speed = fireSpeed(pack, clip, WEAPONS[id].interval);
+      this.play(id, m, clip, speed);
+      caseDelay = pack.caseAt / speed;
+    }
     this.kickVel += id === "breacher" ? 9 : id === "sidewinder" ? 5 : 3.2;
     this.flashT = 0.045;
+    // B16f: the held gun's own flash images once loaded, else the drawn ones
+    const tex = this.models.get(id)?.flashTex;
+    this.setMap(this.starMat, tex?.star ?? this.drawnStar);
+    this.setMap(this.flameMat, tex?.flame ?? this.drawnFlame);
     this.flash.rotation.z = Math.random() * Math.PI;
     const s = id === "breacher" ? 1.8 : id === "wasp" ? 0.8 : 1;
     this.flash.scale.setScalar(s * (0.8 + Math.random() * 0.4));
@@ -399,7 +465,15 @@ export class Viewmodel {
     this.flame.rotation.z = Math.random() * Math.PI;
     this.flashLight.intensity = 0.6 * s;
     this.firedSinceUpdate = true;
-    this.ejectCasing(id);
+    // B16f: a pump or bolt gun throws its case when the pump or bolt goes back, not on the shot
+    if (caseDelay > 0) this.cues.push({ gun: id, what: "eject", t: caseDelay });
+    else this.ejectCasing(id);
+  }
+
+  private setMap(mat: THREE.MeshBasicMaterial, t: THREE.Texture): void {
+    if (mat.map === t) return;
+    mat.map = t;
+    mat.needsUpdate = true;
   }
 
   /** A spent casing flies out to the right and up, spinning, and falls out of view. */
@@ -412,9 +486,9 @@ export class Viewmodel {
     const rig = m.rig;
     c.mesh.geometry = rig?.caseGeo ?? (shell ? this.shellGeo : this.casingGeo);
     c.mesh.material = rig?.caseMat ?? (shell ? SHELL : BRASS);
-    // B16e: the rifle's cases are heard landing, a moment later (at most one every 0.2 s, or full auto is a rattle)
+    // B16e: a pack's cases are heard landing, a moment later (at most one every 0.2 s, or full auto is a rattle)
     if (rig && this.caseSoundT <= 0) {
-      this.cues.push({ cue: "case-hits-ground", t: 0.45 + Math.random() * 0.15 });
+      this.cues.push({ gun: id, what: rig.pack.landSound, t: 0.45 + Math.random() * 0.15 });
       this.caseSoundT = 0.2;
     }
     c.mesh.position.copy(m.eject).applyMatrix4(m.group.matrixWorld);
@@ -433,6 +507,7 @@ export class Viewmodel {
   }
 
   update(dt: number, gun: GunState, opts: { lookDX: number; lookDY: number; speed: number; sprinting: boolean; onGround: boolean; bob: number }): void {
+    for (const g of gun.loadout) this.need(g); // B16f: load the guns in your hands' loadout
     const id = gun.loadout[gun.slot];
     const model = this.models.get(id)!;
     if (model !== this.current) {
@@ -442,13 +517,14 @@ export class Viewmodel {
       }
       model.group.visible = true;
       this.current = model;
+      this.currentId = id;
     }
     const def = WEAPONS[id];
-    // B16e: the rifle's clips and their timed cues
+    // B16e: the clips and their timed cues
     if (model.rig) {
       // a reload that ended or was cut short by the authority (ammo in, or a correction): stop holding its pose
-      const reloading = model.rig.playing === "Reload" || model.rig.playing === "ReloadEmpty";
-      if (reloading && gun.reload === 0 && !this.cues.some((c) => c.cue === "magazine-in" || c.cue === "bolt-release")) model.rig.playing = null;
+      const p = model.rig.playing;
+      if ((p === "Reload" || p === "ReloadEmpty") && gun.reload === 0 && !this.cues.some((c) => c.gun === id && c.what !== "eject")) model.rig.playing = null;
       model.rig.mixer.update(dt);
     }
     this.caseSoundT -= dt;
@@ -456,7 +532,12 @@ export class Viewmodel {
       for (const c of this.cues) c.t -= dt;
       const due = this.cues.filter((c) => c.t <= 0);
       this.cues = this.cues.filter((c) => c.t > 0);
-      for (const c of due) this.onCue?.(c.cue);
+      for (const c of due) {
+        if (c.gun !== this.currentId) continue;
+        if (c.what === "eject") this.ejectCasing(c.gun);
+        else if (c.what === "clip") this.play(c.gun, model, c.clip!, c.speed ?? 1);
+        else this.onCue?.({ gun: c.gun, what: c.what });
+      }
     }
 
     // Recoil kick spring: semi-implicit Euler in small substeps, so it stays stable even at very low FPS.

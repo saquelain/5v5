@@ -19,10 +19,10 @@
 | Model | Used for | Spec | Status | Source / licence |
 |---|---|---|---|---|
 | K-7 Carbine (FP) | B2 first-person weapon | weapon rules above | **in, B16e: the user's rifle pack** (`rifle.glb`, animated, 0.85 m; case, magazine, 8 sounds, flash images) | the pack's README: "free to use in your games"; replaced B16d's `carbine.glb` (Daewoo K1A, TastyTony) |
-| Wasp SMG (FP) | B2 | weapon rules above | **in, B16d** (`smg.glb`, 0.4 m) | HK MP5K, TastyTony, CC-BY-4.0 |
-| Breacher shotgun (FP) | B2 | weapon rules above | **in, B16d** (`shotgun.glb`, 0.92 m, steel grey) | Mossberg 590, TastyTony, CC-BY-4.0 |
-| Sidewinder pistol (FP) | B2 | weapon rules above | **in, B16d** (`pistol.glb`, 0.2 m, steel grey) | G17, TastyTony, CC-BY-4.0 |
-| Longline sniper (FP) | B11a | weapon rules above | **in, B16d** (`sniper.glb`, 1.12 m; the scope overlay still covers it when aimed) | M24, TastyTony, CC-BY-4.0 |
+| Wasp SMG (FP) | B2 | weapon rules above | **in, B16f: the user's SMG pack** (`smg.glb`, animated; case, magazine, 8 sounds, flash images) | the pack's README: "free to use in your games"; replaced B16d's HK MP5K (TastyTony) |
+| Breacher shotgun (FP) | B2 | weapon rules above | **in, B16f: the user's shotgun pack** (`shotgun.glb`, animated, shell by shell; shell, 6 sounds, flash images) | the pack's README; replaced B16d's Mossberg 590 (TastyTony) |
+| Sidewinder pistol (FP) | B2 | weapon rules above | **in, B16f: the user's pistol pack** (`pistol.glb`, animated; case, magazine, 8 sounds, flash images) | the pack's README; replaced B16d's G17 (TastyTony) |
+| Longline sniper (FP) | B11a | weapon rules above | **in, B16f: the user's sniper pack** (`sniper.glb`, animated bolt; case, magazine, 9 sounds, flash images, the scope image) | the pack's README; replaced B16d's M24 (TastyTony) |
 | Practice dummy | B2 range | ~1.8 m tall, origin at feet | placeholder | n/a |
 | Operative (default) | B3 other players and bots | operative rules above | **REQUESTED** (B3 uses hitbox-sized boxes with a squad-colour visor and band; needed by B5/B6 playtests) | n/a |
 | Data Core | B6a: the objective, on the floor and on a carrier's back | prop rules above | **in, B16d** (`datacore.glb`: 0.66 m tall on the floor, 0.42 m on a back; its own cyan glow) | Sci Fi Power Cell, roger.soucy, CC-BY-4.0 |

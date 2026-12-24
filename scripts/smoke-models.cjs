@@ -27,17 +27,24 @@ const { chromium } = require("playwright");
   await page.goto("http://localhost:4173/?quality=low&mode=range");
   await ready();
   await enter();
-  await page.waitForFunction(() => window.__echo.models().realGuns.length === 5, null, { timeout: 30000 }).catch(() => {});
-  const range = await models();
+  // B16f: a gun's files load once it is in your loadout: the carbine and the Sidewinder first, each T brings the next
+  await page.waitForFunction(() => window.__echo.models().realGuns.length === 2, null, { timeout: 30000 }).catch(() => {});
+  const first = await models();
   const held = [];
+  const heldReal = async () => {
+    const h = (await page.evaluate(() => window.__echo.weapon())).held;
+    await page.waitForFunction((g) => window.__echo.models().realGuns.includes(g), h, { timeout: 20000, polling: 100 }).catch(() => {});
+    held.push(h);
+  };
   for (let k = 0; k < 4; k++) {
-    held.push((await page.evaluate(() => window.__echo.weapon())).held);
+    await heldReal();
     await page.keyboard.press("KeyT");
     await page.waitForTimeout(600);
   }
   await page.keyboard.press("Digit2");
   await page.waitForTimeout(800);
-  held.push((await page.evaluate(() => window.__echo.weapon())).held);
+  await heldReal();
+  const range = await models();
   if (shot) await page.screenshot({ path: `${shot}-range.png` });
 
   // ---- a Blacksite match: consoles, cores, doors
@@ -48,7 +55,7 @@ const { chromium } = require("playwright");
     window.__echo.devHoldBots(true);
     window.__echo.devShield();
   });
-  await page.waitForFunction(() => { const m = window.__echo.models(); return m.terminals === 3 && m.doors === 12 && m.cores > 0; }, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => { const m = window.__echo.models(); return m.terminals === 3 && m.doors === 12 && m.cores > 0 && m.realGuns.length === 2; }, null, { timeout: 30000 }).catch(() => {});
   const match = await models();
   await page.evaluate(() => window.__echo.devEvent("lockdown"));
   await page.waitForFunction(() => window.__echo.match().doorsShown > 0, null, { timeout: 25000 }).catch(() => {});
@@ -87,8 +94,10 @@ const { chromium } = require("playwright");
   const blockedPlaying = await page.evaluate(() => window.__echo.playing && window.__echo.state().alive !== false);
 
   const checks = {
-    allFilesLoad: ["rifle", "rifle-case", "rifle-magazine", "smg", "shotgun", "pistol", "sniper", "terminal", "datacore", "blastdoor"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
-    fiveGunModels: range.realGuns.length === 5,
+    allFilesLoad: ["rifle", "rifle-case", "rifle-magazine", "pistol", "pistol-case", "pistol-magazine", "terminal", "datacore", "blastdoor"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
+    // B16f: a match with the carbine and the Sidewinder never fetches the other three guns
+    onlyLoadoutGuns: ["smg", "shotgun", "sniper"].every((n) => !match.requested.includes(n)) && first.realGuns.length === 2,
+    fiveGunModels: range.realGuns.length === 5 && ["smg", "smg-case", "smg-magazine", "shotgun", "shotgun-shell", "sniper", "sniper-case", "sniper-magazine"].every((n) => range.loaded.includes(n)),
     switchesDrawModels: new Set(held).size === 5 && held.every((h) => range.realGuns.includes(h)),
     consolesAreModels: match.terminals === 3,
     coresAreModels: match.cores > 0 && match.cores === match.coresShown,

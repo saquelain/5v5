@@ -415,6 +415,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; f
 .scope i:nth-child(2) { top: 0; bottom: 0; left: 50%; width: 1px; }
 .scope b { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #ff4a4a; box-shadow: 0 0 6px #ff4a4a; }
 .hud.scoped .crosshair { display: none; }
+/* B16f: the sniper pack's scope image: as high as the screen, centred, the rest filled with its dark (#040507) */
+/* (a background-color would also fill the image's clear middle: the sides are a gradient beside the square image) */
+.scope.img { background-image: var(--scope-img), linear-gradient(to right, #040507 calc(50% - 50vh), transparent calc(50% - 50vh), transparent calc(50% + 50vh), #040507 calc(50% + 50vh));
+  background-position: center, center; background-size: auto 100%, 100% 100%; background-repeat: no-repeat, no-repeat; }
+.scope.img i, .scope.img b { display: none; }
 /* B11a: with two picker rows the panel is tall: on a short screen it goes compact (smaller logo, no tag line,
    one-line cards) so ENTER, both rows and the folds fit in 576 px */
 @media (max-height: 780px) {

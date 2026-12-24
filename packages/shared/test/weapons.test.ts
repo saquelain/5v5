@@ -93,10 +93,24 @@ describe("reloading", () => {
     run(g, m, Math.ceil((WEAPONS.carbine.reload - WEAPONS.carbine.reloadPartial!) / TICK_DT) + 1, 0);
     expect(g.mag[0]).toBe(25);
     expect(reloadTime(WEAPONS.carbine, 1)).toBeLessThan(reloadTime(WEAPONS.carbine, 0));
-    for (const id of ["wasp", "breacher", "sidewinder", "longline"] as const) {
-      expect(reloadTime(WEAPONS[id], 3)).toBe(WEAPONS[id].reload);
-      expect(reloadTime(WEAPONS[id], 0)).toBe(WEAPONS[id].reload);
-    }
+    // B16f: every magazine gun has two times (the user's "Two times, like the rifle"); each partial is quicker
+    expect([WEAPONS.wasp, WEAPONS.sidewinder, WEAPONS.longline].map((d) => [reloadTime(d, 3), reloadTime(d, 0)])).toEqual([[1.4, 1.8], [1.1, 1.4], [2.4, 3.0]]);
+  });
+
+  it("B16f: a shell into an empty shotgun also closes the pump; the rest take the shell time", () => {
+    const def = WEAPONS.breacher;
+    expect(reloadTime(def, 0)).toBeCloseTo(def.reload + def.shellChamber!, 5); // 0.8 s
+    expect(reloadTime(def, 1)).toBe(def.reload);
+    const { g, m } = ready("breacher");
+    g.mag[0] = 0;
+    run(g, m, 1, RELOAD);
+    expect(g.reload).toBeCloseTo(0.8, 5);
+    run(g, m, Math.floor(0.5 / TICK_DT) + 2, 0);
+    expect(g.mag[0]).toBe(0); // a plain shell's time has passed: still chambering
+    run(g, m, Math.ceil(0.3 / TICK_DT), 0);
+    expect(g.mag[0]).toBe(1);
+    expect(g.reload).toBeGreaterThan(0.4); // the second shell is a plain 0.5 s one
+    expect(g.reload).toBeLessThanOrEqual(0.5 + 1e-6);
   });
 
   it("dry trigger starts a reload; switching cancels it", () => {
