@@ -97,6 +97,51 @@ describe("rooms and matchmaking (B8c)", () => {
     expect(l.rooms.size).toBe(2);
   });
 
+  it("a page reload whose join beats the old socket's close takes the seat over, not a new room (quick play)", () => {
+    const { l, join, step } = lobby();
+    const bob = join("bob");
+    join("other");
+    step(2);
+    const { room: code, token, id } = bob.last("welcome")!;
+    const back = join("bob", { token: token! }); // the old tab's close has not reached the server yet
+    step(2);
+    expect(back.last("welcome")).toMatchObject({ room: code, id, resumed: true });
+    expect(bob.closed?.code).toBe(4005); // the old connection is let go: it has no seat now
+    l.disconnect(bob); // its close arrives late: the seat stays with the new page
+    step(5);
+    const room = [...l.rooms.values()][0]!;
+    expect(l.rooms.size).toBe(1);
+    expect(room.humans).toBe(2);
+    expect(room.away).toBe(0);
+    expect(back.closed).toBeNull();
+  });
+
+  it("a still-connected seat's token finds its room first, even with ?room=new (the routing, not just the room)", () => {
+    const { l, join, step } = lobby();
+    const host = join("host", { room: "new" });
+    step(2);
+    const { room: code, token, id } = host.last("welcome")!;
+    const back = join("host", { token: token!, room: "new" }); // before the old close: must not open a second room
+    step(2);
+    expect(back.last("welcome")).toMatchObject({ room: code, id, resumed: true });
+    expect(l.rooms.size).toBe(1);
+  });
+
+  it("the old token stops working once a seat is taken over (one seat, one tab)", () => {
+    const { join, step } = lobby();
+    const bob = join("bob");
+    step(2);
+    const { token, id } = bob.last("welcome")!;
+    const back = join("bob", { token: token! });
+    step(2);
+    const again = join("bob", { token: token! }); // the replaced tab retries with what it had
+    step(2);
+    expect(back.last("welcome")!.id).toBe(id);
+    expect(again.last("welcome")!.id).not.toBe(id);
+    expect(again.last("welcome")!.resumed).toBeUndefined();
+    expect(back.closed).toBeNull();
+  });
+
   it("an empty public room closes at once; an empty private room keeps its code 10 min; held seats keep a room open", () => {
     const { l, join, step, wait } = lobby({ holdMs: 2000 });
     const pub = join("a");

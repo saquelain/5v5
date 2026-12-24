@@ -128,9 +128,17 @@ export class Room {
     return !!this.world && !this.world.match?.over;
   }
 
-  /** B8c: the seat this token holds is in this room. */
+  /** B8c: the seat this token holds is in this room (held, or still connected: see `liveSeat`). */
   holds(token: unknown): boolean {
-    return typeof token === "string" && this.held.has(token);
+    return typeof token === "string" && (this.held.has(token) || this.liveSeat(token) !== undefined);
+  }
+
+  /** A seated member with this token. A page reload's new join can reach the server before the old socket's close:
+   *  the seat is not held yet, but the token is the same seat (2026-12-24). */
+  private liveSeat(token: string, not?: Member): Member | undefined {
+    if (!token) return undefined;
+    for (const x of this.members.values()) if (x !== not && x.id && x.token === token) return x;
+    return undefined;
   }
 
   get connections(): number {
@@ -211,6 +219,7 @@ export class Room {
           m.lagIn = new LagQueue<ClientMsg>(lag, 11);
           m.lagOut = new LagQueue<Uint8Array>(lag, 23);
         }
+        if (typeof msg.token === "string" && this.world) this.takeOver(msg.token, m);
         const seat = typeof msg.token === "string" && this.world ? this.held.get(msg.token) : undefined;
         if (seat && msg.token) {
           this.held.delete(msg.token);
@@ -268,6 +277,15 @@ export class Room {
       if (input) this.world.queueInput(m.id, input);
       return;
     }
+  }
+
+  /** The seat's old connection is still open (its close is late, or the tab was duplicated): let it go as if it had
+   *  dropped, so the join below resumes the seat. 4005 tells that tab not to reconnect; its token is spent. */
+  private takeOver(token: string, m: Member): void {
+    const old = this.liveSeat(token, m);
+    if (!old) return;
+    this.disconnect(old.conn);
+    old.conn.close(4005, "this seat was opened in another tab");
   }
 
   /** B8b: a returning player takes their seat back: same operative, a fresh view and codec state, a new token. */

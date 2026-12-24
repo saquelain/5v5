@@ -2,7 +2,7 @@
 // Both join one room over WebSocket, see each other (named, not [BOT]), walk with near-zero correction, Alice shoots
 // Bob and the server confirms the hit; nobody gets anyone else's private data; Bob leaves and a [BOT] takes his place.
 // B8b: Bob's connection drops and his client gets the same seat back; a page reload does too; when he leaves for
-// good his seat is held (3 s here), then a [BOT] drives his operative.
+// good his seat is held (8 s here), then a [BOT] drives his operative.
 // B8c: the same server also serves the built client: a page from it opens a private room (?room=new, the code goes
 // into the address bar), a second joins it by code (lower case), a third quick-plays into Alice's public match, and
 // a wrong code is refused for good.
@@ -26,7 +26,7 @@ const path = require("node:path");
   const port = 8790 + Math.floor(Math.random() * 100);
   // one process (`node --import tsx`), so kill() stops the server itself: `npx tsx` left it running after every run,
   // and a later run that drew the same port quietly played on that old server (its old rooms, its old code)
-  const server = spawn(process.execPath, ["--import", "tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "3000", CLIENT_DIR: path.join(__dirname, "../packages/client/dist") }, stdio: ["ignore", "pipe", "pipe"] });
+  const server = spawn(process.execPath, ["--import", "tsx", path.join(__dirname, "../packages/server/src/index.ts")], { env: { ...process.env, PORT: String(port), ECHO_DEV: "1", BOTS: "easy", HOLD_MS: "8000", CLIENT_DIR: path.join(__dirname, "../packages/client/dist") }, stdio: ["ignore", "pipe", "pipe"] });
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
@@ -294,8 +294,12 @@ const path = require("node:path");
     // why he didn't move, if he didn't: dead, unshielded (a lost devShield), inputs stuck, or no pointer lock
     const bobAfterWalk = await B.page.evaluate(() => { const c = window.__echo.combat().me; const n = window.__echo.net(); return { alive: c && c.alive, protected: c && c.protected, hp: c && c.hp, pending: n.pending, status: n.status, locked: document.pointerLockElement !== null }; });
     // B8b reconnect 2: Bob reloads the page: the tab kept the token, so the new page gets the same seat
+    const tReload = Date.now();
     await B.page.reload();
+    await B.page.waitForFunction(() => window.__echo && window.__echo.net, null, { timeout: 20000, polling: 50 }).catch(() => {});
+    const scriptMs = Date.now() - tReload; // the new page's code is running (it joins as soon as its socket opens)
     await B.page.waitForFunction(() => window.__echo && window.__echo.ready && window.__echo.net().myId > 0, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    const seatedMs = Date.now() - tReload;
     const reload = await B.page.evaluate(() => window.__echo.net());
     const reloadReady = await B.page.evaluate(() => !!(window.__echo && window.__echo.ready));
     const reloadPlaying = await B.page.evaluate(() => !!(window.__echo && window.__echo.playing));
@@ -307,16 +311,17 @@ const path = require("node:path");
       walkFrom: bx0 ? [+bx0.x.toFixed(1), +bx0.z.toFixed(1)] : null,
       walkTo: bx1 ? [+bx1.x.toFixed(1), +bx1.z.toFixed(1)] : null,
       bobAfterWalk,
-      afterReload: { id: reload.myId, resumes: reload.resumes, status: reload.status, disconnected: reload.disconnected, room: reload.room, messagesIn: reload.messagesIn, reconnects: reload.reconnects, ready: reloadReady, playing: reloadPlaying },
+      afterReload: { id: reload.myId, resumes: reload.resumes, status: reload.status, disconnected: reload.disconnected, room: reload.room, messagesIn: reload.messagesIn, reconnects: reload.reconnects, ready: reloadReady, playing: reloadPlaying, scriptMs, seatedMs },
     };
 
-    // Bob leaves for good: his seat is held (HOLD_MS = 3 s here, 30 s normally), then a [BOT] drives his operative
+    // Bob leaves for good: his seat is held (HOLD_MS = 8 s here, 30 s normally), then a [BOT] drives his operative.
+    // (3 s was shorter than a page reload on a slow machine, 2.6-4.0 s measured: the seat went to a bot mid-reload.)
     const bobSquad = rosterA.find((p) => p.name === "Bob").squad;
     await B.ctx.close();
     await A.page.waitForTimeout(1500);
     const heldOnA = (await A.page.evaluate(() => window.__echo.combat().players)).find((p) => p.id === bobId);
     const healthHeld = await (await fetch(`http://localhost:${port}/health`)).json();
-    await A.page.waitForTimeout(3500);
+    await A.page.waitForTimeout(8500);
     const afterLeave = await A.page.evaluate(() => window.__echo.combat().players);
     const health = await (await fetch(`http://localhost:${port}/health`)).json();
     const netEnd = await A.page.evaluate(() => window.__echo.net());
