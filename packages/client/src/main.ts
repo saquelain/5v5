@@ -48,6 +48,7 @@ import {
   type BodySnap as WireBody,
   type RosterEntry,
   bodyPose,
+  chOf,
   type ScoreRow,
   type ServerMsg,
   type SimEvent,
@@ -81,7 +82,7 @@ import { Viewmodel, type GunCue } from "./render/viewmodel";
 import { GUN_PACKS } from "./render/gunpacks";
 import { MagDrops } from "./render/drops";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { OPERATOR_FILES, loadModel, modelStats } from "./render/models";
+import { CHARACTER_FILES, OPERATOR_FILES, loadModel, modelStats } from "./render/models";
 import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
@@ -666,21 +667,22 @@ transport.onMessage((msg: ServerMsg) => {
     const found = players.find((p) => p.id === myId);
     if (!found?.own || !found.move) {
       // B9a watcher (the menu): every operative comes as an anonymous body; the menu camera shows them at work
-      if (!myId) operatives.sync(msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })), 0, -1, msg.tick);
+      if (!myId) operatives.sync(msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b), ch: chOf(b.ch) })), 0, -1, msg.tick);
       return;
     }
     const snap = found as MySnap;
     // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag; enemies are
     // anonymous bodies under their per-viewer key (B7b), real or not.
     const bodies: BodySnap[] = [
-      ...players.flatMap((p) => (p.move ? [{ id: p.id, name: p.name, squad: p.squad, alive: p.alive, move: p.move }] : [])),
-      ...msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })),
+      ...players.flatMap((p) => (p.move ? [{ id: p.id, name: p.name, squad: p.squad, alive: p.alive, move: p.move, ch: chOf(p.ch) }] : [])),
+      ...msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b), ch: chOf(b.ch) })),
       ...msg.phantoms.map((ph) => ({
         id: ph.id,
         name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
         squad: ph.squad,
         alive: true,
         move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying },
+        ch: chOf(ph.ch),
       })),
     ];
     operatives.sync(bodies, myId, snap.squad, msg.tick);
@@ -1214,7 +1216,7 @@ function frame(now: number): void {
   autoQuality.frame(dt * 1000, active && !document.hidden);
   renderer.info.reset();
   // the viewmodel scene carries the guns in play and the operator showcase on the menu (B10b)
-  showcase.update(dt, menuShown && hud.overlayShown);
+  showcase.update(dt, menuShown && hud.overlayShown, picked);
   viewmodel.gunsShown = !menuShown;
   const vmPass = (!peek && !dead && !menuShown) || showcase.shown;
   if (post) {
@@ -1604,7 +1606,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount, samples: sfx.sampleStats }),
   /** B16e/B16f: the gun packs: which guns are animated, clips played per gun, flash images in use, magazines dropped and lying about. */
-  operators: () => ({ showcase: showcase.shown, rigs: operatives.rigs(), files: OPERATOR_FILES.map((f) => [f, modelStats.loaded.includes(f)]) }),
+  operators: () => ({ showcase: showcase.shown, showcaseLook: showcase.look, rigs: operatives.rigs(), files: OPERATOR_FILES.map((f) => [f, modelStats.loaded.includes(f)]), characters: CHARACTER_FILES.map((f) => [f, modelStats.requested.includes(f), modelStats.loaded.includes(f)]) }),
   guns: () => ({
     animated: (Object.keys(WEAPONS) as WeaponId[]).filter((id) => viewmodel.animated(id)),
     clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,

@@ -1,7 +1,7 @@
-import { HEAR_MARGIN, PLAYER } from "../constants.js";
+import { HEAR_MARGIN, PLAYER, type CharacterId } from "../constants.js";
 import { soundRadius } from "../sim/sound.js";
 import type { SimEvent, SoundEvent, World } from "../sim/world.js";
-import { BODY_ANG, BODY_KEY_BASE, BODY_POS, snapMatch, snapPhantom, snapPlayer, type BodySnap, type RosterEntry, type ServerMsg } from "./protocol.js";
+import { BODY_ANG, BODY_KEY_BASE, BODY_POS, chIndex, snapMatch, snapPhantom, snapPlayer, type BodySnap, type RosterEntry, type ServerMsg } from "./protocol.js";
 
 export type SnapshotMsg = Extract<ServerMsg, { t: "snapshot" }>;
 
@@ -117,7 +117,7 @@ function hears(ears: { x: number; y: number; z: number }[], e: SoundEvent): bool
 }
 
 /** A pose, quantized for the wire (B7b): cm and 1/10000 rad integers, yaw in [0, 2π). */
-function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean }): BodySnap {
+function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying: boolean }, character: CharacterId): BodySnap {
   const TAU = Math.PI * 2;
   const yaw = ((m.yaw % TAU) + TAU) % TAU;
   return {
@@ -131,6 +131,7 @@ function quantize(k: number, squad: number, alive: boolean, m: { x: number; y: n
     pitch: Math.round(m.pitch * BODY_ANG),
     crouched: m.crouched,
     carrying: m.carrying,
+    ch: chIndex(character),
   };
 }
 
@@ -145,13 +146,13 @@ export function snapshotFor(world: World, viewer: number, events: readonly SimEv
     if (p.squad === mySquad) continue;
     const src = `p:${p.id}`;
     live.add(src);
-    bodies.push(quantize(keys.key(src), p.squad, p.alive, p.move));
+    bodies.push(quantize(keys.key(src), p.squad, p.alive, p.move, p.abil.character));
   }
   for (const ph of world.phantoms) {
     if (ph.squad === mySquad) continue;
     const src = `ph:${ph.id}`;
     live.add(src);
-    bodies.push(quantize(keys.key(src), ph.squad, true, ph.move));
+    bodies.push(quantize(keys.key(src), ph.squad, true, ph.move, ph.character));
   }
   keys.keep(live);
   bodies.sort((a, b) => a.k - b.k); // list order says nothing either

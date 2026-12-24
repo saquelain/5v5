@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PLAYER as MOVE } from "@echo/shared";
-import { CLIP_SPEED, UPPER, localVelocity, pickClip, type Motion } from "../src/render/operatorAnim";
+import { CLIP_SPEED, UPPER, localVelocity, lookFor, pickClip, type Motion } from "../src/render/operatorAnim";
 
 const go = (forward: number, right = 0, extra: Partial<Motion> = {}): ReturnType<typeof pickClip> =>
   pickClip({ forward, right, up: 0, crouched: false, alive: true, ...extra });
@@ -50,5 +50,17 @@ describe("operator clips from motion (B10b)", () => {
   it("the upper body is the spine up (the legs keep walking under a shot)", () => {
     for (const b of ["mixamorigSpine1", "mixamorigNeck", "mixamorigHead", "mixamorigRightHand", "mixamorigLeftForeArm", "mixamorigLeftShoulder"]) expect(UPPER.test(b)).toBe(true);
     for (const b of ["mixamorigHips", "mixamorigLeftUpLeg", "mixamorigRightFoot", "mixamorigLeftToeBase"]) expect(UPPER.test(b)).toBe(false);
+  });
+});
+
+describe("what a body wears (B10c)", () => {
+  it("GHOST, SPECTRE and WRAITH wear their own pack on either side; the operative blue with you, tan against", () => {
+    for (const c of ["ghost", "spectre", "wraith"] as const) {
+      expect(lookFor(c, 0, 0)).toBe(c);
+      expect(lookFor(c, 2, 0)).toBe(c);
+    }
+    expect(lookFor("operative", 1, 1)).toBe("operator-blue");
+    expect(lookFor("operative", 3, 1)).toBe("operator-tan");
+    expect(lookFor(undefined, 2, 1)).toBe("operator-tan"); // an old server sends no character
   });
 });

@@ -1,5 +1,5 @@
 import { Packr, Unpackr } from "msgpackr";
-import { cleanCharacter, cleanPrimary, type BotLevel, type BotStyle, type CharacterId, type MapEventKind, type WeaponId } from "../constants.js";
+import { CHARACTER_IDS, cleanCharacter, cleanPrimary, type BotLevel, type BotStyle, type CharacterId, type MapEventKind, type WeaponId } from "../constants.js";
 import type { MapId } from "../map/maps.js";
 import type { MoveState, PlayerInput } from "../sim/movement.js";
 import type { GunState } from "../sim/weapons.js";
@@ -79,6 +79,8 @@ export interface PlayerSnap {
    * that can't be told from their phantoms'.
    */
   move?: MoveState;
+  /** B10c: the character (its look), an index into CHARACTER_IDS; with `move` only (an enemy's is on its body). */
+  ch?: number;
   /** Only in the snapshot sent to this player (B7a): nobody else gets your health, gun, charges or input ack. */
   own?: OwnSnap;
 }
@@ -120,10 +122,23 @@ export interface PhantomSnap {
   crouched: boolean;
   /** Replays the core on its back if its owner carried one then (a phantom can't really carry). */
   carrying: boolean;
+  /** B10c: the look it wears (its owner's character when made), an index into CHARACTER_IDS. */
+  ch: number;
 }
 
 export function snapPhantom(ph: Phantom): PhantomSnap {
-  return { id: ph.id, owner: ph.owner, squad: ph.squad, ...ph.move };
+  return { id: ph.id, owner: ph.owner, squad: ph.squad, ...ph.move, ch: chIndex(ph.character) };
+}
+
+/**
+ * B10c: a character on the wire is its index in CHARACTER_IDS (one byte, not a name in every body of every
+ * snapshot). Silhouettes are meant to be read (GDD §6), so enemies get it too: a phantom carries its owner's.
+ */
+export function chIndex(c: CharacterId): number {
+  return Math.max(0, CHARACTER_IDS.indexOf(c));
+}
+export function chOf(i: number | undefined): CharacterId {
+  return CHARACTER_IDS[i ?? 0] ?? "operative";
 }
 
 /**
@@ -144,6 +159,8 @@ export interface BodySnap {
   pitch: number;
   crouched: boolean;
   carrying: boolean;
+  /** B10c: the look (character index, see chIndex). */
+  ch: number;
 }
 
 /** Body keys start here: player ids count from 1, phantom ids from 5000. */
@@ -170,7 +187,10 @@ export function snapPlayer(p: SimPlayer, match: Match | null = null, own = false
     deaths: p.deaths,
     killedBy: p.killedBy,
   };
-  if (pos || own) s.move = p.move;
+  if (pos || own) {
+    s.move = p.move;
+    s.ch = chIndex(p.abil.character);
+  }
   if (own) {
     s.own = {
       lastSeq: p.lastSeq,

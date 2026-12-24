@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { InterpBuffer, TICK_DT, eyeHeight, hitboxes, type InterpPose, type Target } from "@echo/shared";
+import { InterpBuffer, TICK_DT, eyeHeight, hitboxes, type CharacterId, type InterpPose, type Target } from "@echo/shared";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { fittedCopy, readyModel, type ModelName } from "./models";
-import { ONCE, UPPER, localVelocity, pickClip, type OperatorClip } from "./operatorAnim";
+import { fittedCopy, loadModel, readyModel, type ModelName } from "./models";
+import { ONCE, UPPER, localVelocity, lookFor, operatorLook, pickClip, type Look, type OperatorClip } from "./operatorAnim";
 
 /** What the view needs to draw a body: a player, or a phantom (which must look the same). */
 export interface BodySnap {
@@ -11,6 +11,8 @@ export interface BodySnap {
   squad: number;
   alive: boolean;
   move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying?: boolean };
+  /** B10c: the character it wears (a phantom: its owner's). */
+  ch?: CharacterId;
 }
 
 /** Squad colours. Squad 0 is always the local player's squad in the offline host. */
@@ -47,8 +49,8 @@ interface Rig {
   vel: { x: number; y: number; z: number };
 }
 
-/** B10b, the user's pick: your squad wears the blue outfit, every other squad (and its phantoms) the tan one. */
-type Outfit = "operator-blue" | "operator-tan";
+/** B10b/B10c: the file a body wears (see lookFor in operatorAnim.ts). */
+type Outfit = Look;
 const FADE = 0.18;
 /** How long a dead operator stays (the Death clip is 3.1 s and holds its last frame). */
 const DEAD_SHOWN = 4;
@@ -98,6 +100,8 @@ interface Op {
   deadT: number; // seconds since death, for the fall
   flash: number;
   snap: BodySnap;
+  /** B10c: the look it should wear (the operator stands in until that file loads). Test hook. */
+  want?: Outfit;
 }
 
 
@@ -325,22 +329,27 @@ export class OperativeView {
   }
 
   /** What each body's model is doing (smoke tests). */
-  rigs(): { id: number; outfit: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] {
-    const out: { id: number; outfit: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] = [];
-    for (const [id, op] of this.ops) if (op.rig) out.push({ id, outfit: op.rig.outfit, clip: op.rig.base, rate: +op.rig.rate.toFixed(2), firing: op.rig.fireT > 0, gun: op.rig.gun, squad: op.snap.squad, speed: +Math.hypot(op.rig.vel.x, op.rig.vel.z).toFixed(2) });
+  rigs(): { id: number; outfit: string; want: string; ch: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] {
+    const out: { id: number; outfit: string; want: string; ch: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] = [];
+    for (const [id, op] of this.ops) if (op.rig) out.push({ id, outfit: op.rig.outfit, want: op.want ?? "", ch: op.snap.ch ?? "", clip: op.rig.base, rate: +op.rig.rate.toFixed(2), firing: op.rig.fireT > 0, gun: op.rig.gun, squad: op.snap.squad, speed: +Math.hypot(op.rig.vel.x, op.rig.vel.z).toFixed(2) });
     return out;
   }
 
   /** B10b: put the operator model on a body once its outfit file has loaded (boxes until then, or for good). */
   private dress(op: Op): void {
-    const outfit: Outfit = op.snap.squad === this.mySquad ? "operator-blue" : "operator-tan";
+    let outfit: Outfit = lookFor(op.snap.ch, op.snap.squad, this.mySquad);
+    op.want = outfit;
+    if (!readyModel(outfit as ModelName)) {
+      void loadModel(outfit as ModelName); // B10c: a character's file loads once a body wears it; the operator until then
+      outfit = operatorLook(op.snap.squad, this.mySquad);
+    }
     if (op.rig?.outfit === outfit) {
       if (!op.rig.gun) this.arm(op.rig);
       return;
     }
     const src = readyModel(outfit as ModelName);
     if (!src) return;
-    if (op.rig) op.group.remove(op.rig.root); // a squad change (a new match): the other outfit
+    if (op.rig) op.group.remove(op.rig.root); // a squad or character change, or its own file arrived
     const root = cloneSkinned(src);
     root.rotation.y = Math.PI; // the pack looks along +Z; a body faces -Z
     const mats: THREE.MeshStandardMaterial[] = [];

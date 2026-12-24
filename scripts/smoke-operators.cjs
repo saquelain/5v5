@@ -1,4 +1,5 @@
-// B10b operator smoke: the user's operator pack on every other body, and turning on the menu.
+// B10b/B10c operator smoke: the user's operator and character packs on every other body, and turning on the menu.
+// B10c: GHOST, SPECTRE and WRAITH wear their own pack (loaded once worn), the operative blue or tan by side.
 // Friends wear blue, enemies (and their phantoms) tan; each body plays the clip its motion asks for, holds the
 // carbine, plays its shot and its death; without the files the boxes stay and the game runs.
 // Usage: npm run build, then `npx vite preview --port 4173` in packages/client, then: node scripts/smoke-operators.cjs [url] [shot-prefix]
@@ -37,6 +38,9 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo.operators().rigs.length >= 6, null, { timeout: 30000 }).catch(() => {});
   const inPlay = await ops();
   const mySquad = (await page.evaluate(() => window.__echo.combat().me)).squad;
+  // B10c: the character files load once a body wears them; then every body wears its own look
+  await page.waitForFunction(() => window.__echo.operators().rigs.every((r) => r.outfit === r.want), null, { timeout: 40000 }).catch(() => {});
+  const worn = await ops();
   const drawn = await page.evaluate(() => window.__echo.drawnAt(performance.now()).length);
   // what they do over 10 s of play: clips, rates, shots, deaths
   const seen = new Set();
@@ -59,12 +63,28 @@ const { chromium } = require("playwright");
   const held = (await ops()).rigs.filter((r) => r.clip !== "Death" && r.speed < 0.2);
   if (shot) await page.screenshot({ path: `${shot}-match.png` });
 
-  // ---- the operator files blocked: boxes stay, the game runs
+  // ---- B10c: the menu shows the character you pick (all open: a high-level save)
   await page.close();
+  const ctx2 = await b.newContext({ viewport: { width: 1280, height: 720 } });
+  await ctx2.addInitScript(() => localStorage.setItem("echo.progress", JSON.stringify({ v: 1, xp: 99999, matches: 0, wins: 0, trained: true })));
+  page = await ctx2.newPage();
+  watch(page, netErrors);
+  await page.goto(url + "?quality=low&bots=easy");
+  await ready();
+  const picks = {};
+  for (const c of ["ghost", "spectre", "wraith", "operative"]) {
+    await page.click(`.ch[data-c="${c}"]`);
+    const want = c === "operative" ? "operator-blue" : c;
+    await page.waitForFunction((w) => window.__echo.operators().showcaseLook === w, want, { timeout: 30000 }).catch(() => {});
+    picks[c] = (await ops()).showcaseLook;
+  }
+  await ctx2.close();
+
+  // ---- the operator files blocked: boxes stay, the game runs
   page = await ctx.newPage();
   const blockedNet = [];
   watch(page, blockedNet);
-  await page.route(/models\/(operator-|rifle-3p)/, (r) => r.abort());
+  await page.route(/models\/(operator-|rifle-3p|ghost|spectre|wraith)/, (r) => r.abort());
   await page.goto(url + "?quality=low&bots=easy");
   await ready();
   await enter();
@@ -73,12 +93,16 @@ const { chromium } = require("playwright");
   const blockedDrawn = await page.evaluate(() => window.__echo.drawnAt(performance.now()).length);
   const blockedPlaying = await page.evaluate(() => window.__echo.playing);
 
+  const chars = worn.rigs.filter((r) => ["ghost", "spectre", "wraith"].includes(r.ch));
+  const opsOnly = worn.rigs.filter((r) => r.ch === "operative");
   const checks = {
     menuShowcase: menu.showcase === true,
     filesLoad: menu.files.every(([, ok]) => ok),
     showcaseOffInPlay: inPlay.showcase === false,
     everyBodyDressed: inPlay.rigs.length >= 6 && inPlay.rigs.length >= drawn - 1 && inPlay.rigs.every((r) => r.gun),
-    friendsBlueEnemiesTan: inPlay.rigs.some((r) => r.squad === mySquad) && inPlay.rigs.some((r) => r.squad !== mySquad) && inPlay.rigs.every((r) => r.outfit === (r.squad === mySquad ? "operator-blue" : "operator-tan")),
+    friendsBlueEnemiesTan: opsOnly.some((r) => r.squad === mySquad) && opsOnly.some((r) => r.squad !== mySquad) && opsOnly.every((r) => r.outfit === (r.squad === mySquad ? "operator-blue" : "operator-tan")),
+    charactersWearOwnPack: chars.length >= 2 && new Set(chars.map((r) => r.ch)).size >= 2 && chars.every((r) => r.outfit === r.ch) && worn.rigs.every((r) => r.outfit === r.want),
+    menuShowsPick: picks.ghost === "ghost" && picks.spectre === "spectre" && picks.wraith === "wraith" && picks.operative === "operator-blue",
     clipsFollowMotion: seen.size >= 4 && moving.length > 0 && moving.every((r) => Math.abs(r.rate) >= 0.6 && Math.abs(r.rate) <= 2.2 && r.speed < 8.5),
     shotsShow: firing > 0,
     deathShows: seen.has("Death"),
@@ -86,7 +110,7 @@ const { chromium } = require("playwright");
     blockedKeepsBoxes: blocked.rigs.length === 0 && blockedDrawn >= 6 && blockedPlaying && blocked.files.every(([, ok]) => !ok),
     noErrors: errors.length === 0 && netErrors.length === 0,
   };
-  console.log(JSON.stringify({ menu: menu.showcase, files: menu.files, rigs: inPlay.rigs.length, drawn, mySquad, seen: [...seen], moving: moving.length, firing, held: held.map((r) => r.clip), blocked: { rigs: blocked.rigs.length, drawn: blockedDrawn, net: blockedNet.length }, errors: errors.slice(0, 5) }, null, 1));
+  console.log(JSON.stringify({ menu: menu.showcase, files: menu.files, worn: worn.rigs.map((r) => `${r.squad}:${r.ch}=${r.outfit}`), picks, characters: worn.characters, rigs: inPlay.rigs.length, drawn, mySquad, seen: [...seen], moving: moving.length, firing, held: held.map((r) => r.clip), blocked: { rigs: blocked.rigs.length, drawn: blockedDrawn, net: blockedNet.length }, errors: errors.slice(0, 5) }, null, 1));
   const failed = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
   console.log(failed.length ? `FAIL ${failed.join(", ")}` : `PASS ${Object.keys(checks).length}/${Object.keys(checks).length}`);
   await b.close();

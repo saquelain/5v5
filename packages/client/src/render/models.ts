@@ -15,7 +15,9 @@ const GUN_FILES = [
 ] as const;
 /** B10b: the user's operator pack, friends blue and enemies tan, and a light copy of the rifle for their hands. */
 export const OPERATOR_FILES = ["operator-blue", "operator-tan", "rifle-3p"] as const;
-export type ModelName = (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | "datacore" | "terminal" | "blastdoor";
+/** B10c: the user's character packs (same skeleton and clips as the operator); each loads once a body wears it. */
+export const CHARACTER_FILES = ["ghost", "spectre", "wraith"] as const;
+export type ModelName = (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | (typeof CHARACTER_FILES)[number] | "datacore" | "terminal" | "blastdoor";
 
 /**
  * B16e: models drawn with their real PBR metal: the viewmodel scene has a reflection map (Viewmodel.setEnvironment),

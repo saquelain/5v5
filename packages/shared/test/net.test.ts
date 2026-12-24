@@ -7,6 +7,7 @@ import {
   ViewState,
   World,
   bodyPose,
+  chOf,
   decodeClient,
   ServerDecoder,
   ServerEncoder,
@@ -126,7 +127,7 @@ function drive(w: World, p: SimPlayer, buttons = 0, moveZ = 0): void {
   w.step();
 }
 
-const BODY_FIELDS = "alive,carrying,crouched,k,pitch,squad,x,y,yaw,z";
+const BODY_FIELDS = "alive,carrying,ch,crouched,k,pitch,squad,x,y,yaw,z";
 
 describe("anonymous enemy bodies (B7b)", () => {
   it("enemies have no position in the roster; they come as keyed bodies, sorted, stable, all alike", () => {
@@ -170,6 +171,7 @@ describe("anonymous enemy bodies (B7b)", () => {
     expect(after.bodies.some((x) => x.k === oldKey)).toBe(false); // both keys are new
     expect(after.bodies.every((x) => Object.keys(x).sort().join(",") === BODY_FIELDS && x.squad === 1 && x.alive)).toBe(true);
     expect(after.phantoms).toHaveLength(0); // an enemy's phantom never comes as a phantom
+    expect(new Set(after.bodies.map((x) => x.ch)).size).toBe(1); // B10c: it wears its owner's look
     // bob's own squad (him) knows; alice's teammate doesn't either
     expect(snapshotFor(w, b.id, [], new ViewState()).phantoms).toMatchObject([{ owner: b.id }]);
     expect(snapshotFor(w, mate.id, [], keysMate).phantoms).toHaveLength(0);
@@ -194,6 +196,26 @@ describe("anonymous enemy bodies (B7b)", () => {
         if (e.e === "shot") expect(e.shooter).toBe(-1);
       }
     }
+  });
+
+  it("B10c: every body, teammate and phantom carries its character's look; a phantom keeps its owner's", () => {
+    const w = new World(BLACKSITE, { match: true, seed: 5 });
+    const a = w.addPlayer("alice", 0, false, "wraith");
+    const b = w.addPlayer("bob", 1, false, "ghost");
+    w.addPlayer("cy", 2, false, "spectre");
+    for (let i = 0; i < 30; i++) drive(w, b, 0, 1);
+    drive(w, b, BTN_ABILITY.PHANTOM, 1);
+    const s = snapshotFor(w, a.id, w.drainEvents(), new ViewState());
+    expect(s.bodies.filter((x) => x.squad === 1).map((x) => chOf(x.ch))).toEqual(["ghost", "ghost"]);
+    expect(s.bodies.filter((x) => x.squad === 2).map((x) => chOf(x.ch))).toEqual(["spectre"]);
+    expect(chOf(s.players.find((p) => p.id === a.id)!.ch)).toBe("wraith");
+    expect(s.players.find((p) => p.id === b.id)!.ch).toBeUndefined(); // an enemy's look is on its body only
+    expect(chOf(snapshotFor(w, b.id, [], new ViewState()).phantoms[0]!.ch)).toBe("ghost");
+    // the phantom keeps the look it was made with
+    b.abil.character = "operative";
+    expect(snapshotFor(w, a.id, [], new ViewState()).bodies.filter((x) => x.squad === 1).map((x) => chOf(x.ch)).sort()).toEqual(["ghost", "operative"]);
+    expect(chOf(undefined)).toBe("operative");
+    expect(chOf(99)).toBe("operative");
   });
 
   it("events never tie an enemy id to a body; a scan mark on an enemy phantom points at its body key", () => {

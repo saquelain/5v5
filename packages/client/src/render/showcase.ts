@@ -1,16 +1,22 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { readyModel } from "./models";
+import type { CharacterId } from "@echo/shared";
+import { loadModel, readyModel, type ModelName } from "./models";
+import { lookFor, type Look } from "./operatorAnim";
 
 /**
  * B10b: your operator on the menu (GDD §6), turning slowly beside the panel. It stands in the viewmodel's scene
  * (its own studio lights and reflection map, drawn over the world), so the drifting backdrop camera can never
  * put a wall through it or leave it in the dark. The blue outfit: yours (the user's pick: your squad wears blue).
+ * B10c: the character picked on the menu, in its own pack (its file loads when picked; the last one stays till then).
  */
 export class Showcase {
   private readonly group = new THREE.Group();
   private mixer: THREE.AnimationMixer | null = null;
   private t = 0;
+  /** The look on show (test hook), and its model. */
+  look: Look | null = null;
+  private model: THREE.Object3D | null = null;
   /** Shown this frame (test hook). */
   shown = false;
 
@@ -23,9 +29,13 @@ export class Showcase {
     return this.mixer !== null;
   }
 
-  private build(): void {
-    const src = readyModel("operator-blue");
-    if (!src) return;
+  /** Put `want` on show once its file (and the rifle) is in; until then the last look stays. */
+  private build(want: Look): void {
+    const src = readyModel(want as ModelName);
+    if (!src) {
+      void loadModel(want as ModelName);
+      return;
+    }
     const op = cloneSkinned(src);
     op.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.frustumCulled = false;
@@ -46,15 +56,19 @@ export class Showcase {
       g.scale.setScalar(1 / (new THREE.Vector3().setFromMatrixScale(hand.matrixWorld).x || 1));
       hand.add(g);
     } else if (!gun) return; // wait for the rifle too: a showcase without its gun would pop it in later
+    if (this.model) this.group.remove(this.model);
+    this.model = op;
+    this.look = want;
     this.mixer = new THREE.AnimationMixer(op);
     const idle = THREE.AnimationClip.findByName(src.animations, "RifleIdle");
     if (idle) this.mixer.clipAction(idle).play();
     this.group.add(op);
   }
 
-  /** `on`: the menu is up. Wide screens only: on a narrow one the panel needs the room. */
-  update(dt: number, on: boolean): void {
-    if (on && !this.mixer) this.build();
+  /** `on`: the menu is up; `picked`: the character picked. Wide screens only: on a narrow one the panel needs the room. */
+  update(dt: number, on: boolean, picked: CharacterId = "operative"): void {
+    const want = lookFor(picked, 0, 0);
+    if (on && this.look !== want) this.build(want);
     this.shown = on && this.mixer !== null && this.camera.aspect >= 1.2;
     this.group.visible = this.shown;
     if (!this.shown) return;

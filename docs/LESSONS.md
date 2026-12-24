@@ -123,6 +123,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 64. **Before blaming the code for a flaky reconnect, time the step against the test's own timeouts.** smoke-online's seat hold was shortened to 3 s; a page reload takes 2.6–4.0 s on this container, so 1 run in 3 lost the seat to a bot. A fix for a different race (a reload's join beating the old socket's close) didn't move the rate; measuring did. Resumes must also work from either order of close and join.
 65. **Measure a drawn body's speed over render-clock time, not frame time.** The frame step is capped (0.1 s) and the render clock slews, so on a slow page B10b's bots read 9.6 m/s (sprint is 7.0) and ran the wrong clips.
 66. **A flat-shaded mesh won't simplify: every face has its own vertices.** The rifle stayed at 14k triangles until its normals and texture coordinates were dropped (flat shading, colours baked into vertices); then 2.3k.
+67. **Judge a model alone (the menu showcase) before blaming it.** In a match shot GHOST seemed to wear a backpack its README says it hasn't: it was the tan squadmate standing right behind it.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

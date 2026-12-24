@@ -31,7 +31,8 @@ const { chromium } = require("playwright");
 
   // walk forward for a second on the desert street
   await page.keyboard.down("KeyW");
-  await page.waitForTimeout(1000);
+  // until 3.2 m walked, at most 4 s (a fixed 1 s gave 2.6 m once B10c's character files decoded alongside: LESSONS 27)
+  await page.waitForFunction((p0) => { const s = window.__echo.state(); return Math.hypot(s.x - p0.x, s.z - p0.z) > 3.2; }, spawn, { timeout: 4000, polling: 50 }).catch(() => {});
   await page.keyboard.up("KeyW");
   const walked = await page.evaluate(() => window.__echo.state());
 

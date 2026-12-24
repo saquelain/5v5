@@ -585,6 +585,7 @@ export class World implements MatchHost {
       id,
       owner: p.id,
       squad: p.squad,
+      character: p.abil.character,
       samples,
       i: -1, // stepPhantoms moves it to sample 0 at the start of the next tick
       alive: true,

@@ -158,6 +158,8 @@ export interface Phantom {
   id: number;
   owner: number;
   squad: number;
+  /** B10c: the owner's character when it was made: it wears that look (a phantom must pass for its owner). */
+  character: CharacterId;
   samples: PoseSample[];
   /** Index of the sample shown this tick. */
   i: number;
