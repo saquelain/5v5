@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { WEAPONS, reloadTime, type GunState, type WeaponId } from "@echo/shared";
-import { loadModel } from "./models";
+import { WEAPONS, reloadTime, type CharacterId, type GunState, type WeaponId } from "@echo/shared";
+import { loadModel, readyModel } from "./models";
+import { Arms } from "./arms";
+import { animFile, armDry, armLoop, armReload, armShot, armsFile, gunStarts, shellSteps, shotSpeed, stepsSpeed, type ArmClip, type ArmsFile } from "./armsAnim";
 import {
   GUN_PACKS, HIDDEN_PARTS, MAG_DROP_AT, clipCues, clipSpeed, droppedTrack, fireClip, fireSpeed, reloadClip, reloadSpeed, shellClips,
   type GunClip, type GunPack,
@@ -14,6 +16,10 @@ import {
   (Muzzle on the box gun's muzzle, so flashes, tracers and casings line up with either; SightEye on the eye when
   aiming; CaseEject for casings), its clips played on shots, reloads and dry fire, its own flash images and cases.
   A gun's files load when it is first in your hands' loadout, not before (a match uses two guns of five).
+  B16h: the user's first-person arms (render/arms.ts, armsAnim.ts): once your arms and the held gun's animation
+  file are in, the gun hangs on the arms' WeaponR and the arm clips lead: they start the gun's clips (and so its
+  sounds and dropped magazine) at the README's delays, and the flash and casings follow the gun's own markers.
+  Without them (files loading or failed), the gun alone as before.
 */
 
 const DARK = new THREE.MeshLambertMaterial({ color: 0x343b44 });
@@ -43,6 +49,10 @@ interface Model {
   flashTex?: { star?: THREE.Texture; flame?: THREE.Texture };
   /** B16f: its files were asked for. */
   loading?: boolean;
+  /** B16h: the pack's scene, the holder it sits in when no arms hold it, and its markers. */
+  scene?: THREE.Object3D;
+  holder?: THREE.Group;
+  marks?: { muzzle: THREE.Object3D; eject: THREE.Object3D | null };
 }
 
 /** B16e: an animated gun: its clips, the pose to go back to, and what its casings look like. */
@@ -121,6 +131,12 @@ function build(id: WeaponId): Model {
 }
 
 const HIP = new THREE.Vector3(0.16, -0.155, -0.38);
+/** B16h: the light total under which the arms' pictures show their own colour (judged in screenshots). */
+const ARMS_LIGHT = 2.8;
+const FLAME_Q = new THREE.Quaternion();
+const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const ROLL = new THREE.Quaternion();
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 /** B16b: a muzzle-flash star (white-hot core, uneven spikes), drawn once; `long` stretches it into a side flame. */
 function flashTexture(long: boolean): THREE.Texture {
@@ -237,11 +253,28 @@ export class Viewmodel {
   private swayX = 0;
   private swayY = 0;
   private sprint = 0;
+  private flameRoll = 0;
+  private readonly armsTint: number;
+  private wasOnGround = true;
+  /** B16h: your character (whose arms you wear), set each frame by main. */
+  character: CharacterId = "operative";
+  private arms: Arms | null = null;
+  private armsOf: ArmsFile | null = null;
+  /** The gun the arms hold now. */
+  private armedId: WeaponId | null = null;
+  private adsNow = 0;
+  /** The shotgun: a shell reload is under way on the arms (the next shell needs no ReloadStart; its end, ReloadEnd). */
+  private shellOn = false;
 
   /** `daylight`: brighter fill and key, so a dark gun shows its detail against a lit yard. */
   constructor(daylight = false) {
-    this.scene.add(new THREE.HemisphereLight(0xc8d6ea, daylight ? 0x4a4640 : 0x22201c, daylight ? 3.6 : 2.2));
-    const key = new THREE.DirectionalLight(0xffffff, daylight ? 2.6 : 1.4);
+    const fill = daylight ? 3.6 : 2.2;
+    const keyI = daylight ? 2.6 : 1.4;
+    // B16h: these lights are strong for the dark metal guns; cloth under them would wash out, so the arms' colour is
+    // turned down by the light total (0.45 in daylight, 0.78 at night: they look like their pictures)
+    this.armsTint = ARMS_LIGHT / (fill + keyI);
+    this.scene.add(new THREE.HemisphereLight(0xc8d6ea, daylight ? 0x4a4640 : 0x22201c, fill));
+    const key = new THREE.DirectionalLight(0xffffff, keyI);
     key.position.set(0.5, 1, 0.3);
     this.scene.add(key);
     this.scene.add(this.rig);
@@ -291,6 +324,7 @@ export class Viewmodel {
     this.onNeed?.(id);
     void this.loadPack(id, m);
     const dir = GUN_PACKS[id].dir;
+    void loadModel(animFile(dir)); // B16h: the arms' clips for this gun
     const tl = new THREE.TextureLoader();
     m.flashTex = {};
     for (const [key, file] of [["star", "muzzle-star.png"], ["flame", "muzzle-flash.png"]] as const) {
@@ -323,6 +357,9 @@ export class Viewmodel {
       return m.group.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
     };
     const muzzle = at("Muzzle");
+    m.scene = scene;
+    m.holder = holder;
+    m.marks = { muzzle: scene.getObjectByName("Muzzle")!, eject: scene.getObjectByName("CaseEject") ?? null };
     if (!muzzle) {
       m.group.remove(holder);
       console.warn(`${pack.model} model has no Muzzle marker; keeping the placeholder`);
@@ -393,6 +430,69 @@ export class Viewmodel {
     rig.playing = null;
   }
 
+  /** B16h: fetch a character's arms ahead of play (the menu: loading them on the first frames of play stalls). */
+  needArms(c: CharacterId): void {
+    void loadModel(armsFile(c));
+  }
+
+  /** B16h: your arms (your character's) once their file is in; a new character swaps them. */
+  private ensureArms(): void {
+    const file = armsFile(this.character);
+    if (this.armsOf === file) return;
+    const src = readyModel(file);
+    if (!src) {
+      void loadModel(file);
+      return;
+    }
+    if (this.arms) {
+      this.unhang();
+      this.rig.remove(this.arms.root);
+    }
+    this.arms = new Arms(src, this.armsTint);
+    this.armsOf = file;
+    this.rig.add(this.arms.root);
+  }
+
+  /** B16h: the held gun back in its own holder (no arms hold it). */
+  private unhang(): void {
+    const id = this.armedId;
+    if (!id) return;
+    const m = this.models.get(id)!;
+    if (m.scene && m.holder) {
+      m.holder.add(m.scene);
+      m.scene.position.set(0, 0, 0);
+      m.scene.quaternion.identity();
+      m.scene.scale.setScalar(1);
+    }
+    this.armedId = null;
+  }
+
+  /** B16h: hang the held gun on the arms once its clips are in; true while the arms hold it. */
+  private hang(id: WeaponId, m: Model): boolean {
+    if (this.armedId === id) return true;
+    const arms = this.arms;
+    const clips = readyModel(animFile(GUN_PACKS[id].dir))?.animations;
+    if (this.armedId) this.unhang();
+    if (!arms || !m.rig || !m.scene || !clips?.length) return false;
+    arms.hand.add(m.scene); // README: the gun's zero is its grip: no offset
+    m.scene.position.set(0, 0, 0);
+    m.scene.quaternion.identity();
+    arms.hand.updateWorldMatrix(true, false);
+    m.scene.scale.setScalar(1 / (new THREE.Vector3().setFromMatrixScale(arms.hand.matrixWorld).x || 1));
+    arms.setClips(clips);
+    this.armedId = id;
+    this.shellOn = false;
+    const draw = WEAPONS[id].draw;
+    arms.play(["Draw"], draw > 0 ? Math.max(1, arms.length("Draw") / draw) : 1);
+    return true;
+  }
+
+  /** B16h: what the arms do (tests). */
+  armsInfo(): { file: string | null; armed: WeaponId | null; loop: string | null; move: string | null; played: Partial<Record<ArmClip, number>> } {
+    const a = this.arms;
+    return { file: this.armsOf, armed: this.armedId, loop: a?.now.loop ?? null, move: a?.now.move ?? null, played: a ? { ...a.played } : {} };
+  }
+
   /** B16e: the gun is animated (its own reload and dry-fire sounds play from cues, not the drawn ones). */
   animated(id: WeaponId): boolean {
     return !!this.models.get(id)?.rig;
@@ -404,11 +504,35 @@ export class Viewmodel {
     return m?.rig && m === this.current ? m : null;
   }
 
+  /** B16h: the arms hold this gun now (else it plays alone). */
+  private armedWith(id: WeaponId): Arms | null {
+    return this.arms && this.armedId === id ? this.arms : null;
+  }
+
+  /** B16h: arm moves, and the gun's own clips started inside them at the README's delays (sounds and all). */
+  private armMoves(id: WeaponId, m: Model, arms: Arms, steps: ArmClip[], speed: number, hold = false): { at: number }[] {
+    arms.play(steps, speed, hold);
+    const starts = gunStarts(steps, (c) => arms.length(c), speed);
+    for (const g of starts) {
+      if (g.at <= 0) this.play(id, m, g.clip, speed);
+      else this.cues.push({ gun: id, what: "clip", clip: g.clip, speed, t: g.at });
+    }
+    return starts;
+  }
+
   /** B16e: a reload started with `magLeft` rounds in, lasting `seconds` (the game's time for it, or its first shell). */
   reloadStart(id: WeaponId, magLeft: number, seconds: number): void {
     const m = this.held(id);
     if (!m) return;
     if (WEAPONS[id].shellReload) return this.shellIn(id, magLeft, seconds);
+    const arms = this.armedWith(id);
+    if (arms) {
+      const steps = [armReload(magLeft)];
+      const speed = stepsSpeed(steps, (c) => arms.length(c), seconds);
+      const [g] = this.armMoves(id, m, arms, steps, speed);
+      if (m.rig!.pack.magModel) this.cues.push({ gun: id, what: "mag-drop", t: (g?.at ?? 0) + MAG_DROP_AT / speed });
+      return;
+    }
     const clip = reloadClip(magLeft);
     const speed = reloadSpeed(m.rig!.pack, clip, seconds);
     this.play(id, m, clip, speed);
@@ -422,6 +546,15 @@ export class Viewmodel {
   shellIn(id: WeaponId, magLeft: number, seconds: number): void {
     const m = this.held(id);
     if (!m) return;
+    const arms = this.armedWith(id);
+    if (arms) {
+      // B16h: the first shell brings the hand to the port; from empty the pump closes after it (and the next shell
+      // starts from the port again)
+      const steps = shellSteps(!this.shellOn, magLeft);
+      this.armMoves(id, m, arms, steps, stepsSpeed(steps, (c) => arms.length(c), seconds), true);
+      this.shellOn = steps[steps.length - 1] !== "PumpClose";
+      return;
+    }
     const pack = m.rig!.pack;
     const clips = shellClips(magLeft);
     const speed = clipSpeed(pack, clips, seconds);
@@ -432,7 +565,10 @@ export class Viewmodel {
   /** B16e: the trigger on an empty gun. With rounds in reserve a reload starts on the same tick and takes over. */
   dryFire(id: WeaponId): void {
     const m = this.held(id);
-    if (m) this.play(id, m, "DryFire", 1);
+    const arms = this.armedWith(id);
+    if (!m) return;
+    this.play(id, m, "DryFire", 1);
+    this.armedWith(id)?.play([armDry(this.adsNow)], 1);
   }
 
   /** B16d: the guns now drawn with the user's models (for the smoke test). */
@@ -453,7 +589,13 @@ export class Viewmodel {
       const pack = m.rig!.pack;
       const clip = fireClip(magLeft);
       const speed = fireSpeed(pack, clip, WEAPONS[id].interval);
-      this.play(id, m, clip, speed);
+      this.play(id, m, clip, speed); // the gun's shot (the README: it starts with the arms' one)
+      const arms = this.armedWith(id);
+      if (arms) {
+        this.shellOn = false; // a shot cuts a shell reload short
+        const shot = armShot(magLeft, this.adsNow, WEAPONS[id].auto);
+        arms.play([shot], shotSpeed(shot, arms.length(shot), WEAPONS[id].interval, !!pack.cycleFire));
+      }
       caseDelay = pack.caseAt / speed;
     }
     this.kickVel += id === "breacher" ? 9 : id === "sidewinder" ? 5 : 3.2;
@@ -466,7 +608,8 @@ export class Viewmodel {
     const s = id === "breacher" ? 1.8 : id === "wasp" ? 0.8 : 1;
     this.flash.scale.setScalar(s * (0.8 + Math.random() * 0.4));
     this.flame.scale.set(s, s, s * (0.8 + Math.random() * 0.5)); // longer or shorter along the barrel
-    this.flame.rotation.z = Math.random() * Math.PI;
+    this.flameRoll = Math.random() * Math.PI;
+    this.flame.rotation.set(0, 0, this.flameRoll);
     this.flashLight.intensity = 0.6 * s;
     this.firedSinceUpdate = true;
     // B16f: a pump or bolt gun throws its case when the pump or bolt goes back, not on the shot
@@ -495,7 +638,8 @@ export class Viewmodel {
       this.cues.push({ gun: id, what: rig.pack.landSound, t: 0.45 + Math.random() * 0.15 });
       this.caseSoundT = 0.2;
     }
-    c.mesh.position.copy(m.eject).applyMatrix4(m.group.matrixWorld);
+    if (this.armedId === id && m.marks?.eject) m.marks.eject.getWorldPosition(c.mesh.position); // B16h: where the arms hold it
+    else c.mesh.position.copy(m.eject).applyMatrix4(m.group.matrixWorld);
     c.mesh.rotation.set(0, Math.random(), 0);
     c.v.set(0.9 + Math.random() * 0.5, 0.8 + Math.random() * 0.5, 0.15 + Math.random() * 0.2);
     c.spin.set(Math.random() * 30, Math.random() * 20, Math.random() * 30);
@@ -507,6 +651,8 @@ export class Viewmodel {
   /** Muzzle position in camera space (for tracers). */
   muzzleCameraSpace(out: THREE.Vector3): THREE.Vector3 {
     if (!this.current) return out.set(0.15, -0.12, -0.6);
+    // B16h: the viewmodel camera sits at the origin, so world here is camera space
+    if (this.armedId === this.currentId && this.current.marks) return this.current.marks.muzzle.getWorldPosition(out);
     return out.copy(this.current.muzzle).applyMatrix4(this.current.group.matrixWorld);
   }
 
@@ -524,6 +670,26 @@ export class Viewmodel {
       this.currentId = id;
     }
     const def = WEAPONS[id];
+    const ads = gun.ads * gun.ads * (3 - 2 * gun.ads); // smoothstep
+    this.adsNow = ads;
+    // B16h: your arms hold the gun once their files are in
+    this.ensureArms();
+    const armed = this.hang(id, model) ? this.arms : null;
+    if (this.arms) this.arms.root.visible = !!armed;
+    if (armed) {
+      if (gun.reload === 0) {
+        if (this.shellOn) {
+          armed.play(["ReloadEnd"], 1); // the shotgun's reload is over: the hand comes back from the port
+          this.shellOn = false;
+        } else armed.release();
+      }
+      // a jump and a landing, unless the hands are busy (a shot, a reload, a draw)
+      const free = !armed.now.move || armed.now.move === "Jump" || armed.now.move === "Land";
+      if (free && this.wasOnGround && !opts.onGround) armed.play(["Jump"], 1, true);
+      else if (opts.onGround && !this.wasOnGround && armed.now.move === "Jump") armed.play(["Land"], 1);
+      armed.update(dt, armLoop({ speed: opts.speed, sprinting: opts.sprinting, pumpBack: id === "breacher" && gun.mag[gun.slot] === 0 }), ads);
+    }
+    this.wasOnGround = opts.onGround;
     // B16e: the clips and their timed cues
     if (model.rig) {
       // a reload that ended or was cut short by the authority (ammo in, or a correction): stop holding its pose
@@ -556,7 +722,17 @@ export class Viewmodel {
     this.swayY += (opts.lookDY * 0.0009 - this.swayY) * Math.min(1, dt * 10);
     this.sprint += ((opts.sprinting ? 1 : 0) - this.sprint) * Math.min(1, dt * 10);
 
-    const ads = gun.ads * gun.ads * (3 - 2 * gun.ads); // smoothstep
+    if (armed) {
+      // B16h: the arms' clips aim, walk, sprint, draw and reload; the game adds only look sway and its recoil spring
+      this.rig.position.set(this.swayX * (1 - ads * 0.7), this.swayY * (1 - ads * 0.7), this.kick * 0.03);
+      this.rig.rotation.set(this.kick * 0.25, 0, 0);
+      this.rig.updateMatrixWorld(true);
+    } else this.placeAlone(model, def, gun, ads, opts);
+    this.drawFx(dt);
+  }
+
+  /** The gun alone (no arms): placed by its markers, with bob, sprint, raise and reload dip. */
+  private placeAlone(model: Model, def: (typeof WEAPONS)[WeaponId], gun: GunState, ads: number, opts: { speed: number; bob: number }): void {
     const adsPos = model.adsEye ? model.adsEye.clone().negate() : new THREE.Vector3(0, -model.sightY, -0.26);
     const pos = HIP.clone().lerp(adsPos, ads);
 
@@ -576,6 +752,10 @@ export class Viewmodel {
     this.rig.position.copy(pos);
     this.rig.rotation.set(this.kick * 0.5 - raise * 0.6 - reloadDip * 0.5 - this.sprint * 0.25, this.sprint * 0.6, reloadDip * 0.4 + this.sprint * 0.2);
     this.rig.updateMatrixWorld(true);
+  }
+
+  /** The muzzle flash and the flying casings. */
+  private drawFx(dt: number): void {
 
     // muzzle flash: a star at the muzzle, a flame along the barrel line, a flicker of light on the gun
     // decided before the countdown: every shot is drawn at least one frame, however slow the frames are
@@ -591,6 +771,9 @@ export class Viewmodel {
       this.flash.position.copy(mz);
       this.flash.position.z -= 0.03;
       this.flame.position.copy(mz);
+      // B16h: in the arms' hands the barrel points where the clip has it (the marker looks along the gun's +Z)
+      const mk = this.armedId === this.currentId ? this.current?.marks?.muzzle : null;
+      if (mk) this.flame.quaternion.copy(mk.getWorldQuaternion(FLAME_Q)).multiply(TURN).multiply(ROLL.setFromAxisAngle(Z_AXIS, this.flameRoll));
       this.flashLight.position.copy(mz);
     } else this.flashLight.intensity = 0;
     // casings: simple ballistic arcs in camera space (they leave the view within ~0.4 s)

@@ -5,7 +5,9 @@
 // sound; a dry trigger plays "DryFire" and "ReloadEmpty" in its full time with its sounds; two magazines fall out.
 // The Breacher loads shell by shell ("LoadShell", 0.5 s each); from empty its first shell is chambered
 // ("LoadShellOpen" + "PumpClose", 0.8 s). The Longline's scope shows the pack's image. With ?models=0 the carbine
-// is the box gun and its reload still works. Needs `npm run build` and a preview on :4173. Runs on Low.
+// is the box gun and its reload still works. B16h: your arms (blue: the operative) hold each gun once its animation
+// file is in, and play its moves: a draw, each shot (full auto: FireLoop), the reloads, the shotgun's shells (hand to
+// the port first, ReloadEnd at the end; from empty the pump closes). With ?models=0 there are no arms. Needs `npm run build` and a preview on :4173. Runs on Low.
 // Usage: node scripts/smoke-guns.cjs [only-gun]
 const { chromium } = require("playwright");
 
@@ -69,18 +71,22 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
       await page.mouse.up();
       if (ok) break;
       await page.waitForTimeout(300);
+      // a shot can land after the wait on a ~4 fps page: pressing again would fire a second one
+      if ((await shotsFired()) > before) break;
     }
     await page.waitForTimeout(gap);
   };
   const n = (o, k) => (o && o[k]) ?? 0;
   /** what changed in a gun's clip counts and its pack's sound counts since `before` */
-  const snap = async (id) => ({ clips: (await guns()).clips[id] ?? {}, played: await played(), mags: (await guns()).magsDropped });
+  const snap = async (id) => { const g = await guns(); return { clips: g.clips[id] ?? {}, arms: g.arms.played, played: await played(), mags: g.magsDropped }; };
   const diff = (a, b2, dir) => {
     const clips = {};
     for (const k of new Set([...Object.keys(a.clips), ...Object.keys(b2.clips)])) if (n(b2.clips, k) - n(a.clips, k)) clips[k] = n(b2.clips, k) - n(a.clips, k);
     const sounds = {};
     for (const k of Object.keys(b2.played)) if (k.startsWith(dir + "/") && n(b2.played, k) - n(a.played, k)) sounds[k.slice(dir.length + 1)] = n(b2.played, k) - n(a.played, k);
-    return { clips, sounds, mags: b2.mags - a.mags };
+    const arms = {};
+    for (const k of Object.keys(b2.arms)) if (n(b2.arms, k) - n(a.arms, k)) arms[k] = n(b2.arms, k) - n(a.arms, k);
+    return { clips, sounds, arms, mags: b2.mags - a.mags };
   };
 
   const results = {};
@@ -96,13 +102,15 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
     const G = GUNS[id];
     // loaded: animated, both flash images, every sound of its pack
     await page.waitForFunction(
-      ([g, dir, count]) => window.__echo.guns().animated.includes(g) && window.__echo.audio().samples.ready.filter((k) => k.startsWith(dir + "/")).length === count,
+      ([g, dir, count]) => window.__echo.guns().animated.includes(g) && window.__echo.guns().arms.armed === g && window.__echo.audio().samples.ready.filter((k) => k.startsWith(dir + "/")).length === count,
       [id, G.dir, SOUNDS[G.dir]], { timeout: 30000, polling: 100 },
     ).catch(() => {});
     await page.waitForTimeout(G.gap > 900 ? 1200 : 500); // the draw
     const sampleState = await page.evaluate(() => window.__echo.audio().samples);
     const loaded = (await guns()).animated.includes(id) && sampleState.ready.filter((k) => k.startsWith(G.dir + "/")).length === SOUNDS[G.dir] && !sampleState.failed.some((k) => k.startsWith(G.dir + "/"));
-    const r = (results[id] = { loaded });
+    const armsNow = (await guns()).arms;
+    const r = (results[id] = { loaded, arms: armsNow });
+    checks[`${id}InArms`] = armsNow.file === "arms-operator-blue" && armsNow.armed === id && armsNow.loop === "Idle";
 
     // three shots
     let s0 = await snap(id);
@@ -111,7 +119,8 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
     const fired = (await shotsFired()) - f0;
     await page.waitForTimeout(700); // a pump or bolt throws its case late; the case lands later still
     r.shots = { fired, ...diff(s0, await snap(id), G.dir) };
-    const shotsOk = fired >= (G.shell ? 2 : 3) && n(r.shots.clips, "Fire") === fired && n(r.shots.sounds, "shot") === fired;
+    const shotsOk = fired >= (G.shell ? 2 : 3) && n(r.shots.clips, "Fire") === fired && n(r.shots.sounds, "shot") === fired
+      && n(r.shots.arms, G.auto ? "FireLoop" : "Fire") === fired;
 
     // reload with rounds left
     s0 = await snap(id);
@@ -148,6 +157,8 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
       const missing = G.mag - left0;
       checks[`${id}Loads`] = loaded;
       checks[`${id}Shots`] = shotsOk && n(r.shots.sounds, "pump-back") === fired;
+      checks[`${id}ArmsShells`] = n(r.partial.arms, "ReloadStart") === 1 && n(r.partial.arms, "LoadShell") === missing && n(r.partial.arms, "ReloadEnd") === 1
+        && n(r.empty.arms, "ReloadStartOpen") === 1 && n(r.empty.arms, "LoadShellOpen") === 1 && n(r.empty.arms, "PumpClose") === 1 && n(r.empty.arms, "LoadShell") === G.mag - 1 && n(r.empty.arms, "DryFire") === 1;
       checks[`${id}ShellByShell`] = r.partial.max <= 0.5 + 1e-6 && r.partial.max > 0.3 && n(r.partial.clips, "LoadShell") === missing && n(r.partial.sounds, "shell-in") === missing && !r.partial.clips.ReloadEmpty;
       checks[`${id}PumpStaysBack`] = n(r.emptied.clips, "FireLast") === 1;
       checks[`${id}EmptyChambers`] = r.empty.max <= 0.8 + 1e-6 && r.empty.max > 0.6 && n(r.empty.clips, "DryFire") === 1 && n(r.empty.clips, "LoadShellOpen") === 1 && n(r.empty.clips, "PumpClose") === 1
@@ -162,6 +173,7 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
       checks[`${id}EmptyReload`] = r.empty.max <= G.full + 1e-6 && r.empty.max > G.full - 0.3 && n(r.empty.clips, "ReloadEmpty") === 1 && n(r.empty.clips, "DryFire") === 1 && r.empty.mag === G.mag
         && ["magazine-out", "magazine-in", "empty-click", ...G.empty].every((s) => n(r.empty.sounds, s) === 1) && r.empty.mags === 1;
       checks[`${id}CasesLand`] = n(r.emptied.sounds, "case-hits-ground") > 0;
+      checks[`${id}ArmsReload`] = n(r.partial.arms, "Reload") === 1 && n(r.empty.arms, "ReloadEmpty") === 1 && n(r.empty.arms, "DryFire") === 1 && n(r.emptied.arms, "FireLast") === 1;
     }
     if (id === "longline") {
       await page.mouse.down({ button: "right" });
@@ -196,7 +208,7 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
   await plain.keyboard.press("KeyR");
   await plain.waitForFunction(() => { const g = window.__echo.gun(); return g.reload === 0 && g.mag[g.slot] === 25; }, null, { timeout: 20000, polling: 50 }).catch(() => {});
   const boxes = { guns: await plain.evaluate(() => window.__echo.guns()), mag: (await plain.evaluate(() => window.__echo.gun())).mag[0] };
-  checks.noModelsStillReloads = boxes.guns.animated.length === 0 && boxes.mag === 25 && Object.keys(boxes.guns.clips).length === 0;
+  checks.noModelsStillReloads = boxes.guns.arms.file === null && boxes.guns.animated.length === 0 && boxes.mag === 25 && Object.keys(boxes.guns.clips).length === 0;
   checks.noErrors = errors.length === 0;
 
   console.log(JSON.stringify({ results, final, boxes, errors: errors.slice(0, 5) }, null, 1));

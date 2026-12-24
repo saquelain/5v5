@@ -376,6 +376,7 @@ hud.mountCharacters(picked, (c) => {
   localStorage.setItem(CHAR_KEY, c);
   transport.send({ t: "char", character: c });
   hud.setCharacter(picked, mySnap?.own?.character ?? null);
+  viewmodel.needArms(c); // B16h: its arms, before its next life
 });
 /** B11a: the primary picked on the loadout row (this browser remembers it). */
 const PRIMARY_KEY = "echo.primary";
@@ -385,6 +386,7 @@ let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
 const preloadGuns = (): void => {
   viewmodel.need(mode === "tutorial" ? "carbine" : pickedPrimary);
   viewmodel.need("sidewinder");
+  viewmodel.needArms(picked); // B16h: the arms you will wear (the guns' arm clips come with need)
 };
 hud.mountLoadout(pickedPrimary, (w) => {
   pickedPrimary = w;
@@ -671,6 +673,7 @@ transport.onMessage((msg: ServerMsg) => {
       return;
     }
     const snap = found as MySnap;
+    viewmodel.character = chOf(found.ch); // B16h: your arms are your character's (the sim's word, not the menu's)
     // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag; enemies are
     // anonymous bodies under their per-viewer key (B7b), real or not.
     const bodies: BodySnap[] = [
@@ -1611,6 +1614,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     animated: (Object.keys(WEAPONS) as WeaponId[]).filter((id) => viewmodel.animated(id)),
     clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,
     flashImages: viewmodel.flashImages, magsDropped: magDrops.dropped, magsLying: magDrops.count,
+    arms: viewmodel.armsInfo(), // B16h
   }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),

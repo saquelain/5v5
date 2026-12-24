@@ -17,7 +17,10 @@ const GUN_FILES = [
 export const OPERATOR_FILES = ["operator-blue", "operator-tan", "rifle-3p"] as const;
 /** B10c: the user's character packs (same skeleton and clips as the operator); each loads once a body wears it. */
 export const CHARACTER_FILES = ["ghost", "spectre", "wraith"] as const;
-export type ModelName = (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | (typeof CHARACTER_FILES)[number] | "datacore" | "terminal" | "blastdoor";
+/** B16h: the user's first-person arms (yours: your character's) and one animation file per gun type. */
+export const ARMS_FILES = ["arms-operator-blue", "arms-ghost", "arms-spectre", "arms-wraith"] as const;
+export const ARM_ANIM_FILES = ["anim-ar", "anim-smg", "anim-sniper", "anim-shotgun", "anim-pistol"] as const;
+export type ModelName = (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | (typeof CHARACTER_FILES)[number] | (typeof ARMS_FILES)[number] | (typeof ARM_ANIM_FILES)[number] | "datacore" | "terminal" | "blastdoor";
 
 /**
  * B16e: models drawn with their real PBR metal: the viewmodel scene has a reflection map (Viewmodel.setEnvironment),
