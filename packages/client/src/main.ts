@@ -74,13 +74,14 @@ import { TutorialHud } from "./ui/tutorialHud";
 import type { Action } from "./input/input";
 import { SHAKE, Shake } from "./render/shake";
 import { menuPose, menuShotsFor } from "./render/menuCam";
+import { Showcase } from "./render/showcase";
 import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel, type GunCue } from "./render/viewmodel";
 import { GUN_PACKS } from "./render/gunpacks";
 import { MagDrops } from "./render/drops";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { modelStats } from "./render/models";
+import { OPERATOR_FILES, loadModel, modelStats } from "./render/models";
 import { ObjectiveView } from "./render/objective";
 import { EventView } from "./render/events";
 import { Hud } from "./ui/hud";
@@ -252,11 +253,15 @@ viewmodel.resize(camera.aspect);
   viewmodel.setEnvironment(pm.fromScene(new RoomEnvironment(), 0.04).texture);
   pm.dispose();
 }
+/** B10b: your operator turning beside the menu, in the viewmodel's scene and lights. */
+const showcase = new Showcase(viewmodel.scene, viewmodel.camera);
 /** B16e: magazines dropped by your reloads, lying on the floor. */
 const magDrops = new MagDrops(scene);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
+// B10b: the user's operator outfits and the light rifle in their hands, fetched while the menu is up (LESSONS 62)
+for (const f of OPERATOR_FILES) void loadModel(f);
 const echoFx = new EchoFx(scene);
 const objectiveView = new ObjectiveView(scene, map);
 const eventView = new EventView(scene, camera, map, { hemi, moon, points, fog: scene.fog as THREE.Fog, background: scene.background as THREE.Color });
@@ -743,6 +748,7 @@ transport.onMessage((msg: ServerMsg) => {
         remoteFrom.lerp(remoteTo, Math.min(0.5, 0.6 / Math.max(remoteFrom.distanceTo(remoteTo), 0.01)));
         fx.tracer(remoteFrom, remoteTo);
         fx.muzzleFlash(remoteFrom, tmpS.copy(remoteTo).sub(remoteFrom).normalize());
+        operatives.firedAt(ev.o[0], ev.o[2], now); // B10b: the shooter's model plays its shot
       } else if (ev.e === "sound") {
         playWorldSound(ev);
       } else if (ev.e === "ripple") {
@@ -1207,14 +1213,18 @@ function frame(now: number): void {
   );
   autoQuality.frame(dt * 1000, active && !document.hidden);
   renderer.info.reset();
+  // the viewmodel scene carries the guns in play and the operator showcase on the menu (B10b)
+  showcase.update(dt, menuShown && hud.overlayShown);
+  viewmodel.gunsShown = !menuShown;
+  const vmPass = (!peek && !dead && !menuShown) || showcase.shown;
   if (post) {
-    post.setViewmodel(!peek && !dead && !menuShown);
+    post.setViewmodel(vmPass);
     post.render(dt);
   } else {
     renderer.clear();
     renderer.render(scene, camera);
     renderer.clearDepth();
-    if (!peek && !dead && !menuShown) renderer.render(viewmodel.scene, viewmodel.camera);
+    if (vmPass) renderer.render(viewmodel.scene, viewmodel.camera);
   }
 
   if (hud.debugVisible) {
@@ -1594,6 +1604,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount, samples: sfx.sampleStats }),
   /** B16e/B16f: the gun packs: which guns are animated, clips played per gun, flash images in use, magazines dropped and lying about. */
+  operators: () => ({ showcase: showcase.shown, rigs: operatives.rigs(), files: OPERATOR_FILES.map((f) => [f, modelStats.loaded.includes(f)]) }),
   guns: () => ({
     animated: (Object.keys(WEAPONS) as WeaponId[]).filter((id) => viewmodel.animated(id)),
     clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,

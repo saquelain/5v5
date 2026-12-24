@@ -93,6 +93,7 @@ MVP has one default operative and no ability, so the core loop can be proven. Th
 | **ZERO** | tinkerer | Rewinds or speeds up nearby phantoms ±3 s | LATER |
 
 Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a sensor visor with an antenna, WRAITH a slim build with a scarf, VEX is broad with shoulder plates, BRICK is bulky with a backpack shield, and ZERO has a mechanical arm and a halo ring. Lore and voice lines come in Phase 4.
+*B10b (the user's pick):* until the characters have their own models (B10c), every operator wears the user's operator pack: your squad in the blue outfit (helmet, night vision), every other squad and its phantoms in the tan one (cap, scarf, backpack), each with its squad colour as an armband, so friend and foe read at a glance and three enemy squads still tell apart ([80.lv: TF2 and Overwatch art direction](https://80.lv/articles/comparing-team-fortress-2-and-overwatch-art-direction): consistent team colours; [Medium: character readability](https://medium.com/@xavierck/character-readability-in-team-fortress-2-and-overwatch-68c41d454465): silhouettes first).
 
 ## 7. Map: THE BLACKSITE (MVP)
 - Compact, about 70 × 70 m, on 2 levels. The longest sightline is 45 m.

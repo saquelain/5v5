@@ -13,7 +13,9 @@ const GUN_FILES = [
   "rifle", "rifle-magazine", "rifle-case", "smg", "smg-magazine", "smg-case", "pistol", "pistol-magazine", "pistol-case",
   "sniper", "sniper-magazine", "sniper-case", "shotgun", "shotgun-shell",
 ] as const;
-export type ModelName = (typeof GUN_FILES)[number] | "datacore" | "terminal" | "blastdoor";
+/** B10b: the user's operator pack, friends blue and enemies tan, and a light copy of the rifle for their hands. */
+export const OPERATOR_FILES = ["operator-blue", "operator-tan", "rifle-3p"] as const;
+export type ModelName = (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | "datacore" | "terminal" | "blastdoor";
 
 /**
  * B16e: models drawn with their real PBR metal: the viewmodel scene has a reflection map (Viewmodel.setEnvironment),

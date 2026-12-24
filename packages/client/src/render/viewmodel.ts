@@ -198,6 +198,10 @@ export class Viewmodel {
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
   private readonly models = new Map<WeaponId, Model>();
   private readonly rig = new THREE.Group();
+  /** B10b: the guns off (the menu draws the operator showcase in this scene instead). */
+  set gunsShown(on: boolean) {
+    this.rig.visible = on;
+  }
   private current: Model | null = null;
   private currentId: WeaponId | null = null;
   private readonly flash: THREE.Mesh;
