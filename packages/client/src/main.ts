@@ -341,7 +341,19 @@ const menuStill = window.matchMedia?.("(prefers-reduced-motion: reduce)").matche
  * click. The first click sends `enter` and you take a [BOT]'s seat in your squad, fresh at the squad spawn.
  */
 let watching = true;
+/** After this long without a running match the menu says so (the slowest smoke machine starts in about 8 s). */
+const START_ALERT_MS = 20000;
+/** A "not started yet" line is up: the first snapshot takes it down. */
+let startAlert = false;
 function enterGame(): void {
+  // nothing to enter yet (still starting, or it never will): keep the menu and say why, never a silent empty town
+  if (!running() || disconnected) {
+    if (!disconnected) {
+      hud.setAlert("STARTING THE MATCH… click again in a moment.");
+      startAlert = true;
+    }
+    return;
+  }
   if (watching) {
     watching = false;
     transport.send({ t: "enter", character: picked, primary: pickedPrimary });
@@ -549,9 +561,16 @@ transport.onClose((reason) => {
   disconnected = reason;
   active = false;
   document.exitPointerLock?.();
-  hud.setAlert(`DISCONNECTED: ${reason}. Reload the page to join again.`);
+  hud.setAlert(transport.kind === "local" ? `COULD NOT START: ${reason}. Reload the page (Ctrl+Shift+R, or Cmd+Shift+R on a Mac).` : `DISCONNECTED: ${reason}. Reload the page to join again.`);
   hud.showOverlay(true, false);
 });
+/** The match is running here: a welcome and a snapshot came (a click before that has nothing to enter). */
+const running = (): boolean => welcomed && lastServerTick > 0;
+// if nothing runs after a while, say so (a worker that never loads raises no error in every browser)
+setTimeout(() => {
+  if (!running() && !disconnected) startAlert = true;
+  if (!running() && !disconnected) hud.setAlert(`THE GAME HAS NOT STARTED YET. If this stays, reload the page (Ctrl+Shift+R, or Cmd+Shift+R on a Mac).`);
+}, START_ALERT_MS);
 let me: LocalPlayer | null = null;
 let myId = 0;
 /** B14a: the map the authority says this match is on (its welcome). */
@@ -653,6 +672,10 @@ transport.onMessage((msg: ServerMsg) => {
     const now = performance.now();
     lastServerTick = msg.tick;
     snapClock.observe(msg.tick, now);
+    if (startAlert && welcomed) {
+      startAlert = false;
+      hud.setAlert("");
+    }
     targets = msg.targets;
     if (msg.roster) {
       roster.clear();
@@ -1620,6 +1643,12 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,
     flashImages: viewmodel.flashImages, magsDropped: magDrops.dropped, magsLying: magDrops.count,
     arms: viewmodel.armsInfo(), // B16h
+    /** Start (true) or read and stop (false) the viewmodel's per-frame trace. */
+    trace: (on: boolean) => {
+      const t = viewmodel.trace;
+      viewmodel.trace = on ? [] : null;
+      return t;
+    },
   }),
   camera: () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, pitch: camera.rotation.x, fov: camera.fov }),
   perf: () => ({ fps: fpsAvg, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles }),

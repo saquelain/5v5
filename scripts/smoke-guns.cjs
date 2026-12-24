@@ -175,6 +175,16 @@ const SOUNDS = { rifle: 8, smg: 8, shotgun: 6, sniper: 9, pistol: 8 };
       checks[`${id}CasesLand`] = n(r.emptied.sounds, "case-hits-ground") > 0;
       checks[`${id}ArmsReload`] = n(r.partial.arms, "Reload") === 1 && n(r.empty.arms, "ReloadEmpty") === 1 && n(r.empty.arms, "DryFire") === 1 && n(r.emptied.arms, "FireLast") === 1;
     }
+    if (id === "carbine" || id === "sidewinder") {
+      // a held aim stays aimed: the predicted and authoritative aim both read 1 frame after frame (it flipped to
+      // 0.85 every other tick until 2026-12-24 and the arms shook with it)
+      await page.mouse.down({ button: "right" });
+      await page.waitForTimeout(1500);
+      r.aim = await page.evaluate(() => new Promise((res) => { const out = []; const f = () => { out.push([window.__echo.gun().ads, window.__echo.weapon().ads]); if (out.length < 12) requestAnimationFrame(f); else res(out); }; f(); }));
+      await page.mouse.up({ button: "right" });
+      await page.waitForTimeout(600);
+      checks[`${id}AimSteady`] = r.aim.every(([a, b]) => a === 1 && b === 1);
+    }
     if (id === "longline") {
       await page.mouse.down({ button: "right" });
       await page.waitForTimeout(1200);

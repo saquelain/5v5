@@ -122,6 +122,24 @@ describe("reloading", () => {
     expect(g.reload).toBe(0);
   });
 
+  it("a held aim settles at 1 and stays there; let go, it settles at 0 (no flip back and forth)", () => {
+    for (const id of Object.keys(WEAPONS) as WeaponId[]) {
+      const { g, m } = ready(id);
+      const seen: number[] = [];
+      for (let t = 0; t < 120; t++) {
+        run(g, m, 1, ADS);
+        if (t >= 60) seen.push(g.ads);
+      }
+      expect(new Set(seen), id).toEqual(new Set([1]));
+      const after: number[] = [];
+      for (let t = 0; t < 120; t++) {
+        run(g, m, 1, 0);
+        if (t >= 60) after.push(g.ads);
+      }
+      expect(new Set(after), id).toEqual(new Set([0]));
+    }
+  });
+
   it("shotgun loads shell by shell and a shot interrupts the reload", () => {
     const { g, m } = ready("breacher");
     g.mag[0] = 2;

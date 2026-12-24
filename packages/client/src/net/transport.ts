@@ -7,7 +7,7 @@ export interface Transport {
   readonly kind: "local" | "socket";
   /** Connection state: a local worker is always "open". "reconnecting" (B8b): lost, trying again. */
   readonly status: "connecting" | "open" | "reconnecting" | "closed";
-  /** Called once if the connection is lost (never for the local worker). */
+  /** Called once if the connection is lost; for the local worker, if its file fails to load or throws. */
   onClose(cb: (reason: string) => void): void;
 }
 
@@ -25,8 +25,16 @@ export class LocalTransport implements Transport {
     this.worker.onmessage = (e: MessageEvent<ServerMsg>) => cb(e.data);
   }
 
-  onClose(): void {
-    // a worker on this machine doesn't disconnect
+  /**
+   * A worker on this machine doesn't disconnect, but its file can fail to load (e.g. a page cached from before
+   * a deploy asking for a worker file the new deploy no longer has) or the sim can throw: then nothing will ever
+   * run, and the player must hear so rather than watch an empty town (fixed 2026-12-24, after a playtest).
+   */
+  onClose(cb: (reason: string) => void): void {
+    this.worker.onerror = (e) => {
+      e.preventDefault?.();
+      cb(e.message ? `the game engine stopped (${e.message})` : "the game engine failed to load");
+    };
   }
 }
 

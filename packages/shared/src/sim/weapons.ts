@@ -108,7 +108,9 @@ export function stepGun(g: GunState, m: MoveState, input: PlayerInput, playerId:
   const reloadingBlocksAds = g.reload > 0 && !def.shellReload;
   const adsTarget = input.buttons & BTN_COMBAT.ADS && g.switchT === 0 && !reloadingBlocksAds ? 1 : 0;
   const adsStep = dt / def.adsTime;
-  g.ads = adsTarget > g.ads ? Math.min(1, g.ads + adsStep) : Math.max(0, g.ads - adsStep);
+  // toward the target and stop there (fixed 2026-12-24: "else step down" also ran AT the target, so a held aim
+  // flipped 1 → 0.85 → 1 every tick: the arms, spread and recoil shook with it)
+  g.ads += Math.max(-adsStep, Math.min(adsStep, adsTarget - g.ads));
 
   // --- fire
   const trigger = def.auto ? fireHeld : firePressed;

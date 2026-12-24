@@ -729,7 +729,14 @@ export class Viewmodel {
       this.rig.updateMatrixWorld(true);
     } else this.placeAlone(model, def, gun, ads, opts);
     this.drawFx(dt);
+    if (this.trace && this.trace.length < 2000) {
+      const h = new THREE.Vector3();
+      (armed ? armed.hand : model.group).getWorldPosition(h);
+      this.trace.push({ dt, ads: gun.ads, speed: opts.speed, loop: armed?.now.loop ?? null, move: armed?.now.move ?? null, x: h.x, y: h.y, z: h.z });
+    }
   }
+  /** Test hook: when set, each update adds the aim amount, speed, clips and the hand's place (render checks). */
+  trace: { dt: number; ads: number; speed: number; loop: string | null; move: string | null; x: number; y: number; z: number }[] | null = null;
 
   /** The gun alone (no arms): placed by its markers, with bob, sprint, raise and reload dip. */
   private placeAlone(model: Model, def: (typeof WEAPONS)[WeaponId], gun: GunState, ads: number, opts: { speed: number; bob: number }): void {
