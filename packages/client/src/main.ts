@@ -100,6 +100,13 @@ const mapId: MapId = offlineSkirmish ? cleanMapId(bootParams.get("map") ?? store
 const map = MAPS[mapId];
 /** B14a: DEAD CITY is a sunlit desert town; the Blacksite a facility at night. */
 const desert = map.theme === "desert";
+/**
+ * Daylight: DEAD CITY always; the Blacksite in the morning for the range and training (to see the guns and learn the
+ * controls), at night in matches. `?time=day|night` overrides it (Blacksite only: the desert has no night look).
+ */
+const timeParam = bootParams.get("time");
+const morning = !desert && (timeParam === "day" || (timeParam !== "night" && ["range", "tutorial"].includes(bootParams.get("mode") ?? "")));
+const daylight = desert || morning;
 const menuShots = menuShotsFor(mapId);
 /** B14a: where each map's events happen, for the banners and the feed. */
 const PLACE = desert
@@ -131,14 +138,14 @@ renderer.info.autoReset = false; // two passes per frame (world + weapon): count
 app.append(renderer.domElement);
 
 const scene = new THREE.Scene();
-const SKY = desert ? 0xdcc39a : 0x0a0f15;
+const SKY = desert ? 0xdcc39a : morning ? 0xc4d3e0 : 0x0a0f15;
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 25, 95);
 
 const hemi = new THREE.HemisphereLight(0xaec3dc, 0x3a3328, 2.4);
 scene.add(hemi);
-const moon = new THREE.DirectionalLight(desert ? 0xffe4bc : 0xc4d2ff, 1.4); // the desert's sun
-if (desert) moon.position.set(SUN_DIR[0] * 50, SUN_DIR[1] * 50, SUN_DIR[2] * 50);
+const moon = new THREE.DirectionalLight(desert ? 0xffe4bc : morning ? 0xfff0dc : 0xc4d2ff, 1.4); // the desert's sun
+if (daylight) moon.position.set(SUN_DIR[0] * 50, SUN_DIR[1] * 50, SUN_DIR[2] * 50);
 else moon.position.set(-20, 40, 10);
 scene.add(moon);
 const points: THREE.PointLight[] = [];
@@ -160,7 +167,13 @@ const LIGHT = desert
       high: { hemi: 0.9, hemiSky: 0xfff0d6, hemiGround: 0x8f6c44, moon: 1.7, lamp: 1.6, decay: 2, fog: 0xd8bd92, fogNear: 35, fogFar: 150 },
       low: { hemi: 2.0, hemiSky: 0xfff0d6, hemiGround: 0x8f6c44, moon: 1.8, lamp: 0.5, decay: 1.4, fog: SKY, fogNear: 40, fogFar: 160 },
     }
-  : {
+  : morning
+    ? {
+        // a clear morning over the yards: a cool sky fill, a warm low sun, lamps still lit indoors
+        high: { hemi: 1.0, hemiSky: 0xe4edf6, hemiGround: 0x6a6256, moon: 1.9, lamp: 2, decay: 2, fog: 0xc4d3e0, fogNear: 40, fogFar: 160 },
+        low: { hemi: 2.4, hemiSky: 0xe4edf6, hemiGround: 0x6a6256, moon: 1.8, lamp: 0.6, decay: 1.4, fog: SKY, fogNear: 40, fogFar: 160 },
+      }
+    : {
       high: { hemi: 0.22, hemiSky: 0x6f86a6, hemiGround: 0x15130f, moon: 0.45, lamp: 6, decay: 2, fog: 0x081016, fogNear: 10, fogFar: 70 },
       low: { hemi: 2.4, hemiSky: 0xaec3dc, hemiGround: 0x3a3328, moon: 1.4, lamp: 1, decay: 1.4, fog: SKY, fogNear: 25, fogFar: 95 },
     };
@@ -169,7 +182,7 @@ function makeEnvironment(): THREE.Texture {
   const pm = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
   // B14a: in the desert the reflections are of a bright sky and warm sand, not a dark room
-  env.add(new THREE.Mesh(new THREE.BoxGeometry(20, 8, 20), new THREE.MeshBasicMaterial({ color: desert ? 0x6e5a42 : 0x0c1117, side: THREE.BackSide })));
+  env.add(new THREE.Mesh(new THREE.BoxGeometry(20, 8, 20), new THREE.MeshBasicMaterial({ color: desert ? 0x6e5a42 : morning ? 0x56606a : 0x0c1117, side: THREE.BackSide })));
   const panel = (x: number, y: number, z: number, w: number, h: number, d: number, color: number, k: number): void => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k) }));
     m.position.set(x, y, z);
@@ -179,7 +192,7 @@ function makeEnvironment(): THREE.Texture {
   panel(-5, 3.9, 6, 4, 0.15, 1, 0xffe2c4, 4);
   panel(-9.9, 1.8, 3, 0.15, 2.2, 6, 0xffb36b, 1.6); // warm wall glow
   panel(9.9, 1.2, -4, 0.15, 0.4, 8, 0x2fe6d0, 2.2); // teal strip
-  if (desert) panel(0, 3.95, 0, 20, 0.1, 20, 0xd8d4c8, 0.7); // the hazy open sky
+  if (daylight) panel(0, 3.95, 0, 20, 0.1, 20, desert ? 0xd8d4c8 : 0xdce6f0, 0.7); // the open sky
   const tex = pm.fromScene(env, 0.03).texture;
   pm.dispose();
   return tex;
@@ -208,7 +221,7 @@ function applyLook(q: Quality): void {
   fog.far = L.fogFar;
   scene.environment = q === "high" ? (environment ??= makeEnvironment()) : null;
   mapMeshes.setQuality(q);
-  if (q === "high") atmosphere ??= new Atmosphere(map, scene); // its point size is set by the callers (they know the camera)
+  if (q === "high") atmosphere ??= new Atmosphere(map, scene, daylight); // its point size is set by the callers (they know the camera)
   if (atmosphere) atmosphere.group.visible = q === "high";
   // post-processing tone-maps "high" itself; "low" keeps the renderer's
   renderer.toneMapping = q === "high" ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
@@ -226,7 +239,7 @@ const camera = new THREE.PerspectiveCamera(baseFov, window.innerWidth / window.i
 camera.rotation.order = "YXZ";
 scene.add(camera);
 
-const viewmodel = new Viewmodel();
+const viewmodel = new Viewmodel(daylight);
 viewmodel.resize(camera.aspect);
 const fx = new WorldFx(scene);
 const dummyView = new DummyView(scene);
@@ -1470,6 +1483,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     id: mapId,
     name: map.name,
     theme: map.theme ?? "facility",
+    daylight,
     welcome: welcomeMap,
     kicker: document.querySelector(".kicker .km")?.textContent ?? "",
     enter: document.querySelector(".play .pl")?.textContent ?? "",

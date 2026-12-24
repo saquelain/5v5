@@ -152,9 +152,10 @@ export class Viewmodel {
   private swayY = 0;
   private sprint = 0;
 
-  constructor() {
-    this.scene.add(new THREE.HemisphereLight(0xc8d6ea, 0x22201c, 2.2));
-    const key = new THREE.DirectionalLight(0xffffff, 1.4);
+  /** `daylight`: brighter fill and key, so a dark gun shows its detail against a lit yard. */
+  constructor(daylight = false) {
+    this.scene.add(new THREE.HemisphereLight(0xc8d6ea, daylight ? 0x4a4640 : 0x22201c, daylight ? 3.6 : 2.2));
+    const key = new THREE.DirectionalLight(0xffffff, daylight ? 2.6 : 1.4);
     key.position.set(0.5, 1, 0.3);
     this.scene.add(key);
     this.scene.add(this.rig);

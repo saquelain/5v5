@@ -188,9 +188,9 @@ export class Atmosphere {
   readonly sconceCount: number;
   private readonly pools: THREE.MeshBasicMaterial[] = [];
 
-  constructor(map: GameMap, scene: THREE.Scene) {
+  constructor(map: GameMap, scene: THREE.Scene, daylight = map.theme === "desert") {
     // --- sky
-    const skyMat = new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { time: { value: 0 }, day: { value: map.theme === "desert" ? 1 : 0 }, sunDir: { value: new THREE.Vector3(...SUN_DIR) } }, side: THREE.BackSide, depthWrite: false, fog: false });
+    const skyMat = new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { time: { value: 0 }, day: { value: daylight ? 1 : 0 }, sunDir: { value: new THREE.Vector3(...SUN_DIR) } }, side: THREE.BackSide, depthWrite: false, fog: false });
     const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 16), skyMat);
     sky.frustumCulled = false;
     sky.renderOrder = -1;
