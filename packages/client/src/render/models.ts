@@ -13,12 +13,19 @@ const loader = new GLTFLoader();
 const cache = new Map<ModelName, Promise<THREE.Group | null>>();
 const ready = new Map<ModelName, THREE.Group>();
 
-/** For the smoke test: what was asked for, what arrived, what failed. */
-export const modelStats = { requested: [] as string[], loaded: [] as string[], failed: [] as string[] };
+/**
+ * `?models=0`: load none and keep every box (smoke-online runs two software-rendered pages and the server in one
+ * container, and tests netcode, not art: smoke-models covers the models).
+ */
+const OFF = typeof location !== "undefined" && new URLSearchParams(location.search).get("models") === "0";
+
+/** For the smoke test: what was asked for, what arrived, what failed, and whether models are switched off. */
+export const modelStats = { requested: [] as string[], loaded: [] as string[], failed: [] as string[], off: OFF };
 
 /** The model's scene (one shared copy per name: clone it for a second instance). Null if it can't load. */
 export function loadModel(name: ModelName): Promise<THREE.Group | null> {
   let p = cache.get(name);
+  if (!p && OFF) cache.set(name, (p = Promise.resolve(null)));
   if (!p) {
     modelStats.requested.push(name);
     p = loader

@@ -48,7 +48,9 @@ const path = require("node:path");
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`${name}: ${e}`));
       page.on("console", (m) => m.type() === "error" && errors.push(`${name}: ${m.text()}`));
-      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy&quality=low${lagQuery}`); // B16a: Low (see smoke.cjs)
+      // B16a: Low (see smoke.cjs). B16d: models=0 (boxes): two software-rendered pages decoding the art starved the
+      // frame loop enough to fail "smooth" in 2 runs of 4; this smoke tests netcode, smoke-models tests the models
+      await page.goto(`${url}?server=ws://localhost:${port}&name=${name}&bots=easy&quality=low&models=0${lagQuery}`);
       await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 20000 });
       return { page, ctx };
     };
@@ -121,9 +123,22 @@ const path = require("node:path");
     const heldPct = (100 * netB2.framesHeld) / Math.max(1, netB2.framesDrawn);
 
     await A.page.evaluate(() => window.__echo.devHoldBots(true)); // no bot shoots Bob (or Alice) during the shots
+    // B16d: bots may have killed Bob before the hold (map changes move their routes: LESSONS 58): shoot a live,
+    // unprotected Bob, as the strafe step below does
+    await B.page.waitForFunction(() => { const m = window.__echo.combat().me; return m.alive && !m.protected; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
+    // B16d: a lane in the yard with no held body on it (Bob's strafe box and the 5 m to Alice): bots stand wherever the
+    // hold caught them, and a map change moves that (LESSONS 58): one between them took Alice's shot
+    const bobNow = await B.page.evaluate(() => window.__echo.state());
+    const [LX, LZ] = await A.page.evaluate(
+      ({ lanes, bob }) => {
+        const others = window.__echo.drawnAt(performance.now()).filter((d) => d.alive && Math.hypot(d.x - bob.x, d.z - bob.z) > 0.6);
+        return lanes.find(([x, z]) => others.every((d) => !(Math.abs(d.x - x) < 4.2 && d.z > z - 1.2 && d.z < z + 6.2))) ?? lanes[0];
+      },
+      { lanes: [[-18, -18], [-24, -18], [-18, -25]], bob: { x: bobNow.x, z: bobNow.z } },
+    );
     // Alice shoots Bob: both teleported into the open yard, Bob 5 m in front (Bob has no protection), Alice shielded
-    await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
-    await A.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -13));
+    await B.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z), [LX, LZ]);
+    await A.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z + 5), [LX, LZ]);
     await A.page.waitForTimeout(600);
     await A.page.evaluate(() => window.__echo.setLook(0, Math.atan2(1.0 - 1.62, 5)));
     await A.page.waitForTimeout(900);
@@ -156,18 +171,20 @@ const path = require("node:path");
     // respawns him across the map. So: die if hurt, then wait for the respawn and the end of spawn protection.
     if ((await B.page.evaluate(() => window.__echo.combat().me)).hp < 100) await B.page.evaluate(() => window.__echo.devDie());
     await B.page.waitForFunction(() => { const m = window.__echo.combat().me; return m.alive && !m.protected && m.hp === 100; }, null, { timeout: 20000, polling: 100 }).catch(() => {});
-    await B.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -18));
-    await A.page.evaluate(() => window.__echo.devTeleport(-18, 0.05, -13));
+    await B.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z), [LX, LZ]);
+    await A.page.evaluate(([x, z]) => window.__echo.devTeleport(x, 0.05, z + 5), [LX, LZ]);
     await B.page.evaluate(() => window.__echo.setLook(0, 0)); // facing -z: D runs +x, A runs -x
     await A.page.waitForTimeout(800);
-    await A.page.evaluate((mySquad) => {
+    await A.page.evaluate(([mySquad, LX, LZ]) => {
       // aim inside the game's own frame, before its inputs are made, at what that frame draws
       window.__echo.onFrame((now) => {
         const e = window.__echo;
         const me = e.state();
         if (!me) return;
-        const foes = e.drawnAt(now).filter((d) => d.alive && d.squad !== mySquad && Math.hypot(d.x - me.x, d.z - me.z) < 9);
-        foes.sort((u, v) => Math.hypot(u.x - me.x, u.z - me.z) - Math.hypot(v.x - me.x, v.z - me.z));
+        // B16d: Bob is the enemy body on his strafe line (z = LZ, x = LX ± 3), not the one nearest Alice: a held [BOT]
+        // can stand near her (map changes move bot routes: LESSONS 58), and she aimed at it
+        const foes = e.drawnAt(now).filter((d) => d.alive && d.squad !== mySquad && Math.hypot(d.x - me.x, d.z - me.z) < 9 && Math.abs(d.z - LZ) < 1.5 && Math.abs(d.x - LX) < 4.5);
+        foes.sort((u, v) => Math.abs(u.z - LZ) - Math.abs(v.z - LZ));
         const f = foes[0];
         if (f) {
           const dist = Math.hypot(f.x - me.x, f.z - me.z);
@@ -175,7 +192,7 @@ const path = require("node:path");
         }
         window.__aimAt = f ? { x: f.x, z: f.z } : null;
       });
-    }, aliceSquad);
+    }, [aliceSquad, LX, LZ]);
     let strafing = true;
     const strafe = (async () => {
       for (let leg = 0; strafing; leg++) {
@@ -350,7 +367,7 @@ const path = require("node:path");
       move: { walked: +walked.toFixed(2), maxCorrection: +maxCorr.toFixed(4), aliceOnBGap: +seenGap.toFixed(2) },
       feel: { lag: LAG, pingA: netA2.ping && +netA2.ping.toFixed(1), pingShownA: netA2.pingShown, interpMs: netB2.interpMs, drawnSpeeds: speeds.map((v) => +v.toFixed(2)), aliceSpeeds: aSpeeds.map((v) => +v.toFixed(2)), judged: mid.length, avgSpeed: +avgSpeed.toFixed(2), jerky, behindM: seen.map((x) => +x.behind.toFixed(2)), heldPct: +heldPct.toFixed(1) },
       strafeShot,
-      shoot: { bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
+      shoot: { lane: [LX, LZ], bobAtShot: { x: bobAtShot.s && +bobAtShot.s.x.toFixed(2), z: bobAtShot.s && +bobAtShot.s.z.toFixed(2), alive: bobAtShot.me.alive, prot: bobAtShot.me.protected }, aliceAtShot: { x: +aliceAtShot.s.x.toFixed(2), z: +aliceAtShot.s.z.toFixed(2), yaw: +aliceAtShot.cam.yaw.toFixed(2), pitch: +aliceAtShot.cam.pitch.toFixed(2) }, shotsFiredA: lastA ? lastA.shotsFired : 0, aliveA: lastA ? lastA.me.alive : null, killfeedA: lastA ? lastA.killsSeen : 0, hitsShownA: hit ? hit.hitsShown : 0, bobHpBefore: bHp0, bobHpAfter: bAfter.me.hp, bobDamageTaken: bAfter.damageTaken },
       privacy: { othersPrivateA: leaksA, othersPrivateB: leaksB, sameSquad, aliceAnon, bodiesOnB: cB.bodies.length, bodyFieldsSame },
       reconnect,
       rooms,
