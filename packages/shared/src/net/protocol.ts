@@ -34,7 +34,8 @@ export type ClientMsg =
       character?: CharacterId;
       /** B11a: the primary weapon (untrusted: cleaned to a loadout primary). */
       primary?: WeaponId;
-      /** B14a: the map of an offline skirmish (untrusted: cleaned to a known id). The server ignores it for now (B14b). */
+      /** B14a: the map of an offline skirmish; B14c online: the map of a room this join opens (a private room keeps
+       *  it; a new quick-play room starts on it, then rotates). Untrusted: cleaned to a known id. */
       map?: MapId;
     }
   /** B9a: a watcher takes a seat: in place of a [BOT] in their squad (a dead one first, never a core carrier). */
@@ -232,6 +233,10 @@ export type ServerMsg =
       id: number;
       tick: number;
       mapName: string;
+      /** B14c: the map's id. A client built on another map reloads into this one (online rooms rotate maps). */
+      map?: MapId;
+      /** B14c (quick play): the map of this room's next match (rooms rotate every match). */
+      nextMap?: MapId;
       /** B8b (online): this seat's reconnect token, new with every welcome. Keep it to get the seat back. */
       token?: string;
       /** B8b: the same operative, same match, after a reconnect (not a new match). */

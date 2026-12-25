@@ -47,7 +47,7 @@ function start(mode: LocalMode, name: string, level: BotLevel, event: MapEventKi
   world = w;
   clientPlayerId = me?.id ?? 0;
   view = new ViewState();
-  post({ t: "welcome", id: clientPlayerId, tick: w.tick, mapName: w.map.name, ...(watch ? { watching: true } : {}) });
+  post({ t: "welcome", id: clientPlayerId, tick: w.tick, mapName: w.map.name, map: joined.map, ...(watch ? { watching: true } : {}) });
 }
 
 /** B9a: the watcher takes a seat in the match on screen, in place of a [BOT] in squad 0. */
@@ -56,7 +56,7 @@ function enter(pick?: CharacterId, primary?: WeaponId): void {
   if (pick && joined.mode !== "tutorial") joined.character = pick;
   if (primary && joined.mode !== "tutorial") joined.primary = primary;
   clientPlayerId = seatHuman(world, joined.name, 0, joined.character, joined.primary).id;
-  post({ t: "welcome", id: clientPlayerId, tick: world.tick, mapName: world.map.name, entered: true });
+  post({ t: "welcome", id: clientPlayerId, tick: world.tick, mapName: world.map.name, map: joined.map, entered: true });
 }
 
 self.onmessage = (e: MessageEvent<ClientMsg>) => {

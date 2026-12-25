@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ROOMS, TICK_DT, type ClientMsg } from "@echo/shared";
+import { MAPS, ROOMS, TICK_DT, type ClientMsg } from "@echo/shared";
 import { Lobby, cleanCode } from "../src/lobby.js";
 import { MAX_HUMANS } from "../src/room.js";
 import { startServer } from "../src/server.js";
@@ -201,6 +201,54 @@ describe("rooms and matchmaking (B8c)", () => {
     step(2);
     expect(roomOf(b)).not.toBe(code);
     expect(l.rooms.size).toBe(2);
+  });
+});
+
+describe("maps online (B14c)", () => {
+  const playAgain = (l: Lobby, c: FakeConn, step: (n?: number) => void): void => {
+    l.message(c, { t: "dev", cmd: "endMatch" });
+    step(3);
+    l.message(c, { t: "join", name: "again" }); // Play again
+    step(2);
+  };
+
+  it("quick play is one queue whatever your map; a new room starts on the opener's map, then rotates every match", () => {
+    const { l, join, step, roomOf } = lobby({ dev: true });
+    const a = join("a", { map: "deadcity" });
+    step(2);
+    const code = roomOf(a)!;
+    const room = l.rooms.get(code)!;
+    expect(a.last("welcome")).toMatchObject({ map: "deadcity", nextMap: "blacksite", mapName: MAPS.deadcity.name });
+    expect(room.world!.map).toBe(MAPS.deadcity);
+    const b = join("b", { map: "blacksite" }); // built on the other map: still this room (its page reloads)
+    step(2);
+    expect(roomOf(b)).toBe(code);
+    expect(b.last("welcome")!.map).toBe("deadcity");
+    expect(l.rooms.size).toBe(1);
+    playAgain(l, a, step);
+    expect(room.world!.map).toBe(MAPS.blacksite);
+    for (const c of [a, b]) expect(c.last("welcome")).toMatchObject({ map: "blacksite", nextMap: "deadcity" });
+    playAgain(l, b, step);
+    expect(room.world!.map).toBe(MAPS.deadcity);
+    expect(a.last("welcome")!.map).toBe("deadcity");
+  });
+
+  it("a private room keeps the map it was opened with; a junk map opens the Blacksite", () => {
+    const { l, join, step, roomOf } = lobby({ dev: true });
+    const host = join("host", { room: "new", map: "deadcity" });
+    step(2);
+    const room = l.rooms.get(roomOf(host)!)!;
+    expect(host.last("welcome")!.map).toBe("deadcity");
+    expect(host.last("welcome")!.nextMap).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      playAgain(l, host, step); // checked after each match: with two maps, two rotations end where they began
+      expect(room.world!.map).toBe(MAPS.deadcity);
+      expect(host.last("welcome")!.map).toBe("deadcity");
+    }
+    const odd = join("odd", { room: "new", map: "dust" as never });
+    step(2);
+    expect(odd.last("welcome")!.map).toBe("blacksite");
+    expect(l.rooms.get(roomOf(odd)!)!.world!.map).toBe(MAPS.blacksite);
   });
 });
 

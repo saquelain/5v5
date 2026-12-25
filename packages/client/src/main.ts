@@ -92,11 +92,13 @@ import { MatchHud, SQUAD_NAMES, type MarkerIn, type XpView } from "./ui/matchHud
 import { Scoreboard, type BoardRow } from "./ui/scoreboard";
 
 /**
- * B14a: the map. An offline skirmish plays ?map= or the menu's last pick (localStorage echo.map); training and the
- * range are built round the Blacksite's dummies, and online rooms stay on the Blacksite until B14b.
+ * B14a: the map. A skirmish plays ?map= or the menu's last pick (localStorage echo.map); training and the range are
+ * built round the Blacksite's dummies. B14c online: that is the map a room this page opens starts on; a room on
+ * another map (quick play rotates every match) makes the page reload into it (welcome `map`).
  */
 const bootParams = new URLSearchParams(location.search);
-const offlineSkirmish = !["range", "tutorial"].includes(bootParams.get("mode") ?? "") && !["server", "online", "room"].some((k) => bootParams.has(k));
+const skirmishPage = !["range", "tutorial"].includes(bootParams.get("mode") ?? "");
+const offlineSkirmish = skirmishPage && !["server", "online", "room"].some((k) => bootParams.has(k));
 const storedMap = (): string | null => {
   try {
     return localStorage.getItem("echo.map");
@@ -104,7 +106,7 @@ const storedMap = (): string | null => {
     return null;
   }
 };
-const mapId: MapId = offlineSkirmish ? cleanMapId(bootParams.get("map") ?? storedMap()) : "blacksite";
+const mapId: MapId = skirmishPage ? cleanMapId(bootParams.get("map") ?? storedMap()) : "blacksite";
 const map = MAPS[mapId];
 /** B14a: DEAD CITY is a sunlit desert town; the Blacksite a facility at night. */
 const desert = map.theme === "desert";
@@ -459,7 +461,8 @@ settingsPanel = new SettingsPanel(
   () => hud.settingsClosed(),
 );
 hud.mountSettings(settingsPanel);
-// B14a: the map row (offline skirmish only): a pick is remembered and reloads into that map
+// B14a: the map row (offline skirmish only): a pick is remembered and reloads into that map. B14c: online there is
+// none (the page joins on load); a private room (?room=new) opens on that remembered pick or ?map=, quick play rotates.
 const MAP_BLURB: Record<MapId, string> = { blacksite: "Night facility · two floors", deadcity: "Desert town · roofs + cisterns" };
 hud.setMap(
   map.name,
@@ -491,6 +494,12 @@ const serverUrl = mode !== "skirmish" ? null : params.get("server") ?? (params.h
  * ?room=ABCD joins that room; without it, quick play puts you in the fullest public match with a free seat.
  */
 let roomParam: string | undefined = params.get("room")?.trim() || undefined;
+/** B14c: a page that reloaded into its room's new map goes back to that room (quick play would pick any). */
+const rejoinKey = "echo.rejoin";
+if (!roomParam) {
+  roomParam = sessionStorage.getItem(rejoinKey) ?? undefined;
+}
+sessionStorage.removeItem(rejoinKey);
 const playerName = params.get("name") ?? "Operative";
 /** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
 const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
@@ -516,7 +525,7 @@ function join(): void {
     bots: botLevel,
     character: picked,
     primary: pickedPrimary,
-    ...(mode === "skirmish" && !serverUrl ? { map: mapId } : {}),
+    ...(mode === "skirmish" ? { map: mapId } : {}),
     ...(forcedEvent ? { event: forcedEvent } : {}),
     ...(lagged ? { lag: lagSim } : {}),
     ...(token ? { token } : {}),
@@ -623,10 +632,38 @@ const coreLog: string[] = [];
 const remoteFrom = new THREE.Vector3();
 const remoteTo = new THREE.Vector3();
 
+/**
+ * B14c: this page is built on one map; the room's match is on another (quick play rotates every match). Reload into
+ * it: the seat token (sessionStorage) gets the seat back, a watcher comes back to the same room by its code. If the
+ * first welcome after such a reload still names another map, stop and say so (no reload loop); a later welcome is a
+ * new match and may rotate again (a time window wrongly blocked two quick rotations in a row).
+ */
+const reloadedForMap = sessionStorage.getItem("echo.mapReload") !== null;
+sessionStorage.removeItem("echo.mapReload");
+let mapReloading = false;
+function reloadInto(id: MapId, room: string | undefined): void {
+  if (mapReloading) return;
+  if (reloadedForMap && !welcomed) {
+    hud.setAlert(`THIS ROOM IS ON ${MAPS[id].name}: RELOAD THE PAGE`);
+    return;
+  }
+  mapReloading = true;
+  sessionStorage.setItem("echo.mapReload", id);
+  if (room) sessionStorage.setItem(rejoinKey, room);
+  hud.setAlert(`NEXT MATCH: ${MAPS[id].name}. LOADING…`);
+  const u = new URL(location.href);
+  u.searchParams.set("map", id);
+  location.replace(u.toString());
+}
+
 transport.onMessage((msg: ServerMsg) => {
   if (msg.t === "welcome") {
     welcomeMap = msg.mapName;
     if (msg.token) sessionStorage.setItem(seatKey, msg.token);
+    if (serverUrl && msg.map && msg.map !== mapId && MAP_IDS.includes(msg.map)) {
+      reloadInto(msg.map, msg.room);
+      return;
+    }
     if (msg.room) {
       roomCode = msg.room;
       roomPrivate = msg.private === true;
@@ -638,11 +675,13 @@ transport.onMessage((msg: ServerMsg) => {
         u.searchParams.set("room", msg.room);
         history.replaceState(null, "", u);
       }
-      // the invite carries only where to play: not this player's name or test settings
+      // the invite carries only where to play: not this player's name or test settings (the map saves a reload)
       const invite = new URL(location.origin + location.pathname);
       if (params.get("server")) invite.searchParams.set("server", params.get("server")!);
       invite.searchParams.set("room", msg.room);
-      hud.setRoom(roomPrivate ? `PRIVATE ROOM ${msg.room} · invite: ${invite.href}` : `QUICK PLAY · room ${msg.room}`);
+      if (msg.map) invite.searchParams.set("map", msg.map);
+      const next = msg.nextMap ? ` · next match ${MAPS[cleanMapId(msg.nextMap)].name}` : "";
+      hud.setRoom(roomPrivate ? `PRIVATE ROOM ${msg.room} · ${map.name} · invite: ${invite.href}` : `QUICK PLAY · room ${msg.room} · ${map.name}${next}`);
     }
     if (msg.resumed) resumes++;
     if (welcomed && !msg.entered) {

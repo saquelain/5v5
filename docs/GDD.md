@@ -110,7 +110,8 @@ Silhouettes must read at 40 m: GHOST wears a long coat and hood, SPECTRE a senso
   - *Built (B6b):* "at 3:00" = 3:00 left on the clock, with a 5 s warning banner. Power Failure: only your own flashlight lights the world; everyone else's shows as a beam (it gives them away); bots see 20 m. Lockdown: 2 of the 12 ground doors (3 per room: to the Reactor and to the two yards) seal; hatches and tunnel mouths never do, so every room stays reachable. Alarm Sweep: "running" = faster than walk speed + 0.3 m/s, checked once a second; a ping shows for 1.5 s. Playtests can force one with `?event=power|lockdown|alarm|surge|vent` (starts about 25 s in).
 - LATER maps: THE FREQUENCY.
 
-### 7b. Map 2: DEAD CITY (B14a, offline; online in B14b)
+### 7b. Map 2: DEAD CITY (B14a offline; B14c online)
+- *Online (B14c, the user's pick "Rotate"):* quick play is one queue; each room switches map every match (BLACKSITE, DEAD CITY, …) and the room line names the next one. A private room plays the map its opener picked (the menu's map row, or `?map=`) every match.
 - An original, abandoned, sun-baked desert town at noon (the user's pick, 2026-12-23). 76 × 76 m, on 3 levels: the **Cisterns** under the plaza (-3.4 m), the streets (0), the flat **roofs** (4 m, behind a 1 m parapet).
 - **Zones:** four spawn courtyards at the corners (Caravan Yard, Palm Court, Well Court, Kiln Yard); four buildings on the edges (Covered Bazaar N, Old Hotel E, Bathhouse S, Water Works W), each with a roof; a back alley behind each building (the flank); the Market Ring round the Clock Plaza (the mid, with the clock tower in its centre); the Cisterns under the plaza (4 stairwells down).
 - Pinwheel-symmetric like the Blacksite. Every building has 5 ground doors (4 can seal) and 2 stairs to its roof (one outside from a courtyard, one inside up a hatch).

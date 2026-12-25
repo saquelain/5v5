@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
-  BLACKSITE,
+  MAPS,
+  nextMapId,
+  type MapId,
   MAP_EVENT_KINDS,
   RECONNECT,
   SQUADS,
@@ -76,6 +78,8 @@ export interface RoomOptions {
   /** B8c: the room's code (players type it to join) and whether quick play may put strangers in it. */
   code?: string;
   private?: boolean;
+  /** B14c: the first match's map (default the Blacksite). A public room moves one map on every match after it. */
+  map?: MapId;
 }
 
 /** Stop sending snapshots to a client this far behind (bytes queued): it skips ticks instead of lagging further. */
@@ -83,7 +87,7 @@ const MAX_BUFFERED = 512 * 1024;
 export const MAX_HUMANS = 8;
 
 /**
- * One BLACKSITE room (B7a): the same World as the offline worker, 8 players, every empty slot a [BOT].
+ * One room (B7a; B14c: on either map, see `mapId`): the same World as the offline worker, 8 players, every empty slot a [BOT].
  * A human who joins takes a bot's place (in the squad with the fewest humans: a dead bot first, never one carrying a
  * core if another will do). One whose connection drops keeps the seat for RECONNECT.holdMs (B8b): the operative
  * stands idle, and a `join` with the seat's token gets it back; after that a [BOT] takes the operative over where
@@ -106,8 +110,17 @@ export class Room {
   /** B8c: when the room last became empty (no connection, no held seat); -1 while someone is in it. */
   emptySince = -1;
 
+  /** B14c: the map of the current (or next) match. */
+  mapId: MapId;
+
   constructor(private readonly opts: RoomOptions) {
     this.level = opts.bots;
+    this.mapId = opts.map ?? "blacksite";
+  }
+
+  /** B14c: quick play rotates the map every match; a private room keeps the one it was opened with. */
+  get nextMap(): MapId {
+    return this.isPrivate ? this.mapId : nextMapId(this.mapId);
   }
 
   get code(): string {
@@ -312,6 +325,8 @@ export class Room {
       id: m.id,
       tick: w.tick,
       mapName: w.map.name,
+      map: this.mapId,
+      ...(this.isPrivate ? {} : { nextMap: this.nextMap }),
       token: m.token,
       ...(this.code ? { room: this.code } : {}),
       ...(this.isPrivate ? { private: true } : {}),
@@ -329,6 +344,8 @@ export class Room {
       id: 0,
       tick: w.tick,
       mapName: w.map.name,
+      map: this.mapId,
+      ...(this.isPrivate ? {} : { nextMap: this.nextMap }),
       watching: true,
       ...(this.code ? { room: this.code } : {}),
       ...(this.isPrivate ? { private: true } : {}),
@@ -338,8 +355,9 @@ export class Room {
   /** A new match: humans keep their squads, bots fill the rest. */
   private start(): void {
     this.held.clear(); // a dropped player comes back to the new match as a new seat
+    if (this.world?.match?.over) this.mapId = this.nextMap; // B14c: the match after a finished one (Play again)
     const seed = this.opts.seed ? this.opts.seed() : Math.floor(Math.random() * 1e9);
-    this.world = new World(BLACKSITE, { match: true, seed, ...(this.event ? { event: this.event } : {}) });
+    this.world = new World(MAPS[this.mapId], { match: true, seed, ...(this.event ? { event: this.event } : {}) });
     const joined = [...this.members.values()].filter((x) => x.name && !x.watching);
     for (const x of joined) x.id = 0;
     for (const x of joined) this.place(x, x.squad >= 0 ? x.squad : undefined);

@@ -1,6 +1,6 @@
 // B8c: every room on this server, and which one a player's first `join` goes to (TECH.md "Rooms B8c").
 import { randomInt } from "node:crypto";
-import { ROOMS, type BotLevel, type ClientMsg } from "@echo/shared";
+import { ROOMS, cleanMapId, type BotLevel, type ClientMsg, type MapId } from "@echo/shared";
 import { Room, type Conn } from "./room.js";
 
 export interface LobbyOptions {
@@ -64,20 +64,21 @@ export class Lobby {
 
   private route(msg: Extract<ClientMsg, { t: "join" }>): Room | 4003 | 4004 {
     for (const r of this.rooms.values()) if (r.holds(msg.token)) return r;
-    if (msg.room === "new") return this.open(true) ?? 4003;
+    const map = cleanMapId(msg.map); // B14c: the map a room this join opens starts on (the joiner's page is built on it)
+    if (msg.room === "new") return this.open(true, map) ?? 4003;
     if (msg.room !== undefined) return this.rooms.get(cleanCode(msg.room) ?? "") ?? 4004;
     const open = [...this.rooms.values()].filter((r) => !r.isPrivate && r.playing && r.seatsFree > 0);
     open.sort((a, b) => b.humans + b.away - (a.humans + a.away)); // fill rooms up: matches with people in them
-    return open[0] ?? this.open(false) ?? 4003;
+    return open[0] ?? this.open(false, map) ?? 4003; // any map: one queue, the rooms rotate (B14c)
   }
 
-  private open(priv: boolean): Room | null {
+  private open(priv: boolean, map: MapId): Room | null {
     if (this.rooms.size >= (this.opts.maxRooms ?? ROOMS.max)) return null;
     let code = "";
     do code = Array.from({ length: ROOMS.codeLength }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join("");
     while (this.rooms.has(code));
     const { bots, dev, seed, holdMs } = this.opts;
-    const room = new Room({ bots, dev, code, private: priv, ...(seed ? { seed } : {}), ...(holdMs ? { holdMs } : {}) });
+    const room = new Room({ bots, dev, code, private: priv, map, ...(seed ? { seed } : {}), ...(holdMs ? { holdMs } : {}) });
     this.rooms.set(code, room);
     return room;
   }

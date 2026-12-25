@@ -10,3 +10,8 @@ export const MAPS: Record<MapId, GameMap> = { blacksite: BLACKSITE, deadcity: DE
 export function cleanMapId(v: unknown): MapId {
   return MAP_IDS.find((m) => m === v) ?? "blacksite";
 }
+
+/** B14c: the map after this one in the quick-play rotation (every match in a public room moves one on). */
+export function nextMapId(id: MapId): MapId {
+  return MAP_IDS[(MAP_IDS.indexOf(id) + 1) % MAP_IDS.length]!;
+}
