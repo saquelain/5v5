@@ -413,7 +413,7 @@ const path = require("node:path");
       movesAfter: reconnect.movedAfter > 1 && reconnect.movedAfter < 8, // walked, not teleported (a respawn would also "move")
       reloadResume: reconnect.afterReload.id === bobId && reconnect.afterReload.resumes === 1,
       rooms: rooms.redirect === "302 /?online" && /^[A-HJKMNP-Z]{4}$/.test(code) && rooms.privateFlag === true && rooms.urlHasCode &&
-        roomText === `PRIVATE ROOM ${code} · invite: ${base}/?room=${code}` && rooms.danRoom === code && caraSees.join() === "Cara,Dan" &&
+        roomText === `PRIVATE ROOM ${code} · THE BLACKSITE · invite: ${base}/?room=${code}&map=blacksite` && rooms.danRoom === code && caraSees.join() === "Cara,Dan" &&
         rooms.eveRoom === aliceRoom && rooms.eveNotPrivate === true && /no such room/.test(xNote) && xNet.status === "closed" && xNet.reconnects === 0 &&
         healthRooms.rooms === 2,
       heldThenBot: !!heldOnA && heldOnA.name === "Bob" && healthHeld.away === 1 && String((afterLeave.find((p) => p.id === bobId) || {}).name).startsWith("[BOT] "),
