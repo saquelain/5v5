@@ -8,6 +8,17 @@ Status tags: **LOCKED** (don't change without the user), **MVP** (Phase 1–2), 
 
 ---
 
+## 0. Redesign: TEAM DEATHMATCH (LOCKED, the user, 2026-12-26). This section wins over everything below it
+The user: "i want the abilities to be removed, it should be a normal game … first to 50 kills. two teams … only two character will be there", then "build the game from scratch again", keeping the engine (the user's pick: "New game, keep the engine").
+- **Mode:** team deathmatch. Two teams; a kill is 1 point for your team; **first team to the target wins**. Quick play: target **50**, **10-minute** limit (most kills then wins; a tie goes to the next kill). A private room's host picks the target: **10, 25 or 50**.
+- **Teams:** **1 to 3 players each, uneven allowed** (1v1 … 3v3, 2v3, 1v3). **Bots:** quick play fills to 3v3 with `[BOT]`s (a joining player replaces one); a private room's **host chooses** bots on or off and the team sizes (the user: "Room host chooses").
+- **Look:** only the **OPERATIVE**: one team all **blue**, the other all **tan** (the user's pick). No character picker.
+- **Removed:** Data Cores, extraction terminals, the Phantom, Scan Pulse, every character ability, the gadget plans (Flash, Door Sensor, EMP, barricade) and the map events. Git history keeps the old design.
+- **Kept:** movement and the slide, the five guns (loadout: one primary of four + the Sidewinder), hit zones, both maps (THE BLACKSITE, DEAD CITY; quick play rotates them, B14c), online rooms, quick play and private codes, reconnecting, settings.
+- **Defaults stated to the user (change on request):** respawn 3 s near your team's side, 2 s spawn protection; friendly fire off; footsteps and gunshots stay audible; XP from kills and wins stays, character unlocks go, daily challenges are rewritten for kills; training is rewritten (move, shoot, slide, aim).
+- Sections 1–4, 6, 7's map events and 9 below describe the **old** design and are superseded; they stay until the rebuild batches (ROADMAP Phase R) rewrite them.
+- Sources: first-to-50 with a short limit is a known small-team format ([Black Ops Cold War Face Off](https://www.callofduty.com/ja/blog/2021/01/Black-Ops-Cold-War-Mode-Intel-Face-Off-Playlist)); main-series TDM is 6v6 to 75–100 ([Black Ops 6 TDM guide](https://www.callofduty.com/guides/blackops6/modes/call-of-duty-guides-black-ops-6-multiplayer-mode-team-deathmatch), [GameSpot: MW3 score limit](https://www.gamespot.com/articles/call-of-duty-modern-warfare-3-patch-increases-score-limit-on-tdm-and-makes-major-minimap-change/1100-6519206/)).
+
 ## 1. Pillars (LOCKED)
 1. **Information is a weapon.** Sound tells you where people are. Phantoms can make it lie. *(2026-12-23, the user: the delayed echo replays were removed.)*
 2. **Short, dense, decisive.** Matches last 7 minutes, respawn takes 4–6 s, and there's always something to fight over.
