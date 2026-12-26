@@ -1,4 +1,4 @@
-import { ADS_MOVE_MULT, BTN, BTN_COMBAT, MATCH, PLAYER, SLIDE } from "../constants.js";
+import { ADS_MOVE_MULT, BTN, BTN_COMBAT, PLAYER, SLIDE } from "../constants.js";
 import type { AABB, BoxGrid } from "../math/aabb.js";
 
 /** Everything the movement step reads or writes. Must fully describe the player, so prediction can replay it. */
@@ -13,8 +13,6 @@ export interface MoveState {
   pitch: number;
   onGround: boolean;
   crouched: boolean;
-  /** Carrying a core (B6a): 85 % speed, no sprint. Set by the authority, part of the predicted state. */
-  carrying: boolean;
   /** B16i: seconds of slide left (0: not sliding), the slide's direction (unit, x/z), and its cooldown left. */
   slide: number;
   slideX: number;
@@ -41,7 +39,7 @@ export interface PlayerInput {
 }
 
 export function newMoveState(x: number, y: number, z: number, yaw = 0): MoveState {
-  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false, carrying: false, slide: 0, slideX: 0, slideZ: 0, slideCd: 0 };
+  return { x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, onGround: false, crouched: false, slide: 0, slideX: 0, slideZ: 0, slideCd: 0 };
 }
 
 /** B16i: the slide's speed `t` s into it (SLIDE.curve, straight lines between its points). */
@@ -93,9 +91,8 @@ export function targetSpeed(s: MoveState, input: PlayerInput): number {
   let v: number;
   if (s.crouched) v = PLAYER.speedCrouch;
   else if (input.buttons & BTN.WALK) v = PLAYER.speedWalk;
-  else if (input.buttons & BTN.SPRINT && input.moveZ > 0.5 && !aiming && !firing && !s.carrying) v = PLAYER.speedSprint;
+  else if (input.buttons & BTN.SPRINT && input.moveZ > 0.5 && !aiming && !firing) v = PLAYER.speedSprint;
   else v = PLAYER.speedRun;
-  if (s.carrying) v *= MATCH.carrierSpeed;
   return aiming ? v * ADS_MOVE_MULT : v;
 }
 
@@ -110,7 +107,7 @@ export function stepMovement(s: MoveState, input: PlayerInput, grid: BoxGrid, dt
   // --- B16i slide: crouch pressed (you were standing) while sprinting on the ground, off cooldown
   const wantCrouch = (input.buttons & BTN.CROUCH) !== 0;
   s.slideCd = Math.max(0, s.slideCd - dt);
-  if (s.slide === 0 && s.slideCd === 0 && wantCrouch && !s.crouched && s.onGround && !s.carrying) {
+  if (s.slide === 0 && s.slideCd === 0 && wantCrouch && !s.crouched && s.onGround) {
     const v = Math.hypot(s.vx, s.vz);
     if (v >= SLIDE.minSpeed) {
       s.slide = SLIDE.time;

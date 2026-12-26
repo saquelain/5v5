@@ -1,4 +1,3 @@
-import type { CharacterId } from "@echo/shared";
 /*
   B10b: which of the operator pack's clips a body plays, from how it moves. Pure (no three), so it is tested.
   Bodies come without speed or weapon (enemies are anonymous on the wire, B7b): the view measures each body's
@@ -74,16 +73,10 @@ export function pickClip(m: Motion): { clip: OperatorClip; rate: number } {
 export const UPPER = /Spine|Neck|Head|Shoulder|Arm|Hand/;
 
 /**
- * B10c: what a body wears. GHOST, SPECTRE and WRAITH wear their own pack on either side (the user's pick: a
- * teammate is told by its name tag and squad armband); the OPERATIVE keeps B10b's rule, your squad blue and
- * every other squad tan. A body whose character isn't known (an old server) is an operative.
+ * R1 (the user's pick, 2026-12-26): only the OPERATIVE, one team all blue and the other all tan. Team 0 wears blue
+ * and team 1 tan, whichever team you are on (your teammates also have name tags).
  */
-export type Look = "operator-blue" | "operator-tan" | "ghost" | "spectre" | "wraith";
-export function lookFor(ch: CharacterId | undefined, squad: number, mySquad: number): Look {
-  if (ch === "ghost" || ch === "spectre" || ch === "wraith") return ch;
-  return operatorLook(squad, mySquad);
-}
-/** The operator outfit for a side: also what a character wears until its own file has loaded. */
-export function operatorLook(squad: number, mySquad: number): "operator-blue" | "operator-tan" {
-  return squad === mySquad ? "operator-blue" : "operator-tan";
+export type Look = "operator-blue" | "operator-tan";
+export function lookFor(team: number): Look {
+  return team === 0 ? "operator-blue" : "operator-tan";
 }

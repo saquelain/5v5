@@ -10,17 +10,14 @@ import {
   INTERP,
   PING,
   SnapClock,
-  MAP_EVENT,
-  MAP_EVENT_KINDS,
-  inVentZone,
   LOUD_STEP_SPEED,
+  RESPAWN_TIME,
+  SPAWN_PROTECT,
   PLAYER,
   TICK_DT,
   WEAPONS,
   currentSpread,
   matchAwards,
-  CHARACTERS,
-  CHARACTER_IDS,
   playerScore,
   eyeHeight,
   newMoveState,
@@ -30,28 +27,18 @@ import {
   type BotLevel,
   type AABB,
   type LocalMode,
-  type MapEvent,
-  type MapEventKind,
   type MatchSnap,
   type MoveState,
-  PHANTOM,
-  SCAN,
-  cleanCharacter,
   cleanPrimary,
   BTN_COMBAT,
-  fSlot,
-  type CharacterId,
   type WeaponId,
-  type PhantomSnap,
   type OwnSnap,
   type PlayerSnap,
   type BodySnap as WireBody,
   type RosterEntry,
   bodyPose,
-  chOf,
   type ScoreRow,
   type ServerMsg,
-  type SimEvent,
   type SoundEvent,
   type Shot,
   type Target,
@@ -69,7 +56,7 @@ import { Post } from "./render/post";
 import { AutoQuality, QUALITY, initialQuality } from "./render/quality";
 import { bindingsFor, keyLabel, primaryKey, loadSettings, saveSettings, verticalFov, type Settings } from "./game/settings";
 import { SettingsPanel } from "./ui/settingsPanel";
-import { addXp, isUnlocked, levelOf, loadProgress, saveProgress, saveStore, UNLOCK_LEVEL, XP } from "./game/progress";
+import { addXp, levelOf, loadProgress, saveProgress, saveStore, XP } from "./game/progress";
 import { applyMatch, dailyToday, localDay, rankOf, viewDaily } from "./game/career";
 import { Tutorial, ZERO_FACTS, markTutorialSeen, tutorialSeen, tutorialUrl, type TutFacts } from "./game/tutorial";
 import { TutorialHud } from "./ui/tutorialHud";
@@ -77,18 +64,15 @@ import type { Action } from "./input/input";
 import { SHAKE, Shake } from "./render/shake";
 import { menuPose, menuShotsFor } from "./render/menuCam";
 import { Showcase } from "./render/showcase";
-import { EchoFx } from "./render/echoFx";
 import { OperativeView, type BodySnap } from "./render/operatives";
 import { Viewmodel, type GunCue } from "./render/viewmodel";
 import { SCOPE_UP } from "./render/armsAnim";
 import { GUN_PACKS } from "./render/gunpacks";
 import { MagDrops } from "./render/drops";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { CHARACTER_FILES, OPERATOR_FILES, loadModel, modelStats } from "./render/models";
-import { ObjectiveView } from "./render/objective";
-import { EventView } from "./render/events";
+import { OPERATOR_FILES, loadModel, modelStats } from "./render/models";
 import { Hud } from "./ui/hud";
-import { MatchHud, SQUAD_NAMES, type MarkerIn, type XpView } from "./ui/matchHud";
+import { MatchHud, type XpView } from "./ui/matchHud";
 import { Scoreboard, type BoardRow } from "./ui/scoreboard";
 
 /**
@@ -118,17 +102,10 @@ const timeParam = bootParams.get("time");
 const morning = !desert && (timeParam === "day" || (timeParam !== "night" && ["range", "tutorial"].includes(bootParams.get("mode") ?? "")));
 const daylight = desert || morning;
 const menuShots = menuShotsFor(mapId);
-/** B14a: where each map's events happen, for the banners and the feed. */
-const PLACE = desert
-  ? { surge: "THE PLAZA", vent: "THE CISTERNS", ventShort: "CISTERNS", ventLong: "THE CISTERNS", ventAre: "ARE" }
-  : { surge: "THE REACTOR", vent: "THE TUNNELS", ventShort: "TUNNELS", ventLong: "THE MAINTENANCE TUNNELS", ventAre: "ARE" };
-// The client predicts against the same collision data as the authority: the map, plus the Lockdown doors
-// (in the same order as the World's grid, off until sealed).
-const grid = new BoxGrid([...map.boxes, ...map.doors.map((d) => d.box)]);
-for (let i = 0; i < map.doors.length; i++) grid.setActive(map.boxes.length + i, false);
-/** What bullets, sounds and the spectator camera trace against: the map, plus any sealed doors. */
-let solids: readonly AABB[] = map.boxes;
-let sealedKey = "";
+// The client predicts against the same collision data as the authority: the map's boxes.
+const grid = new BoxGrid(map.boxes);
+/** What bullets, sounds and the spectator camera trace against. */
+const solids: readonly AABB[] = map.boxes;
 
 // ---------------------------------------------------------------- renderer + scene
 const app = document.getElementById("app")!;
@@ -271,11 +248,7 @@ const dummyView = new DummyView(scene);
 const operatives = new OperativeView(scene);
 // B10b: the user's operator outfits and the light rifle in their hands, fetched while the menu is up (LESSONS 62)
 for (const f of OPERATOR_FILES) void loadModel(f);
-const echoFx = new EchoFx(scene);
-const objectiveView = new ObjectiveView(scene, map);
-const eventView = new EventView(scene, camera, map, { hemi, moon, points, fog: scene.fog as THREE.Fog, background: scene.background as THREE.Color });
 let post: Post | null = quality === "high" ? new Post(renderer, scene, camera, viewmodel.scene, viewmodel.camera) : null;
-eventView.flashScale = quality === "high" ? 0.4 : 1;
 sizePoints(camera.fov);
 /** "high" → "low" once, if this machine can't hold the frame rate (not when ?quality= forced it). */
 function setQuality(q: Quality): void {
@@ -283,8 +256,6 @@ function setQuality(q: Quality): void {
   quality = q;
   applyLook(q);
   sizePoints(camera.fov);
-  eventView.rebase();
-  eventView.flashScale = q === "high" ? 0.4 : 1;
   if (q === "low") {
     post?.dispose();
     post = null;
@@ -359,7 +330,7 @@ function enterGame(): void {
   }
   if (watching) {
     watching = false;
-    transport.send({ t: "enter", character: picked, primary: pickedPrimary });
+    transport.send({ t: "enter", primary: pickedPrimary });
   }
   active = true;
   menuCamOn = false;
@@ -369,35 +340,18 @@ function enterGame(): void {
   input.requestLock();
 }
 const hud = new Hud(document.body, enterGame);
-/** B10a: the character picked on the menu (this browser remembers it). Training always uses the standard kit. */
-const CHAR_KEY = "echo.character";
-// B13a: progression (game/progress.ts): XP and levels; GHOST, SPECTRE and WRAITH open at levels 2, 4 and 6
+// B13a: progression (game/progress.ts): XP and levels
 const progressStore = saveStore(window as unknown as Parameters<typeof saveStore>[0]);
 let progress = loadProgress(progressStore);
-const myLevel = (): number => levelOf(progress.xp).level;
-const lockedAt = (c: CharacterId): number => (isUnlocked(myLevel(), c) ? 0 : UNLOCK_LEVEL[c]);
 function showProgress(): void {
   const l = levelOf(progress.xp);
-  hud.setProgress(l.level, l.into, l.need, lockedAt);
+  hud.setProgress(l.level, l.into, l.need);
   // B13b: mastery badges on the loadout, and today's challenges (a new day shows a fresh three)
   hud.setMastery((w) => rankOf(progress.mastery[w] ?? 0));
   hud.setDaily(viewDaily(dailyToday(progress.daily, localDay(new Date()))));
 }
 /** B13b: this match's kills by you, per gun (from kill events; reset when a new match starts). */
 let myKills = { heads: 0, weaponKills: {} as Partial<Record<WeaponId, number>>, weaponHeads: {} as Partial<Record<WeaponId, number>> };
-let picked: CharacterId = cleanCharacter(localStorage.getItem(CHAR_KEY));
-if (lockedAt(picked)) picked = "operative"; // a pick saved before B13a, or a save that was reset
-hud.mountCharacters(picked, (c) => {
-  if (lockedAt(c)) {
-    hud.showLocked(c, lockedAt(c));
-    return;
-  }
-  picked = c;
-  localStorage.setItem(CHAR_KEY, c);
-  transport.send({ t: "char", character: c });
-  hud.setCharacter(picked, mySnap?.own?.character ?? null);
-  viewmodel.needArms(c); // B16h: its arms, before its next life
-});
 /** B11a: the primary picked on the loadout row (this browser remembers it). */
 const PRIMARY_KEY = "echo.primary";
 let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
@@ -406,7 +360,7 @@ let pickedPrimary: WeaponId = cleanPrimary(localStorage.getItem(PRIMARY_KEY));
 const preloadGuns = (): void => {
   viewmodel.need(mode === "tutorial" ? "carbine" : pickedPrimary);
   viewmodel.need("sidewinder");
-  viewmodel.needArms(picked); // B16h: the arms you will wear (the guns' arm clips come with need)
+  viewmodel.needArms(); // B16h: the arms you will wear (the guns' arm clips come with need)
 };
 hud.mountLoadout(pickedPrimary, (w) => {
   pickedPrimary = w;
@@ -415,7 +369,7 @@ hud.mountLoadout(pickedPrimary, (w) => {
   transport.send({ t: "loadout", primary: w });
   hud.setLoadout(pickedPrimary, mySnap?.own?.gun.loadout[0] ?? null);
 });
-showProgress(); // B13a/b: after both card rows exist (level locks, mastery badges, today's challenges)
+showProgress(); // B13a/b: after the loadout row exists (mastery badges, today's challenges)
 /** "Play again" (one click): the worker starts a fresh match, and the same click locks the mouse again. */
 const matchHud = new MatchHud(hud.root, () => {
   join();
@@ -503,8 +457,8 @@ sessionStorage.removeItem(rejoinKey);
 const playerName = params.get("name") ?? "Operative";
 /** Bot difficulty for the skirmish: ?bots=easy|normal|hard (a settings menu comes in B9). */
 const botLevel: BotLevel = (["easy", "normal", "hard"] as const).find((l) => l === params.get("bots")) ?? "normal";
-/** Playtesting: ?event=power|lockdown|alarm forces that map event about 25 s in (normally one random event at 3:00). */
-const forcedEvent: MapEventKind | undefined = MAP_EVENT_KINDS.find((k) => k === params.get("event"));
+/** Kill target: ?target=10|25|50 (default 50; R3 gives private rooms the host's pick). Testing uses a low one. */
+const targetParam = params.has("target") ? Number(params.get("target")) : undefined;
 /**
  * Lag simulator (B7c): ?lag=<round trip ms>&jitter=<± ms each way>&loss=<%>. The authority applies it (the worker,
  * or a server started with ECHO_DEV=1), so it hits the browser the way a real network does.
@@ -523,10 +477,9 @@ function join(): void {
     name: playerName,
     mode,
     bots: botLevel,
-    character: picked,
     primary: pickedPrimary,
     ...(mode === "skirmish" ? { map: mapId } : {}),
-    ...(forcedEvent ? { event: forcedEvent } : {}),
+    ...(targetParam !== undefined ? { target: targetParam } : {}),
     ...(lagged ? { lag: lagSim } : {}),
     ...(token ? { token } : {}),
     ...(serverUrl && roomParam ? { room: roomParam } : {}),
@@ -535,10 +488,10 @@ function join(): void {
 hud.setBuildNote(
   (serverUrl ? `ONLINE on ${serverUrl}: real players are named, every bot carries [BOT]. ` : "") +
   (mode === "tutorial"
-    ? "Training: six short steps, each finished by doing it: move, shoot a dummy, move quietly, drop a Phantom, Scan Pulse, then take a Data Core to the amber terminal. Nobody shoots back. Esc pauses: skip a step or leave from there."
+    ? "Training: three short steps, each finished by doing it: move, shoot a dummy, move quietly. Nobody shoots back. Esc pauses: skip a step or leave from there."
     : mode === "range"
     ? "Practice range: orange dummies around the facility, nobody shoots back. (Remove ?mode=range for the skirmish.)"
-    : `${map.name}: you + a [BOT] teammate vs 3 [BOT] duos, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Hold E on a Data Core for 1.5 s, carry it (slower, no sprint, and it hums every 2 s, so others hear you) to the active extraction terminal (amber ring) and stay 4 s; an enemy within 4 m pauses the upload. The terminal moves every 90 s. At 3:00 left one MAP EVENT hits: a Power Failure (lights out, flashlights on; not in daylight DEAD CITY), a Lockdown (2 doors seal), an Alarm Sweep (anyone running is pinged to everyone: walk or crouch), a Core Surge (a bonus core) or a Vent Purge (gas in one area). Force one with ?event=power|lockdown|alarm|surge|vent. Maps: ?map=blacksite|deadcity or the menu's map row. Hold Tab for the scoreboard; the match ends with award cards. First squad to ${MATCH.scoreToWin} extractions, or the most after 7 minutes, wins. Bots hear you: gunshots and running steps draw them in. Each bot has a personality (aggressive, defensive, patient, opportunist, chaotic), takes cover, fakes retreats with Phantom and uses Scan Pulse. Walk (Z) or crouch to move quietly (4 m footsteps instead of 18 m). Practice range: add ?mode=range to the URL.`),
+    : `${map.name}: team deathmatch, 3 v 3. You and 2 [BOT]s in blue against 3 [BOT]s in tan, bots on ${botLevel.toUpperCase()} (?bots=easy|normal|hard). Every enemy kill scores 1 for your team: the first team to ${MATCH.target} kills wins (?target=10|25|50). After 10 minutes the team ahead wins; if level, overtime: the next kill wins. You respawn ${RESPAWN_TIME} s after a death, away from the enemies, and are protected for ${SPAWN_PROTECT} s. Maps: ?map=blacksite|deadcity or the menu's map row. Hold Tab for the scoreboard; the match ends with award cards. Bots hear you: gunshots and running steps draw them in. Walk (Z) or crouch to move quietly (4 m footsteps instead of 18 m); sprint and press C to slide. Practice range: add ?mode=range to the URL.`),
 );
 input.onLockChange = (locked) => {
   if (!locked) {
@@ -598,8 +551,6 @@ type MySnap = Player & { own: OwnSnap; move: MoveState };
 type MatchState = MatchSnap & { stats: NonNullable<MatchSnap["stats"]> };
 const roster = new Map<number, RosterEntry>();
 let mySnap: MySnap | null = null;
-/** B10a: the kit last shown on the picker (it changes at a respawn after a pick). */
-let shownChar: CharacterId | null = null;
 /** B11a: the Longline's scope is up (the reticle covers the screen). */
 let scoped = false;
 /** B11a: the primary last shown on the loadout row. */
@@ -610,25 +561,21 @@ const names = new Map<number, string>();
 /** Bot personalities by id (B5b), for the death screen. */
 const styles = new Map<number, string>();
 let players: Player[] = [];
-let phantoms: PhantomSnap[] = [];
-/** Enemies and enemy phantoms, anonymous (B7b): nothing here says which is which. */
+/** Enemies, anonymous (B7b). */
 let enemyBodies: WireBody[] = [];
 /** Where the last shot that hit me came from (B7b death cam: the killer is an anonymous body). */
 let lastHitFrom: { x: number; z: number } | null = null;
 let killerKey = 0;
-let ripplesSeen = 0;
-let scanMarks = 0;
-let phantomsUsed = 0;
 let deaths = 0;
 let respawns = 0;
 let damageTaken = 0;
 let killsSeen = 0;
 let deathPos = { x: 0, y: 0, z: 0 };
-/** BLACKSITE match state from the last snapshot (null in the practice range). */
+/** The team deathmatch's state from the last snapshot (null in the practice range and training). */
 let match: MatchState | null = null;
 let matchesPlayed = 0;
-const coreEvents: Record<string, number> = { spawn: 0, pickup: 0, drop: 0, extract: 0, warn: 0, move: 0 };
-const coreLog: string[] = [];
+/** Overtime events seen (smoke tests). */
+let overtimes = 0;
 const remoteFrom = new THREE.Vector3();
 const remoteTo = new THREE.Vector3();
 
@@ -690,11 +637,8 @@ transport.onMessage((msg: ServerMsg) => {
       mySnap = null;
       match = null;
       matchHud.setResults(null);
-      applyEvent(null);
-      pingMarks.length = 0;
       operatives.clear();
       snapClock.reset(); // the new match's ticks start again at 0
-      phantoms = [];
       enemyBodies = [];
       lastHitFrom = null;
       killerKey = 0;
@@ -722,11 +666,8 @@ transport.onMessage((msg: ServerMsg) => {
       for (const r of msg.roster) roster.set(r.id, r);
     }
     players = msg.players.map((p) => ({ ...(roster.get(p.id) ?? { id: p.id, name: "?", isBot: false }), ...p }));
-    phantoms = msg.phantoms;
     enemyBodies = msg.bodies;
     match = msg.match ? { ...msg.match, stats: msg.match.stats ?? match?.stats ?? [] } : null;
-    objectiveView.sync(match);
-    applyEvent(match?.event ?? null);
     dummyView.sync(targets);
     for (const p of players) {
       names.set(p.id, p.name);
@@ -737,30 +678,16 @@ transport.onMessage((msg: ServerMsg) => {
     const found = players.find((p) => p.id === myId);
     if (!found?.own || !found.move) {
       // B9a watcher (the menu): every operative comes as an anonymous body; the menu camera shows them at work
-      if (!myId) operatives.sync(msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b), ch: chOf(b.ch) })), 0, -1, msg.tick);
+      if (!myId) operatives.sync(msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })), 0, -1, msg.tick);
       return;
     }
     const snap = found as MySnap;
-    viewmodel.character = chOf(found.ch); // B16h: your arms are your character's (the sim's word, not the menu's)
-    // Phantoms are drawn exactly like players. Teammates' (and your own) get a PHANTOM name tag; enemies are
-    // anonymous bodies under their per-viewer key (B7b), real or not.
+    // teammates by id with their names; enemies as anonymous bodies under their per-viewer key (B7b)
     const bodies: BodySnap[] = [
-      ...players.flatMap((p) => (p.move ? [{ id: p.id, name: p.name, squad: p.squad, alive: p.alive, move: p.move, ch: chOf(p.ch) }] : [])),
-      ...msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b), ch: chOf(b.ch) })),
-      ...msg.phantoms.map((ph) => ({
-        id: ph.id,
-        name: ph.owner === myId ? "YOUR PHANTOM" : `${names.get(ph.owner) ?? "?"} · PHANTOM`,
-        squad: ph.squad,
-        alive: true,
-        move: { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, pitch: ph.pitch, crouched: ph.crouched, carrying: ph.carrying, sliding: ph.sliding },
-        ch: chOf(ph.ch),
-      })),
+      ...players.flatMap((p) => (p.move ? [{ id: p.id, name: p.name, squad: p.squad, alive: p.alive, move: p.move }] : [])),
+      ...msg.bodies.map((b) => ({ id: b.k, name: "", squad: b.squad, alive: b.alive, move: bodyPose(b) })),
     ];
     operatives.sync(bodies, myId, snap.squad, msg.tick);
-    if (mySnap && snap.own.phantomCharges < mySnap.own.phantomCharges) {
-      phantomsUsed++;
-      sfx.phantom();
-    }
     const wasAlive = mySnap ? mySnap.alive : true;
     mySnap = snap;
     if (!me) {
@@ -824,34 +751,10 @@ transport.onMessage((msg: ServerMsg) => {
         operatives.firedAt(ev.o[0], ev.o[2], now); // B10b: the shooter's model plays its shot
       } else if (ev.e === "sound") {
         playWorldSound(ev);
-      } else if (ev.e === "ripple") {
-        // the bullet passed through a phantom: everyone who sees it gets the tell
-        ripplesSeen++;
-        echoFx.ripple(new THREE.Vector3(ev.x, ev.y, ev.z));
-        if (ev.shooter === myId) sfx.ripple();
-      } else if (ev.e === "scan" && ev.owner === myId) {
-        tutFacts.scans++;
-        echoFx.scan(new THREE.Vector3(ev.x, ev.y + 1, ev.z));
-        sfx.scan();
-      } else if (ev.e === "scanMark" && ev.owner === myId) {
-        scanMarks++;
-        echoFx.mark(ev.kind, ev.x, ev.y, ev.z, ev.kind === "phantom" ? ev.id : 0, ev.kind === "step" ? 1.2 : (ev.ttl ?? SCAN.duration));
-      } else if (ev.e === "core" || ev.e === "terminal") {
-        coreEvents[ev.action] = (coreEvents[ev.action] ?? 0) + 1;
-        if (ev.e === "core" && ev.action === "extract" && ev.player === myId) tutFacts.extractions++;
-        coreLog.push(ev.e === "core" ? `${ev.action}:${ev.player === myId ? "me" : ev.player}` : `${ev.action}:t${ev.terminal}`);
-        if (coreLog.length > 20) coreLog.shift();
-        objectiveFeed(ev);
-      } else if (ev.e === "mapEvent") {
-        mapEventFeed(ev);
-      } else if (ev.e === "alarmPing") {
-        pingsSeen++;
-        if (ev.id === myId) {
-          pingedUntil = now + 1200;
-          sfx.pinged();
-        } else {
-          pingMarks.push({ x: ev.x, y: ev.y, z: ev.z, until: now + 1500, mate: !!mySnap && ev.squad === mySnap.squad });
-        }
+      } else if (ev.e === "overtime") {
+        overtimes++;
+        matchHud.addFeed("OVERTIME: THE NEXT KILL WINS", -1, false);
+        sfx.spawn();
       } else if (ev.e === "matchEnd") {
         document.exitPointerLock?.(); // free the mouse for the results panel
         sfx.kill();
@@ -869,7 +772,7 @@ transport.onMessage((msg: ServerMsg) => {
         hud.addKill({
           killer: killer || victim,
           victim: killer ? victim : "eliminated",
-          weapon: ev.weapon ? WEAPONS[ev.weapon].name : !ev.killer && match?.event.kind === "vent" && match.event.phase === "active" ? "VENT GAS" : "",
+          weapon: ev.weapon ? WEAPONS[ev.weapon].name : "",
           head: ev.head,
           mine: ev.killer === myId,
           me: ev.victim === myId,
@@ -883,7 +786,7 @@ transport.onMessage((msg: ServerMsg) => {
   }
 });
 join();
-matchHud.setVisible(mode !== "range"); // training shows the objective too (B9b), not the score bar (CSS)
+matchHud.setVisible(mode === "skirmish");
 
 // ---------------------------------------------------------------- B9b training (game/tutorial.ts)
 const tutorial = mode === "tutorial" ? new Tutorial() : null;
@@ -912,8 +815,6 @@ function updateTutorial(now: number, dt: number, speed: number, sprinting: boole
     if (sprinting) tutFacts.sprinted += speed * dt;
     if (speed > 0.5 && speed <= LOUD_STEP_SPEED) tutFacts.quiet += speed * dt; // walk or crouch: 4 m steps
   }
-  tutFacts.phantoms = phantomsUsed;
-  tutFacts.carrying = !!match?.cores.some((c) => c.state === "carried" && c.carrier === myId);
   const wasFinished = tutorial.finished;
   if (tutorial.update({ ...tutFacts }, now)) sfx.spawn(); // a step done: a short chime
   if (tutorial.finished && !wasFinished) {
@@ -924,117 +825,11 @@ function updateTutorial(now: number, dt: number, speed: number, sprinting: boole
       progress = r.progress;
       saveProgress(progressStore, progress);
       showProgress();
-      tutorialHud.reward = `+${r.gain.gained} XP${r.gain.unlocked.length ? ` · UNLOCKED: ${r.gain.unlocked.map((c) => CHARACTERS[c].name).join(", ")}` : ""}.`;
+      tutorialHud.reward = `+${r.gain.gained} XP.`;
     }
     document.exitPointerLock?.();
   }
   tutorialHud.update(tutorial, keyName);
-}
-
-/** Name of the core site nearest a point (a new core spawns exactly on one). */
-function siteName(x: number, y: number, z: number): string {
-  let best = map.coreSites[0]!;
-  for (const c of map.coreSites) if (Math.hypot(c.x - x, c.y - y, c.z - z) < Math.hypot(best.x - x, best.y - y, best.z - z)) best = c;
-  return best.name ?? "a core site";
-}
-
-function objectiveFeed(ev: Extract<SimEvent, { e: "core" } | { e: "terminal" }>): void {
-  if (ev.e === "terminal") {
-    if (ev.action === "move") {
-      matchHud.addFeed(`EXTRACTION MOVED TO ${(map.terminals[ev.terminal]?.name ?? "?").toUpperCase()}`, -1, false);
-      sfx.scan();
-    }
-    return;
-  }
-  const who = ev.player === myId ? "YOU" : (names.get(ev.player) ?? "?");
-  const mine = mySnap ? ev.squad === mySnap.squad : false;
-  const surge = map.surgeSite;
-  if (ev.action === "spawn" && surge && Math.hypot(ev.x - surge.x, ev.z - surge.z) < 0.1) matchHud.addFeed(`BONUS CORE IN ${PLACE.surge}`, -1, false);
-  else if (ev.action === "spawn") matchHud.addFeed(`NEW CORE AT ${siteName(ev.x, ev.y, ev.z).toUpperCase()}`, -1, false);
-  else if (ev.action === "expire") matchHud.addFeed("THE BONUS CORE FADED", -1, false);
-  else if (ev.action === "pickup") matchHud.addFeed(`${who} TOOK A CORE`, ev.squad, mine);
-  else if (ev.action === "drop") matchHud.addFeed(`${who} DROPPED A CORE`, ev.squad, mine);
-  else {
-    matchHud.addFeed(`${who} EXTRACTED: +1 ${SQUAD_NAMES[ev.squad] ?? ""}`, ev.squad, mine);
-    if (mine) sfx.kill();
-  }
-}
-
-// ---------------------------------------------------------------- map events (B6b, GDD §7)
-const EVENT_NAME: Record<MapEventKind, string> = { power: "POWER FAILURE", lockdown: "LOCKDOWN", alarm: "ALARM SWEEP", surge: "CORE SURGE", vent: "VENT PURGE" };
-const EVENT_END: Record<MapEventKind, string> = { power: "POWER RESTORED", lockdown: "LOCKDOWN LIFTED: DOORS OPEN", alarm: "ALARM SWEEP OVER", surge: "CORE SURGE OVER", vent: `VENTS CLEAR: ${PLACE.ventShort} SAFE` };
-/** B12 Vent Purge: my health last frame while in the gas (a drop there plays the hurt feedback). */
-let ventHp = -1;
-/** Whether I stand in the vent zone (the sim's own test). */
-const meInVent = (): boolean => !!me && inVentZone(map, me.move.x, me.move.y + 0.5, me.move.z);
-let pingsSeen = 0;
-let pingedUntil = 0;
-const pingMarks: { x: number; y: number; z: number; until: number; mate: boolean }[] = [];
-let powerOff = false;
-
-/** The event's effect on this client: sealed doors (collision, traces, slabs) and the power (lights, flashlights). */
-function applyEvent(ev: MapEvent | null): void {
-  const sealed = ev && ev.kind === "lockdown" && ev.phase === "active" ? ev.doors : [];
-  const key = sealed.join(",");
-  if (key !== sealedKey) {
-    sealedKey = key;
-    for (let i = 0; i < map.doors.length; i++) grid.setActive(map.boxes.length + i, sealed.includes(i));
-    solids = sealed.length ? [...map.boxes, ...sealed.map((i) => map.doors[i]!.box)] : map.boxes;
-    eventView.setDoors(sealed);
-  }
-  // B12 Vent Purge: the haze, and the hurt feedback (the gas deals damage from nobody: no hit event comes)
-  const venting = !!ev && ev.kind === "vent" && ev.phase === "active";
-  eventView.setVent(venting);
-  const hp = mySnap && mySnap.alive ? mySnap.own.hp : -1;
-  if (venting && hp >= 0 && ventHp > hp && meInVent()) {
-    sfx.hurt();
-    shake.add((ventHp - hp) * SHAKE.perDamage);
-  }
-  ventHp = hp;
-  powerOff = !!ev && ev.kind === "power" && ev.phase === "active";
-  eventView.setPower(powerOff);
-  operatives.beams = powerOff;
-}
-
-function doorNames(doors: readonly number[]): string {
-  return doors.map((i) => (map.doors[i]?.name ?? "?").toUpperCase()).join(" · ");
-}
-
-function mapEventFeed(ev: Extract<SimEvent, { e: "mapEvent" }>): void {
-  if (ev.action === "warn") {
-    matchHud.addFeed(`WARNING: ${EVENT_NAME[ev.kind]} IN ${Math.max(1, Math.ceil(match?.event.t ?? MAP_EVENT.warn))}s`, -1, false);
-    sfx.eventWarn();
-  } else if (ev.action === "start") {
-    matchHud.addFeed(ev.kind === "lockdown" ? `LOCKDOWN: ${doorNames(ev.doors)} SEALED` : EVENT_NAME[ev.kind], -1, false);
-    if (ev.kind === "power") sfx.powerDown();
-    else if (ev.kind === "lockdown") sfx.klaxon();
-    else if (ev.kind === "surge") sfx.surge();
-    else if (ev.kind === "vent") sfx.vent();
-    else sfx.siren();
-  } else {
-    matchHud.addFeed(EVENT_END[ev.kind], -1, false);
-    sfx.eventEnd();
-  }
-}
-
-function eventBanner(ev: MapEvent, now: number): void {
-  if (ev.phase !== "warn" && ev.phase !== "active") {
-    matchHud.setEvent(null);
-    return;
-  }
-  const warn = ev.phase === "warn";
-  const t = Math.ceil(ev.t);
-  const title = warn ? `${EVENT_NAME[ev.kind]} IN ${t}` : `${EVENT_NAME[ev.kind]} · ${t}s`;
-  const gassed = ev.kind === "vent" && !warn && meInVent() && !!mySnap?.alive;
-  const pinged = (ev.kind === "alarm" && !warn && now < pingedUntil) || gassed;
-  const sub = {
-    power: warn ? "THE LIGHTS ARE ABOUT TO GO OUT" : "LIGHTS OUT · FLASHLIGHTS GIVE EVERYONE AWAY",
-    lockdown: warn ? "DOORS ARE ABOUT TO SEAL" : `SEALED: ${doorNames(ev.doors)}`,
-    alarm: pinged ? "YOU WERE PINGED · WALK (Z) OR CROUCH" : warn ? "RUNNERS WILL BE PINGED TO EVERYONE" : "RUNNERS ARE PINGED TO EVERYONE · WALK OR CROUCH",
-    surge: warn ? `A BONUS CORE IS ABOUT TO APPEAR IN ${PLACE.surge}` : `BONUS CORE IN ${PLACE.surge} · TAKE IT BEFORE IT FADES`,
-    vent: gassed ? `YOU ARE IN THE GAS · GET OUT OF ${PLACE.vent}` : warn ? `LEAVE ${PLACE.ventLong}` : `${PLACE.ventLong} ${PLACE.ventAre} FULL OF GAS`,
-  }[ev.kind];
-  matchHud.setEvent({ kind: ev.kind, title, sub, warn, alert: pinged });
 }
 
 // ---------------------------------------------------------------- world sounds (B4a, GDD §4.1)
@@ -1059,7 +854,7 @@ function playWorldSound(ev: SoundEvent): void {
   const r = dist > 0.5 ? trace(solids, [], -1, l.x, l.y, l.z, dx / dist, dy / dist, dz / dist, dist) : null;
   const occluded = !!r && r.t < dist - 0.3;
   if (!sfx.world(ev, dist, occluded)) return;
-  if (ev.kind === "shot" || ev.kind === "hum") {
+  if (ev.kind === "shot") {
     let a = camera.rotation.y - Math.atan2(-dx, -dz);
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
@@ -1278,21 +1073,13 @@ function frame(now: number): void {
   magDrops.update(dt);
   dummyView.update(dt);
   operatives.update(dt, now);
-  echoFx.update(dt, camera, (id) => operatives.view(id, now));
-  objectiveView.update(dt);
-  eventView.update(dt);
   if (mySnap) {
-    hud.setAbilities(mySnap.own, PHANTOM.charges, fSlot(mySnap.own.character).charges);
-    if (mySnap.own.character !== shownChar) {
-      shownChar = mySnap.own.character;
-      hud.setCharacter(picked, shownChar);
-    }
     if (mySnap.own.gun.loadout[0] !== shownPrimary) {
       shownPrimary = mySnap.own.gun.loadout[0];
       hud.setLoadout(pickedPrimary, shownPrimary);
     }
   }
-  if (match && mySnap) updateMatchHud(match, mySnap, s, now);
+  if (match && mySnap) updateMatchHud(match, mySnap);
   updateTutorial(now, dt, speed, sprinting);
 
   hud.setZone(dead ? zoneAt(map, camera.position.x, camera.position.y - 1.6, camera.position.z) : zoneAt(map, s.x, s.y + 0.1, s.z));
@@ -1304,7 +1091,7 @@ function frame(now: number): void {
   autoQuality.frame(dt * 1000, active && !document.hidden);
   renderer.info.reset();
   // the viewmodel scene carries the guns in play and the operator showcase on the menu (B10b)
-  showcase.update(dt, menuShown && hud.overlayShown, picked);
+  showcase.update(dt, menuShown && hud.overlayShown, mySnap?.squad ?? 0);
   viewmodel.gunsShown = !menuShown;
   const vmPass = (!peek && !dead && !menuShown) || showcase.shown;
   if (post) {
@@ -1337,30 +1124,6 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
-const proj = new THREE.Vector3();
-/** World point to screen px, pinned to the screen edge when off-screen or behind (so it still points the way). */
-function toScreen(x: number, y: number, z: number): { x: number; y: number } {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  proj.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
-  const behind = proj.z > 0;
-  proj.applyMatrix4(camera.projectionMatrix);
-  let sx = behind ? -proj.x : proj.x;
-  let sy = behind ? -proj.y : proj.y;
-  // the edge box keeps clear of the score bar (top) and the health / ammo rows (bottom)
-  const X = 0.86;
-  const TOP = 0.8;
-  const BOT = 0.5;
-  if (behind || Math.abs(sx) > X || sy > TOP || sy < -BOT) {
-    // push it out along its direction to the edge box; behind the camera it sits on the bottom edge
-    const k = 1 / Math.max(Math.abs(sx) / X, sy > 0 ? sy / TOP : -sy / BOT, 1e-6);
-    sx *= k;
-    sy *= k;
-    if (behind) sy = -BOT;
-  }
-  return { x: ((sx + 1) / 2) * w, y: ((1 - sy) / 2) * h };
-}
-
 /** Everyone's match numbers: kills and deaths from the players, the rest from the match stats (B6c). */
 function scoreRows(m: MatchState): (ScoreRow & { name: string; alive: boolean })[] {
   const stats = new Map(m.stats.map((x) => [x.id, x]));
@@ -1373,12 +1136,9 @@ function scoreRows(m: MatchState): (ScoreRow & { name: string; alive: boolean })
       alive: p.alive,
       kills: p.kills,
       deaths: p.deaths,
-      pickups: st?.pickups ?? 0,
-      extractions: st?.extractions ?? 0,
-      stopped: st?.stopped ?? 0,
       shots: st?.shots ?? 0,
       hits: st?.hits ?? 0,
-      ghosts: st?.ghosts ?? 0,
+      heads: st?.heads ?? 0,
     };
   });
 }
@@ -1395,10 +1155,6 @@ function awardMatch(m: MatchState, rows: ReturnType<typeof scoreRows>, squad: nu
     progress,
     {
       kills: mine.kills,
-      pickups: mine.pickups,
-      extractions: mine.extractions,
-      stopped: mine.stopped,
-      ghosts: mine.ghosts,
       awards: matchAwards(rows).filter((a) => a.id === myId).length,
       result: m.winner < 0 ? "draw" : won ? "win" : "loss",
       ...myKills,
@@ -1414,14 +1170,13 @@ function awardMatch(m: MatchState, rows: ReturnType<typeof scoreRows>, squad: nu
     lines: r.report.lines,
     before: g.before,
     after: g.after,
-    unlocked: g.unlocked.map((c) => CHARACTERS[c].name),
     mastery: r.report.mastery.map((x) => ({ name: x.name, gained: x.gained, rank: x.after.rank, up: x.after.rank > x.before.rank, into: x.after.into, need: x.after.need })),
     daily: r.report.daily,
   };
   if (g.after.level > g.before.level || r.report.mastery.some((x) => x.after.rank > x.before.rank)) sfx.spawn();
 }
 
-function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; z: number }, now: number): void {
+function updateMatchHud(m: MatchState, snap: MySnap): void {
   matchHud.setBar(m, snap.squad);
   const rows = scoreRows(m);
   if (lastOver === false && m.over) awardMatch(m, rows, snap.squad);
@@ -1430,58 +1185,12 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   // hold Tab: the scoreboard (not over the results panel, which has the same table)
   const board: BoardRow[] = rows.map((r) => ({ ...r, score: playerScore(r), me: r.id === myId }));
   scoreboard.set(input.held("scoreboard") && !m.over ? m : null, board, snap.squad);
-  eventBanner(m.event, now);
-  const squadOf = (id: number): number => players.find((p) => p.id === id)?.squad ?? -1;
-  const myCore = m.cores.find((c) => c.state === "carried" && c.carrier === myId);
-  const term = map.terminals[m.terminal]!;
-  const mateCore = m.cores.find((c) => c.state === "carried" && c.carrier !== myId && squadOf(c.carrier) === snap.squad);
-  const enemyCarries = m.cores.some((c) => c.state === "carried" && squadOf(c.carrier) !== snap.squad);
-  const free = m.cores.some((c) => c.state !== "carried");
-  let text: string;
-  if (myCore) text = `YOU HAVE A CORE · EXTRACT AT ${(term.name ?? "TERMINAL").toUpperCase()}`;
-  else if (mateCore) text = `ESCORT ${names.get(mateCore.carrier) ?? "?"} TO ${(term.name ?? "TERMINAL").toUpperCase()}`;
-  else if (free) text = enemyCarries ? "STOP THE ENEMY CARRIER, OR GRAB A CORE" : "GRAB A DATA CORE";
-  else text = enemyCarries ? `STOP THE ENEMY CARRIER · THEY NEED ${(term.name ?? "TERMINAL").toUpperCase()}` : "NEXT CORE SOON";
-  const next = m.nextTerminal >= 0 ? map.terminals[m.nextTerminal] : null;
-  matchHud.setObjective(text, next ? `TERMINAL MOVES TO ${(next.name ?? "?").toUpperCase()} IN ${Math.ceil(m.terminalT)}s` : "");
-
-  // pickup / upload progress, and the hold-E prompt
-  if (snap.own.pickupT > 0) matchHud.setProgress({ label: "PICKING UP CORE", frac: snap.own.pickupT / MATCH.pickupTime, bad: false });
-  else if (myCore && (myCore.upload > 0 || myCore.contested)) matchHud.setProgress({ label: myCore.contested ? "CONTESTED: ENEMY NEARBY" : "UPLOADING", frac: myCore.upload / MATCH.uploadTime, bad: myCore.contested });
-  else matchHud.setProgress(null);
-  const nearCore = !myCore && snap.alive && m.cores.some((c) => c.state !== "carried" && Math.hypot(c.x - s.x, c.z - s.z) < MATCH.pickupRadius && Math.abs(c.y - s.y) < 1.5);
-  matchHud.setPrompt(nearCore && snap.own.pickupT === 0 && !m.over ? "HOLD TO PICK UP THE CORE" : "");
-
-  // markers: cores on the floor, the active terminal (and the next one once announced), a teammate carrying.
-  // An ENEMY carrier gets no marker: the core hum is how you track them (GDD §3).
-  const eye = camera.position;
-  const list: MarkerIn[] = [];
-  const add = (kind: MarkerIn["kind"], label: string, x: number, y: number, z: number): void => {
-    const dist = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
-    if (dist < 3.5 && kind !== "mate") return; // standing on it: the bar / prompt says the rest
-    const p = toScreen(x, y, z);
-    list.push({ kind, label, x: p.x, y: p.y, dist });
-  };
-  if (!m.over) {
-    for (const c of m.cores) if (c.state !== "carried") add("core", c.state === "dropped" ? "DROPPED CORE" : c.bonus ? "BONUS CORE" : "CORE", c.x, c.y + 1.3, c.z);
-    add("terminal", myCore ? "EXTRACT" : "TERMINAL", term.x, term.y + 2, term.z);
-    if (next) add("next", "NEXT", next.x, next.y + 2, next.z);
-    if (mateCore) {
-      const v = operatives.view(mateCore.carrier, now);
-      if (v) add("mate", "ESCORT", v.x, v.y + 0.6, v.z);
-    }
-    // Alarm Sweep pings (1.5 s each): where somebody ran
-    for (let i = pingMarks.length - 1; i >= 0; i--) if (pingMarks[i]!.until < now) pingMarks.splice(i, 1);
-    for (const pm of pingMarks) add("ping", pm.mate ? "ALLY PING" : "PING", pm.x, pm.y + 1.6, pm.z);
-  }
-  matchHud.setMarkers(list);
-
   if (m.over) {
     matchHud.setResults({
       winner: m.winner,
       mySquad: snap.squad,
       scores: m.scores,
-      rows: rows.map((r) => ({ name: r.name, squad: r.squad, score: playerScore(r), kills: r.kills, deaths: r.deaths, pickups: r.pickups, extractions: r.extractions, stopped: r.stopped, me: r.id === myId })),
+      rows: rows.map((r) => ({ name: r.name, squad: r.squad, score: playerScore(r), kills: r.kills, deaths: r.deaths, me: r.id === myId })),
       awards: matchAwards(rows).map((a) => {
         const r = rows.find((x) => x.id === a.id);
         return { key: a.key, name: r?.name ?? "", squad: r?.squad ?? -1, value: a.value, me: a.id === myId };
@@ -1525,62 +1234,34 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   }),
   /** Offline worker only: kill the local player (tests the death → spectate → respawn path). */
   devDie: () => transport.send({ t: "dev", cmd: "die" }),
-  abilities: () => ({
-    phantomCharges: mySnap?.own.phantomCharges ?? 0,
-    scanCharges: mySnap?.own.scanCharges ?? 0,
-    scanT: mySnap?.own.scanT ?? 0,
-    phantomsUsed,
-    phantoms: phantoms.map((p) => ({ id: p.id, owner: p.owner, x: p.x, y: p.y, z: p.z })),
-    ripplesSeen,
-    ripplesShown: echoFx.ripplesShown,
-    scanMarks,
-    marksActive: echoFx.activeMarks,
-  }),
   match: () =>
     match
       ? {
           timeLeft: match.timeLeft,
           scores: [...match.scores],
+          target: match.target,
+          overtime: match.overtime,
+          overtimes,
           over: match.over,
           winner: match.winner,
-          terminal: match.terminal,
-          cores: match.cores.map((c) => ({ ...c })),
-          pickupT: mySnap?.own.pickupT ?? 0,
-          carrying: me?.move.carrying ?? false,
-          coreEvents: { ...coreEvents },
-          coreLog: [...coreLog],
           matchesPlayed,
-          coresShown: objectiveView.coresShown,
-          markers: matchHud.markerCount,
-          markerLabels: [...document.querySelectorAll<HTMLElement>(".mk")].filter((e) => !e.hidden).map((e) => e.textContent ?? ""),
-          ventShown: eventView.ventShown,
           feedText: document.querySelector(".mfeed")?.textContent ?? "",
           feedRows: matchHud.feedCount,
-          objective: document.querySelector(".mobj")?.textContent ?? "",
-          bar: document.querySelector(".mbar")?.textContent ?? "",
-          progress: document.querySelector<HTMLElement>(".mprog")?.hidden === false ? (document.querySelector(".mprog")?.textContent ?? "") : "",
-          prompt: document.querySelector(".mprompt")?.textContent ?? "",
+          bar: matchHud.barText,
           results: matchHud.resultsVisible,
+          resultsTitle: document.querySelector(".results .rt")?.textContent ?? "",
           awards: matchHud.awardsText,
           scoreboard: scoreboard.visible,
           boardRows: scoreboard.rowCount,
           boardOrder: scoreboard.order,
           stats: match.stats.map((x) => ({ ...x })),
-          event: { ...match.event, doors: [...match.event.doors] },
-          darkness: eventView.darkness,
-          flashlight: eventView.flashlight.intensity,
-          beams: operatives.beamsShown,
-          doorsShown: eventView.doorsShown,
           solids: solids.length,
-          pingsSeen,
-          pingMarkers: pingMarks.length,
-          banner: matchHud.eventText,
           overlay: !document.querySelector<HTMLElement>(".overlay")!.hidden,
         }
       : null,
   /** Offline worker only: teleport the local player (the smoke test walks onto a core and a terminal). */
   devTeleport: (x: number, y: number, z: number) => transport.send({ t: "dev", cmd: "teleport", x, y, z }),
-  /** Offline worker only: long spawn protection, so a smoke test standing on a core isn't shot by hard bots. */
+  /** Offline worker only: long spawn protection, so a smoke test isn't shot by hard bots. */
   devShield: () => transport.send({ t: "dev", cmd: "shield" }),
   /** Dev server only: bots stand still and hold fire (a browser test of hit registration can't be shot dead). */
   devHoldBots: (on: boolean) => transport.send({ t: "dev", cmd: "holdBots", on }),
@@ -1595,23 +1276,19 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     menuT = t;
   },
   /** B9a: the settings in force, and what they did to the game (sensitivity, FOV, shake, the crosshair). */
-  /** B16d: the user's models: asked for, loaded, failed, and which guns and objectives now draw them. */
-  models: () => ({ ...modelStats, props: propView ? { drawn: [...propView.drawn], copies: propView.copies, boxesHidden: mapMeshes.stats.propsHidden } : null, realGuns: viewmodel.realGuns, terminals: objectiveView.terminalModels, cores: objectiveView.coreModels, coresShown: objectiveView.coresShown, doors: eventView.doorModels }),
+  /** B16d: the user's models: asked for, loaded, failed, and which guns now draw them. */
+  models: () => ({ ...modelStats, props: propView ? { drawn: [...propView.drawn], copies: propView.copies, boxesHidden: mapMeshes.stats.propsHidden } : null, realGuns: viewmodel.realGuns }),
   /** B11a: the loadout pick, the gun you hold, the scope. */
   weapon: () => ({ picked: pickedPrimary, primary: mySnap?.own.gun.loadout[0] ?? null, held: mySnap ? mySnap.own.gun.loadout[mySnap.own.gun.slot] : null, ads: mySnap?.own.gun.ads ?? 0, scoped, scopeShown: hud.scopeShown, scopeImage: hud.scopeImage, gunDrawn: viewmodel.scene.visible, fov: camera.fov }),
-  /** B10a: the pick, and the kit the sim says you have now. */
-  character: () => ({ picked, own: mySnap?.own.character ?? null, silentT: mySnap?.own.silentT ?? 0, peelable: mySnap?.own.peelable ?? false, scanCharges: mySnap?.own.scanCharges ?? 0 }),
   settings: () => ({ ...settingsPanel!.settings, applied: { sensitivity: input.sensitivity, invertY: input.invertY, baseFov, shake: shake.enabled, volume: sfx.volume, quality, open: hud.settingsOpen } }),
   menu: () => ({ on: menuCamOn && hud.overlayShown, t: menuT, shot: menuPose(menuT, false, menuShots).shot }),
   /** B9b: the training's progress (null outside training). */
-  /** B13a: the save, the level, which characters are open, and the last match's XP strip. */
+  /** B13a: the save, the level, and the last match's XP strip. */
   progress: () => {
     const l = levelOf(progress.xp);
     return {
       ...progress,
       ...l,
-      open: CHARACTER_IDS.filter((c) => !lockedAt(c)),
-      picked,
       last: matchXpView,
       xpText: matchHud.xpText,
       chip: document.querySelector(".lvl")?.textContent ?? "",
@@ -1653,20 +1330,6 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
     rowShown: !document.querySelector<HTMLElement>(".maps")!.hidden,
     board: document.querySelector(".board .bh span")?.textContent ?? "",
   }),
-  /** Offline worker only: start a map event in 1 s (the 1 s warning first). */
-  devEvent: (kind: MapEventKind) => transport.send({ t: "dev", cmd: "event", kind }),
-  /** Would the local player's collision stop them inside door i? (client grid, same data the prediction uses) */
-  doorBlocks: (i: number) => {
-    const b = map.doors[i]!.box;
-    const cx = (b.minX + b.maxX) / 2;
-    const cz = (b.minZ + b.maxZ) / 2;
-    return grid.anyOverlap({ minX: cx - 0.1, minY: 0.5 + b.minY, minZ: cz - 0.1, maxX: cx + 0.1, maxY: 1 + b.minY, maxZ: cz + 0.1 });
-  },
-  doorCenter: (i: number) => {
-    const b = map.doors[i]!.box;
-    return { x: (b.minX + b.maxX) / 2, y: b.minY, z: (b.minZ + b.maxZ) / 2, name: map.doors[i]!.name, thinX: b.maxX - b.minX < b.maxZ - b.minZ };
-  },
-  terminalPos: () => (match ? map.terminals[match.terminal] : null),
   playAgain: () => (document.querySelector(".results .again") as HTMLButtonElement | null)?.click(),
   net: () => ({
     kind: transport.kind,
@@ -1694,7 +1357,7 @@ function updateMatchHud(m: MatchState, snap: MySnap, s: { x: number; y: number; 
   }),
   audio: () => ({ ctx: sfx.state, ...sfx.stats, soundEvents, ringPings, lastRingAngle, ringVisible: hud.ringCount, samples: sfx.sampleStats }),
   /** B16e/B16f: the gun packs: which guns are animated, clips played per gun, flash images in use, magazines dropped and lying about. */
-  operators: () => ({ showcase: showcase.shown, showcaseLook: showcase.look, rigs: operatives.rigs(), files: OPERATOR_FILES.map((f) => [f, modelStats.loaded.includes(f)]), characters: CHARACTER_FILES.map((f) => [f, modelStats.requested.includes(f), modelStats.loaded.includes(f)]) }),
+  operators: () => ({ showcase: showcase.shown, showcaseLook: showcase.look, rigs: operatives.rigs(), files: OPERATOR_FILES.map((f) => [f, modelStats.loaded.includes(f)]) }),
   guns: () => ({
     animated: (Object.keys(WEAPONS) as WeaponId[]).filter((id) => viewmodel.animated(id)),
     clips: JSON.parse(JSON.stringify(viewmodel.clipsPlayed)) as Record<string, Record<string, number>>,

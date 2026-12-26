@@ -242,14 +242,13 @@ export class Sfx {
       if (ev.kind === "shot") this.gunshot(ev.weapon ?? "carbine");
       else if (ev.kind === "step") this.step(ev.quiet);
       else if (ev.kind === "land") this.land();
-      else if (ev.kind === "hum") this.hum();
       else if (ev.kind === "slide") this.slide();
       else this.magOut();
     } finally {
       this.route = null;
     }
     // longest voice: the weapon's tail
-    const life = ev.kind === "shot" ? Math.max(0.9, VOICES[ev.weapon ?? "carbine"].tail + 0.4) : ev.kind === "hum" ? 0.7 : 0.4;
+    const life = ev.kind === "shot" ? Math.max(0.9, VOICES[ev.weapon ?? "carbine"].tail + 0.4) : 0.4;
     setTimeout(() => {
       for (const n of nodes) n.disconnect();
       this.voicesActive--;
@@ -408,102 +407,6 @@ export class Sfx {
     if (!this.ready) return;
     this.tone(500, 0.12, 0.12, "triangle", 0, 900);
     this.tone(900, 0.18, 0.1, "triangle", 0.08, 1400);
-  }
-
-  /** Your Phantom starts (only you hear this: enemies must not get an audio tell). */
-  phantom(): void {
-    if (!this.ready) return;
-    const t = this.now;
-    const n = this.noiseSrc(1.2);
-    const bp = this.filtered("bandpass", 900, 1.5);
-    bp.frequency.setValueAtTime(400, t);
-    bp.frequency.exponentialRampToValueAtTime(3200, t + 0.35);
-    n.connect(bp).connect(this.env(0.3, 0.05, 0.35, t)).connect(this.out);
-    n.start(t, Math.random() * 0.5, 0.45);
-    this.tone(660, 0.3, 0.08, "sine", 0.05, 990);
-  }
-
-  /** Data Core hum (B6a): a low two-tone drone around a carrier, every 2 s. */
-  hum(): void {
-    if (!this.ready) return;
-    this.tone(98, 0.55, 0.3, "sine", 0, 104);
-    this.tone(147, 0.5, 0.16, "triangle", 0.02, 155);
-  }
-
-  /** Map event coming (B6b): three short beeps. */
-  eventWarn(): void {
-    if (!this.ready) return;
-    for (let i = 0; i < 3; i++) this.tone(880, 0.09, 0.14, "square", i * 0.18);
-  }
-
-  /** Power Failure: the grid winds down with a thump. */
-  powerDown(): void {
-    if (!this.ready) return;
-    this.tone(180, 1.4, 0.35, "sawtooth", 0, 30);
-    this.tone(60, 0.5, 0.4, "sine", 0.05, 35);
-    this.click(300, 0.25, 0.4);
-  }
-
-  /** Lockdown: a two-tone klaxon, then the doors slam. */
-  klaxon(): void {
-    if (!this.ready) return;
-    for (let i = 0; i < 3; i++) {
-      this.tone(420, 0.22, 0.16, "square", i * 0.5);
-      this.tone(320, 0.22, 0.16, "square", i * 0.5 + 0.25);
-    }
-    this.tone(70, 0.3, 0.45, "sine", 0.3, 40);
-    this.click(200, 0.2, 0.45, 0.3);
-  }
-
-  /** Alarm Sweep: a rising siren. */
-  siren(): void {
-    if (!this.ready) return;
-    this.tone(500, 0.8, 0.16, "sawtooth", 0, 1100);
-    this.tone(500, 0.8, 0.16, "sawtooth", 0.85, 1100);
-  }
-
-  /** B12 Core Surge: a rising three-note chime. */
-  surge(): void {
-    if (!this.ready) return;
-    [523, 659, 784].forEach((f, i) => this.tone(f, 0.35, 0.16, "triangle", i * 0.12, f * 1.01));
-  }
-
-  /** B12 Vent Purge: a long venting hiss over a low rumble. */
-  vent(): void {
-    if (!this.ready) return;
-    const c = this.ctx!;
-    const t = c.currentTime;
-    const n = this.noiseSrc(0.6);
-    n.connect(this.filtered("highpass", 1800)).connect(this.env(0.32, 0.25, 1.6, t)).connect(this.out);
-    n.start(t, Math.random() * 0.5, 2.0);
-    this.tone(55, 1.6, 0.25, "sawtooth", 0, 45);
-  }
-
-  /** The alarm pinged you: a sharp chirp (only you hear it). */
-  pinged(): void {
-    if (!this.ready) return;
-    this.tone(1600, 0.07, 0.16, "square");
-    this.tone(1600, 0.07, 0.16, "square", 0.1);
-  }
-
-  /** The event is over: power hum back / doors open. */
-  eventEnd(): void {
-    if (!this.ready) return;
-    this.tone(120, 0.6, 0.2, "sine", 0, 240);
-  }
-
-  /** Scan Pulse: a sonar ping. */
-  scan(): void {
-    if (!this.ready) return;
-    this.tone(1250, 0.5, 0.22, "sine", 0, 1180);
-    this.tone(2500, 0.25, 0.06, "sine", 0.01);
-  }
-
-  /** Your bullet went through a phantom: a glassy shimmer instead of a hit sound. */
-  ripple(): void {
-    if (!this.ready) return;
-    this.tone(2200, 0.12, 0.1, "sine", 0, 2600);
-    this.tone(3300, 0.1, 0.05, "sine", 0.03, 3900);
   }
 
   dry(): void {

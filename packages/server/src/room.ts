@@ -3,12 +3,11 @@ import {
   MAPS,
   nextMapId,
   type MapId,
-  MAP_EVENT_KINDS,
   RECONNECT,
-  SQUADS,
+  TEAMS,
+  TEAM_MAX,
   TICK_DT,
   World,
-  cleanCharacter,
   cleanPrimary,
   cleanName,
   fillWithBots,
@@ -21,9 +20,7 @@ import {
   cleanLag,
   snapshotFor,
   type BotLevel,
-  type CharacterId,
   type ClientMsg,
-  type MapEventKind,
   type ServerMsg,
   type WeaponId,
 } from "@echo/shared";
@@ -52,8 +49,6 @@ interface Member {
   token: string;
   /** B9a: on the menu: gets spectator snapshots, holds no seat (id 0) until it sends `enter`. */
   watching: boolean;
-  /** B10a: the character this member plays (kept across matches). */
-  character: CharacterId;
   /** B11a: the primary weapon this member spawns with (kept across matches). */
   primary: WeaponId;
 }
@@ -69,10 +64,8 @@ interface HeldSeat {
 export interface RoomOptions {
   /** Bot difficulty when the room starts. */
   bots: BotLevel;
-  /** Accept the test hooks (`dev` messages, `?event=`). Never on a public server. */
+  /** Accept the test hooks (`dev` messages). Never on a public server. */
   dev: boolean;
-  /** Seed for the next match (tests); random otherwise. */
-  seed?: () => number;
   /** How long a dropped seat is held (B8b; tests shorten it). Default RECONNECT.holdMs. */
   holdMs?: number;
   /** B8c: the room's code (players type it to join) and whether quick play may put strangers in it. */
@@ -84,15 +77,15 @@ export interface RoomOptions {
 
 /** Stop sending snapshots to a client this far behind (bytes queued): it skips ticks instead of lagging further. */
 const MAX_BUFFERED = 512 * 1024;
-export const MAX_HUMANS = 8;
+export const MAX_HUMANS = TEAMS * TEAM_MAX;
 
 /**
- * One room (B7a; B14c: on either map, see `mapId`): the same World as the offline worker, 8 players, every empty slot a [BOT].
- * A human who joins takes a bot's place (in the squad with the fewest humans: a dead bot first, never one carrying a
- * core if another will do). One whose connection drops keeps the seat for RECONNECT.holdMs (B8b): the operative
- * stands idle, and a `join` with the seat's token gets it back; after that a [BOT] takes the operative over where
- * it is. After the match, "Play again" from anyone starts the next match for everyone, in the same squads.
- * Several rooms and the matchmaker come in B8c.
+ * One room (B7a; B14c: on either map, see `mapId`): the same World as the offline worker, a team deathmatch (R1) of
+ * two teams of 3, every empty seat a [BOT]. A human who joins takes a bot's place in the team with fewer humans (a
+ * dead bot first). One whose connection drops keeps the seat for RECONNECT.holdMs (B8b): the operative stands idle,
+ * and a `join` with the seat's token gets it back; after that a [BOT] takes the operative over where it is. After
+ * the match, "Play again" from anyone starts the next match for everyone, in the same teams.
+ * R3 brings the private host's settings (bots on or off, team sizes, the kill target).
  */
 export class Room {
   world: World | null = null;
@@ -100,7 +93,6 @@ export class Room {
   /** B8b: dropped seats by token. */
   private readonly held = new Map<string, HeldSeat>();
   private level: BotLevel;
-  private event: MapEventKind | undefined;
   private acc = 0;
   private last = -1;
   /** The time of the last `pump`, in the caller's time base (the lag simulator queues by it). */
@@ -179,7 +171,7 @@ export class Room {
       conn.close(4001, "room full");
       return;
     }
-    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "", watching: false, character: "operative", primary: "carbine" });
+    this.members.set(conn, { conn, name: "", squad: -1, id: 0, view: new ViewState(), enc: new ServerEncoder(), token: "", watching: false, primary: "carbine" });
   }
 
   disconnect(conn: Conn): void {
@@ -190,7 +182,6 @@ export class Room {
     this.members.delete(conn);
     if (!m?.id || !this.world) return;
     // hold the seat (B8b): the operative stays, idle; a core it carries falls now, so an idle carrier can't stall
-    this.world.dropCore(m.id);
     this.held.set(m.token, { id: m.id, name: m.name, squad: m.squad, since: this.now });
   }
 
@@ -244,12 +235,10 @@ export class Room {
         }
         m.name = cleanName(msg.name);
         m.watching = msg.watch === true;
-        m.character = cleanCharacter(msg.character);
         m.primary = cleanPrimary(msg.primary);
         if (!this.world) {
-          // the first human sets the room up (difficulty; a forced event only on a dev server)
+          // the first human sets the room up (difficulty)
           this.level = (["easy", "normal", "hard"] as const).find((l) => l === msg.bots) ?? this.opts.bots;
-          this.event = this.opts.dev ? MAP_EVENT_KINDS.find((k) => k === msg.event) : undefined;
           this.start(); // seats m, or welcomes it as a watcher
         } else if (m.watching) {
           this.watchWelcome(m);
@@ -257,7 +246,7 @@ export class Room {
           this.place(m);
         }
       } else if (this.world?.match?.over) {
-        this.start(); // Play again: a new match for everyone, same squads
+        this.start(); // Play again: a new match for everyone, same teams
       }
       return;
     }
@@ -268,7 +257,6 @@ export class Room {
         return;
       }
       m.watching = false;
-      if (msg.character) m.character = cleanCharacter(msg.character);
       if (msg.primary) m.primary = cleanPrimary(msg.primary);
       this.place(m, undefined, true);
       return;
@@ -276,11 +264,6 @@ export class Room {
     if (msg.t === "loadout") {
       m.primary = cleanPrimary(msg.primary);
       if (m.id && this.world) this.world.setPrimary(m.id, m.primary);
-      return;
-    }
-    if (msg.t === "char") {
-      m.character = cleanCharacter(msg.character);
-      if (m.id && this.world) this.world.setCharacter(m.id, m.character);
       return;
     }
     if (msg.t === "dev" && this.opts.dev && this.world) this.dev(m.id, msg);
@@ -352,12 +335,11 @@ export class Room {
     });
   }
 
-  /** A new match: humans keep their squads, bots fill the rest. */
+  /** A new match: humans keep their teams, bots fill the rest. */
   private start(): void {
     this.held.clear(); // a dropped player comes back to the new match as a new seat
     if (this.world?.match?.over) this.mapId = this.nextMap; // B14c: the match after a finished one (Play again)
-    const seed = this.opts.seed ? this.opts.seed() : Math.floor(Math.random() * 1e9);
-    this.world = new World(MAPS[this.mapId], { match: true, seed, ...(this.event ? { event: this.event } : {}) });
+    this.world = new World(MAPS[this.mapId], { match: true });
     const joined = [...this.members.values()].filter((x) => x.name && !x.watching);
     for (const x of joined) x.id = 0;
     for (const x of joined) this.place(x, x.squad >= 0 ? x.squad : undefined);
@@ -367,14 +349,14 @@ export class Room {
     this.last = -1; // the clock starts at the next pump, in the caller's time base
   }
 
-  /** Put a human in: their old squad, or the one with the fewest humans; a bot there makes room. */
+  /** Put a human in: their old team, or the one with fewer humans; a bot there makes room. */
   private place(m: Member, squad?: number, entered = false): void {
     const w = this.world!;
     const humansIn = (s: number): number =>
       [...this.members.values()].filter((x) => x.id && x.squad === s).length + [...this.held.values()].filter((h) => h.squad === s).length;
     let sq = squad ?? 0;
-    if (squad === undefined) for (let s = 1; s < SQUADS; s++) if (humansIn(s) < humansIn(sq)) sq = s;
-    const p = seatHuman(w, m.name, sq, m.character, m.primary); // B8b: a dead bot's place first, never a carrier's if another will do
+    if (squad === undefined) for (let s = 1; s < TEAMS; s++) if (humansIn(s) < humansIn(sq)) sq = s;
+    const p = seatHuman(w, m.name, sq, m.primary); // B8b: a dead bot's place first
     m.id = p.id;
     m.view = new ViewState();
     m.squad = sq;
@@ -385,8 +367,7 @@ export class Room {
     const w = this.world!;
     // match-wide hooks work for a watcher too (B9a: tests hold the bots before entering)
     if (msg.cmd === "holdBots") w.holdBots = msg.on === true;
-    else if (msg.cmd === "event") w.match?.forceEvent(msg.kind, 1);
-    else if (msg.cmd === "endMatch" && w.match) w.match.timeLeft = 0;
+    else if (msg.cmd === "endMatch" && w.match) w.match.end(w);
     const p = w.players.get(id);
     if (!p) return;
     if (msg.cmd === "die") {

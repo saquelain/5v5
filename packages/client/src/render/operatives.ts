@@ -1,29 +1,20 @@
 import * as THREE from "three";
-import { InterpBuffer, TICK_DT, eyeHeight, hitboxes, type CharacterId, type InterpPose, type Target } from "@echo/shared";
+import { InterpBuffer, TICK_DT, eyeHeight, hitboxes, type InterpPose, type Target } from "@echo/shared";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { bodyClips, fittedCopy, loadModel, readyModel, type ModelName } from "./models";
-import { ONCE, UPPER, localVelocity, lookFor, operatorLook, pickClip, type Look, type OperatorClip } from "./operatorAnim";
+import { bodyClips, loadModel, readyModel, type ModelName } from "./models";
+import { ONCE, UPPER, localVelocity, lookFor, pickClip, type Look, type OperatorClip } from "./operatorAnim";
 
-/** What the view needs to draw a body: a player, or a phantom (which must look the same). */
+/** What the view needs to draw a body: a player (a teammate by id, an enemy by its anonymous body key). */
 export interface BodySnap {
   id: number;
   name: string;
   squad: number;
   alive: boolean;
-  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; carrying?: boolean; slide?: number; sliding?: boolean };
-  /** B10c: the character it wears (a phantom: its owner's). */
-  ch?: CharacterId;
+  move: { x: number; y: number; z: number; yaw: number; pitch: number; crouched: boolean; slide?: number; sliding?: boolean };
 }
 
-/** Squad colours. Squad 0 is always the local player's squad in the offline host. */
-export const SQUAD_COLORS = [0x3ff2dc, 0xff7a3a, 0xe04aff, 0xffd23f];
-
-/** A flashlight beam: an open cone, apex at the head, 9 m along -Z (forward). Additive, so it reads in the dark. */
-const BEAM_GEO = new THREE.ConeGeometry(1.5, 9, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, -4.5);
-const BEAM_MAT = new THREE.MeshBasicMaterial({ color: 0xfff2dc, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-
-/** Data Core look (placeholder): a bright cold-white glow, so a carrier is easy to spot. */
-export const CORE_MAT = new THREE.MeshBasicMaterial({ color: 0xdff8ff });
+/** Team colours (accents, name tags, the placeholder boxes): team 0 blue, team 1 tan-orange. */
+export const SQUAD_COLORS = [0x4aa3ff, 0xe0a96a];
 
 
 /**
@@ -85,10 +76,6 @@ interface Op {
   body: THREE.Mesh;
   head: THREE.Mesh;
   tag: THREE.Sprite | null;
-  /** The Data Core on the back while carrying: the user's model once loaded (B16d), a glowing box before. */
-  pack: THREE.Object3D;
-  /** Flashlight beam (B6b Power Failure), pivoting with the view pitch. */
-  beam: THREE.Object3D;
   crouched: boolean;
   /** Snapshot history (B7c): drawn at the render tick, ~100 ms behind the server. */
   buf: InterpBuffer;
@@ -150,8 +137,6 @@ export class OperativeView {
   get count(): number {
     return this.ops.size;
   }
-  /** Power Failure: everyone's flashlight is on. */
-  beams = false;
   /** Render tick for a frame time (B7c): set by main.ts from the snapshot clock. */
   clock: (now: number) => number = () => 0;
   /** Frames × bodies drawn, and how many of those had no newer snapshot (the buffer ran dry: a hold). */
@@ -163,7 +148,7 @@ export class OperativeView {
   constructor(private readonly scene: THREE.Scene) {}
 
   /** The meshes of one body (the placeholder model). `crouched` picks the hitbox size. */
-  private meshes(p: BodySnap, mySquad: number, crouched: boolean): Pick<Op, "group" | "boxes" | "body" | "head" | "tag" | "pack" | "beam"> {
+  private meshes(p: BodySnap, mySquad: number, crouched: boolean): Pick<Op, "group" | "boxes" | "body" | "head" | "tag"> {
     const color = SQUAD_COLORS[p.squad % SQUAD_COLORS.length]!;
     const hb = hitboxes({ x: 0, y: 0, z: 0, crouched });
     const group = new THREE.Group();
@@ -179,23 +164,9 @@ export class OperativeView {
     band.position.y = hb.body.maxY * 0.7;
     const gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.6), new THREE.MeshLambertMaterial({ color: 0x23272d }));
     gun.position.set(0.22, hb.body.maxY * 0.78, -0.35);
-    const pack = new THREE.Group();
-    const core = readyModel("datacore");
-    if (core) {
-      const m = fittedCopy(core, [0.26, 0.42, 0.26], true);
-      m.position.set(0, -0.21, 0.02); // centred where the box was, a little further off the back (it is deeper)
-      pack.add(m);
-      pack.userData.model = true;
-    } else pack.add(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.22), CORE_MAT));
-    pack.position.set(0, hb.body.maxY * 0.62, hb.body.maxZ + 0.13);
-    pack.visible = false;
-    const beam = new THREE.Object3D();
-    beam.position.y = head.position.y;
-    beam.add(new THREE.Mesh(BEAM_GEO, BEAM_MAT));
-    beam.visible = false;
     const boxes = new THREE.Group();
     boxes.add(body, head, visor, band, gun);
-    group.add(boxes, pack, beam);
+    group.add(boxes);
     let tag: THREE.Sprite | null = null;
     if (p.squad === mySquad) {
       tag = nameTag(p.name, color);
@@ -204,7 +175,7 @@ export class OperativeView {
     }
     group.visible = false;
     this.scene.add(group);
-    return { group, boxes, body, head, tag, pack, beam };
+    return { group, boxes, body, head, tag };
   }
 
   private mySquad = 0;
@@ -228,7 +199,7 @@ export class OperativeView {
       const m = p.move;
       // B16i: a teammate's full move has `slide` (seconds left), a body's pose `sliding`
       const sl = !!m.sliding || (m.slide ?? 0) > 0;
-      op.buf.push(tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, carrying: !!m.carrying, alive: p.alive, ...(sl ? { sliding: true } : {}) });
+      op.buf.push(tick, { x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, crouched: m.crouched, alive: p.alive, ...(sl ? { sliding: true } : {}) });
       op.goneAt = Infinity;
       op.snap = p;
     }
@@ -331,20 +302,17 @@ export class OperativeView {
   }
 
   /** What each body's model is doing (smoke tests). */
-  rigs(): { id: number; outfit: string; want: string; ch: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] {
-    const out: { id: number; outfit: string; want: string; ch: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] = [];
-    for (const [id, op] of this.ops) if (op.rig) out.push({ id, outfit: op.rig.outfit, want: op.want ?? "", ch: op.snap.ch ?? "", clip: op.rig.base, rate: +op.rig.rate.toFixed(2), firing: op.rig.fireT > 0, gun: op.rig.gun, squad: op.snap.squad, speed: +Math.hypot(op.rig.vel.x, op.rig.vel.z).toFixed(2) });
+  rigs(): { id: number; outfit: string; want: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] {
+    const out: { id: number; outfit: string; want: string; clip: string | null; rate: number; firing: boolean; gun: boolean; squad: number; speed: number }[] = [];
+    for (const [id, op] of this.ops) if (op.rig) out.push({ id, outfit: op.rig.outfit, want: op.want ?? "", clip: op.rig.base, rate: +op.rig.rate.toFixed(2), firing: op.rig.fireT > 0, gun: op.rig.gun, squad: op.snap.squad, speed: +Math.hypot(op.rig.vel.x, op.rig.vel.z).toFixed(2) });
     return out;
   }
 
   /** B10b: put the operator model on a body once its outfit file has loaded (boxes until then, or for good). */
   private dress(op: Op): void {
-    let outfit: Outfit = lookFor(op.snap.ch, op.snap.squad, this.mySquad);
+    const outfit: Outfit = lookFor(op.snap.squad);
     op.want = outfit;
-    if (!readyModel(outfit as ModelName)) {
-      void loadModel(outfit as ModelName); // B10c: a character's file loads once a body wears it; the operator until then
-      outfit = operatorLook(op.snap.squad, this.mySquad);
-    }
+    if (!readyModel(outfit as ModelName)) void loadModel(outfit as ModelName);
     if (op.rig?.outfit === outfit) {
       if (!op.rig.gun) this.arm(op.rig);
       return;
@@ -352,7 +320,7 @@ export class OperativeView {
     const src = readyModel(outfit as ModelName);
     const clips = src && bodyClips(src); // B16g: the shared clips are in the blue file
     if (!src || !clips) return;
-    if (op.rig) op.group.remove(op.rig.root); // a squad or character change, or its own file arrived
+    if (op.rig) op.group.remove(op.rig.root); // a team change, or its file arrived
     const root = cloneSkinned(src);
     root.rotation.y = Math.PI; // the pack looks along +Z; a body faces -Z
     const mats: THREE.MeshStandardMaterial[] = [];
@@ -492,12 +460,6 @@ export class OperativeView {
     rig.mixer.update(dt);
   }
 
-  get beamsShown(): number {
-    let n = 0;
-    for (const op of this.ops.values()) if (op.beam.visible && op.group.visible) n++;
-    return n;
-  }
-
   update(dt: number, now: number): void {
     const rt = this.clock(now);
     for (const [id, op] of this.ops) {
@@ -523,11 +485,8 @@ export class OperativeView {
       }
       if (p.alive !== op.alive) op.deadT = 0;
       op.alive = p.alive;
-      op.pack.visible = p.carrying;
       op.group.position.set(p.x, p.y, p.z);
       op.group.rotation.set(0, p.yaw, 0);
-      op.beam.visible = this.beams && op.alive;
-      op.beam.rotation.x = p.pitch;
       if (op.rig) {
         // the Death clip falls; the body stays a while, then goes
         if (!op.alive) op.deadT += dt;

@@ -45,16 +45,6 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => { const f = window.__echo.fx(); return f.glow === 0 && f.smoke === 0 && f.tracers === 0; }, null, { timeout: 30000, polling: 200 }).catch(() => {});
   const fx2 = await page.evaluate(() => window.__echo.fx());
   const combatFx = { tracers: fx1.tracersShown - fx0.tracersShown, spawned: fx1.spawned - fx0.spawned, casings: fx1.casings - fx0.casings, shotFrames: fx1.shotFrames - fx0.shotFrames, flashFrames: fx1.flashFrames - fx0.flashFrames, settled: { glow: fx2.glow, smoke: fx2.smoke, tracers: fx2.tracers } };
-  await page.evaluate(() => window.__echo.devEvent("power"));
-  await page.waitForFunction(() => window.__echo.match().event.phase === "active", null, { timeout: 5000 });
-  await page.waitForFunction(() => window.__echo.match().darkness === 1, null, { timeout: 8000 }).catch(() => {});
-  const held = [];
-  for (let i = 0; i < 6; i++) {
-    held.push(await page.evaluate(() => window.__echo.match().darkness));
-    await page.waitForTimeout(250);
-  }
-  const flashlight = await page.evaluate(() => window.__echo.match().flashlight);
-  if (shot) await page.screenshot({ path: `${shot}-power.png` });
   await page.evaluate(() => window.__echo.devQuality("low"));
   await page.waitForTimeout(800);
   const switched = await page.evaluate(() => window.__echo.look());
@@ -69,8 +59,6 @@ const { chromium } = require("playwright");
   const checks = {
     highBuilt: high.quality === "high" && high.post === true && high.mapVertices > 20000 && high.bakeMs < 3000,
     atmosphere: high.shafts >= 4 && high.sconces >= 8,
-    powerHolds: held.every((d) => d === 1),
-    flashlightOn: flashlight > 15,
     muzzleFlash: combatFx.shotFrames >= 1 && combatFx.flashFrames === combatFx.shotFrames, // every frame with a shot draws it
     combatFx: combatFx.tracers >= 3 && combatFx.spawned >= 20 && combatFx.casings >= 2 /* my own shots (tracers also count others') */ && combatFx.settled.glow === 0 && combatFx.settled.smoke === 0 && combatFx.settled.tracers === 0,
     switchedToLow: switched.quality === "low" && switched.post === false,
@@ -78,7 +66,7 @@ const { chromium } = require("playwright");
     noErrors: errors.length === 0,
   };
   const failed = Object.keys(checks).filter((k) => !checks[k]);
-  console.log(JSON.stringify({ high, combatFx, held, flashlight, switched, low, errors }, null, 2));
+  console.log(JSON.stringify({ high, combatFx, switched, low, errors }, null, 2));
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "LOOK SMOKE FAIL" : "LOOK SMOKE OK");
   process.exit(failed.length ? 1 : 0);

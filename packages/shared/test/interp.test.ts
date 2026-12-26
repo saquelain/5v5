@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DelayLine, INTERP, InterpBuffer, NETSIM, SnapClock, TICK_DT, decodeClient, encode, type ClientMsg, type InterpPose } from "../src/index.js";
 
 const T = TICK_DT * 1000;
-const pose = (x: number, extra: Partial<InterpPose> = {}): InterpPose => ({ x, y: 0, z: 0, yaw: 0, pitch: 0, crouched: false, carrying: false, alive: true, ...extra });
+const pose = (x: number, extra: Partial<InterpPose> = {}): InterpPose => ({ x, y: 0, z: 0, yaw: 0, pitch: 0, crouched: false, alive: true, ...extra });
 
 describe("SnapClock (B7c)", () => {
   it("steady arrivals: the estimate is the newest tick, and late packets don't pull it back", () => {

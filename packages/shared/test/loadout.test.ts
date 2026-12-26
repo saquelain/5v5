@@ -32,7 +32,7 @@ function place(p: SimPlayer, x: number, z: number, yaw = 0): void {
 /** Longline shooter at (10,10) facing north (-z) down an open lane; the target `d` m ahead. */
 function lane(d: number): { world: World; a: SimPlayer; b: SimPlayer; fire: (pitch: number) => SimEvent[]; hold: (n: number, buttons: number, pitch: number) => SimEvent[] } {
   const world = new World(BLACKSITE);
-  const a = world.addPlayer("a", 0, false, "operative", "longline");
+  const a = world.addPlayer("a", 0, false, "longline");
   const b = world.addPlayer("b", 1);
   place(a, 10, 10);
   place(b, 10, 10 - d);
@@ -94,7 +94,7 @@ describe("Longline (GDD §5)", () => {
 
   it("hip fire is wild and the scope closes the spread only when up and still", () => {
     const world = new World(BLACKSITE);
-    const a = world.addPlayer("a", 0, false, "operative", "longline");
+    const a = world.addPlayer("a", 0, false, "longline");
     place(a, 10, 10);
     const g = a.gun;
     g.ads = 0;
@@ -118,7 +118,7 @@ describe("Longline (GDD §5)", () => {
 describe("loadout (B11a)", () => {
   it("you spawn with your pick; a pick takes effect at once while spawn-protected, else from the next life", () => {
     const world = new World(BLACKSITE);
-    const p = world.addPlayer("p", 0, false, "operative", "wasp");
+    const p = world.addPlayer("p", 0, false, "wasp");
     expect(p.gun.loadout).toEqual(["wasp", "sidewinder"]);
     world.setPrimary(p.id, "longline");
     expect(p.gun.loadout[0]).toBe("longline");
@@ -136,7 +136,7 @@ describe("loadout (B11a)", () => {
   });
 
   it("T swaps the primary only on the practice range; in a match it does nothing (it refilled ammo)", () => {
-    for (const [opts, swaps] of [[{ practice: true }, true], [{ match: true, seed: 1 }, false]] as const) {
+    for (const [opts, swaps] of [[{ practice: true }, true], [{ match: true }, false]] as const) {
       const world = new World(BLACKSITE, opts);
       const p = world.addPlayer("p", 0);
       place(p, -25, -20);
@@ -157,7 +157,7 @@ describe("loadout (B11a)", () => {
     expect(decodeClient(encode({ t: "loadout", primary: "railgun" } as never))).toEqual({ t: "loadout", primary: "carbine" });
     expect(decodeClient(encode({ t: "enter", primary: "longline" }))).toEqual({ t: "enter", primary: "longline" });
     expect(decodeClient(encode({ t: "enter" }))).toEqual({ t: "enter" });
-    const world = new World(BLACKSITE, { match: true, seed: 2 });
+    const world = new World(BLACKSITE, { match: true });
     fillWithBots(world, "normal");
     expect([...world.players.values()].every((p) => p.gun.loadout[0] === "carbine")).toBe(true);
   });

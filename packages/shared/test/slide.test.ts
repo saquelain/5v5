@@ -173,6 +173,5 @@ describe("B16i sprint slide", () => {
     }
     expect(sounds.filter((k) => k === "slide").length).toBe(1);
     expect(sawSliding).toBe(true);
-    expect(a.abil.history.toArray().some((h) => h.sliding)).toBe(true);
   });
 });

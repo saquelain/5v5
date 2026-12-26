@@ -6,7 +6,6 @@ import { Room, type Conn } from "./room.js";
 export interface LobbyOptions {
   bots: BotLevel;
   dev: boolean;
-  seed?: () => number;
   holdMs?: number;
   /** The most rooms at once (default ROOMS.max; MAX_ROOMS env on a small host). */
   maxRooms?: number;
@@ -77,8 +76,8 @@ export class Lobby {
     let code = "";
     do code = Array.from({ length: ROOMS.codeLength }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join("");
     while (this.rooms.has(code));
-    const { bots, dev, seed, holdMs } = this.opts;
-    const room = new Room({ bots, dev, code, private: priv, map, ...(seed ? { seed } : {}), ...(holdMs ? { holdMs } : {}) });
+    const { bots, dev, holdMs } = this.opts;
+    const room = new Room({ bots, dev, code, private: priv, map, ...(holdMs ? { holdMs } : {}) });
     this.rooms.set(code, room);
     return room;
   }

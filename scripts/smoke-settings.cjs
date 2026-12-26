@@ -36,14 +36,14 @@ const { chromium } = require("playwright");
   await page.click('.settings .tog[data-t="shake"]');
   await page.click('.settings .tog[data-t="invertY"]');
   await page.click('.settings [data-c="yellow"]');
-  // rebind Phantom to G; then Scan to G swaps (Phantom gets F)... and back, so Phantom ends on G
-  await page.click('.settings .kb[data-a="phantom"]');
-  const waitText = await page.textContent('.settings .kb[data-a="phantom"]');
+  // rebind Reload to G; then Swap primary to G swaps (Reload gets T)... and back, so Reload ends on G
+  await page.click('.settings .kb[data-a="reload"]');
+  const waitText = await page.textContent('.settings .kb[data-a="reload"]');
   await page.keyboard.press("KeyG");
-  await page.click('.settings .kb[data-a="scan"]');
+  await page.click('.settings .kb[data-a="cyclePrimary"]');
   await page.keyboard.press("KeyG");
   const swapped = await page.evaluate(() => window.__echo.settings().keys);
-  await page.click('.settings .kb[data-a="phantom"]');
+  await page.click('.settings .kb[data-a="reload"]');
   await page.keyboard.press("KeyG");
   // Esc while waiting cancels; Ctrl can't be bound
   await page.click('.settings .kb[data-a="jump"]');
@@ -55,7 +55,7 @@ const { chromium } = require("playwright");
     const c = document.querySelector(".hud > .crosshair");
     return { color: c.style.getPropertyValue("--xc"), size: c.style.getPropertyValue("--xs") };
   });
-  const card = await page.evaluate(() => [...document.querySelectorAll(".keys div:not(.kh)")].map((d) => d.textContent).filter((t) => /Phantom|Scan/.test(t)));
+  const card = await page.evaluate(() => [...document.querySelectorAll(".keys div:not(.kh)")].map((d) => d.textContent).filter((t) => /reload/.test(t)));
   if (shot) await page.screenshot({ path: `${shot}-settings.png` });
   await page.keyboard.press("Escape"); // closes the panel
   const closed = await page.evaluate(() => ({ shown: !document.querySelector(".settings").hidden, panel: getComputedStyle(document.querySelector(".overlay .panel")).display !== "none" }));
@@ -66,9 +66,12 @@ const { chromium } = require("playwright");
   await page.evaluate(() => window.__echo.devHoldBots(true));
   await page.waitForTimeout(2500); // spawn protection fades, the camera settles at its FOV
   const cam = await page.evaluate(() => window.__echo.camera());
+  // fire a few rounds, then G reloads
+  await page.mouse.down();
+  await page.waitForFunction(() => window.__echo.gun().mag[0] < 25, null, { timeout: 5000 }).catch(() => {});
+  await page.mouse.up();
   await page.keyboard.press("KeyG");
-  await page.waitForFunction(() => window.__echo.abilities().phantomsUsed > 0, null, { timeout: 8000 }).catch(() => {});
-  const phantomG = await page.evaluate(() => window.__echo.abilities().phantomsUsed);
+  const reloadG = await page.waitForFunction(() => window.__echo.gun().reload > 0, null, { timeout: 5000 }).then(() => true, () => false);
 
   // reload: everything was saved
   await page.reload();
@@ -81,15 +84,15 @@ const { chromium } = require("playwright");
     opens: opened.shown && opened.panelHidden && stillMenu.seat === 0 && stillMenu.overlay,
     liveApply: applied.applied.sensitivity === 0.0044 && applied.applied.invertY && !applied.applied.shake && near(applied.applied.volume, 0.4, 0.01) && near(applied.applied.baseFov, 2 * Math.atan(Math.tan((50 * Math.PI) / 180) / (16 / 9)) * (180 / Math.PI), 0.01),
     crosshair: cross.color === "#ffd84a" && cross.size === "1.5",
-    rebind: waitText === "PRESS A KEY" && swapped.scan === "KeyG" && swapped.phantom === "KeyF" && applied.keys.phantom === "KeyG" && !applied.keys.scan && !applied.keys.jump,
-    keyCard: card.some((t) => t.startsWith("GPhantom")),
+    rebind: waitText === "PRESS A KEY" && swapped.cyclePrimary === "KeyG" && swapped.reload === "KeyT" && applied.keys.reload === "KeyG" && !applied.keys.cyclePrimary && !applied.keys.jump,
+    keyCard: card.some((t) => t.startsWith("Greload")),
     escCloses: !closed.shown && closed.panel,
     fovInGame: near(cam.fov, applied.applied.baseFov, 0.5),
-    reboundKeyPlays: phantomG > 0,
-    saved: reloaded.sens === 2 && reloaded.fov === 100 && reloaded.keys.phantom === "KeyG" && reloaded.crossColor === "yellow" && !reloaded.shake && reloaded.invertY,
+    reboundKeyPlays: reloadG,
+    saved: reloaded.sens === 2 && reloaded.fov === 100 && reloaded.keys.reload === "KeyG" && reloaded.crossColor === "yellow" && !reloaded.shake && reloaded.invertY,
     noErrors: errors.length === 0,
   };
-  console.log(JSON.stringify({ before, opened, stillMenu, applied, cross, swapped, card, closed, cam, phantomG, reloaded: { sens: reloaded.sens, fov: reloaded.fov, keys: reloaded.keys }, errors }, null, 1));
+  console.log(JSON.stringify({ before, opened, stillMenu, applied, cross, swapped, card, closed, cam, reloadG, reloaded: { sens: reloaded.sens, fov: reloaded.fov, keys: reloaded.keys }, errors }, null, 1));
   const failed = Object.keys(checks).filter((k) => !checks[k]);
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "SETTINGS SMOKE FAIL" : "SETTINGS SMOKE OK");

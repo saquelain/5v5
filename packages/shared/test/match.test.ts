@@ -1,299 +1,220 @@
 import { describe, expect, it } from "vitest";
 import {
   BLACKSITE,
-  BTN,
-  BTN_INTERACT,
+  DEAD_CITY,
   MATCH,
-  PLAYER,
+  RESPAWN_TIME,
   TICK_RATE,
   World,
-  type PlayerInput,
+  fillWithBots,
+  seatHuman,
   type SimEvent,
   type SimPlayer,
 } from "../src/index.js";
 
 const s = (sec: number): number => Math.round(sec * TICK_RATE);
 
-/** One tick: feed each listed player an input, step, return the events. */
-function tick(world: World, inputs: [SimPlayer, Omit<PlayerInput, "seq">][] = []): SimEvent[] {
-  for (const [p, i] of inputs) world.queueInput(p.id, { ...i, seq: p.lastSeq + 1 });
-  world.step();
-  return world.drainEvents();
-}
-
-function hold(buttons: number, moveZ = 0, yaw = 0): Omit<PlayerInput, "seq"> {
-  return { moveX: 0, moveZ, yaw, pitch: 0, buttons, slot: 0 };
-}
-
-function place(p: SimPlayer, x: number, y: number, z: number): void {
-  Object.assign(p.move, { x, y, z, vx: 0, vy: 0, vz: 0, onGround: true });
-  Object.assign(p.lastGround, { x, y, z });
-}
-
-/** A match with one player (squad 0) and, optionally, an enemy (squad 1) parked far away. */
-function setup(seed = 7): { world: World; p: SimPlayer; enemy: SimPlayer } {
-  const world = new World(BLACKSITE, { match: true, seed });
-  const p = world.addPlayer("me", 0);
-  const enemy = world.addPlayer("them", 1);
-  place(enemy, 30, 0, -30);
-  return { world, p, enemy };
-}
-
-/** Put `p` on the first core and hold E until it is carried. Returns the ticks it took. */
-function grab(world: World, p: SimPlayer): number {
-  const c = world.match!.cores.find((k) => k.state !== "carried")!;
-  place(p, c.x + 0.5, c.y, c.z);
-  for (let n = 1; n < s(3); n++) {
-    tick(world, [[p, hold(BTN_INTERACT)]]);
-    if (p.move.carrying) return n;
+function run(world: World, ticks: number): SimEvent[] {
+  const out: SimEvent[] = [];
+  for (let i = 0; i < ticks; i++) {
+    world.step();
+    out.push(...world.drainEvents());
   }
-  return -1;
+  return out;
 }
 
-describe("BLACKSITE match (B6a)", () => {
-  it("starts with 2 cores at different sites, an active terminal, a 7-minute clock and no score", () => {
+/** `killer` kills `victim` (spawn protection off first), as a shot would. */
+function kill(world: World, killer: SimPlayer | null, victim: SimPlayer, head = false): void {
+  victim.protectT = 0;
+  world.damagePlayer(victim, 1000, killer, killer ? "carbine" : null, head);
+}
+
+/** A match with one player per team. */
+function setup(target?: number): { world: World; a: SimPlayer; b: SimPlayer } {
+  const world = new World(BLACKSITE, { match: true, ...(target === undefined ? {} : { target }) });
+  return { world, a: world.addPlayer("blue", 0), b: world.addPlayer("tan", 1) };
+}
+
+describe("team deathmatch (R1)", () => {
+  it("starts 0-0 with a 10-minute clock and a target of 50; a target is one of 10/25/50", () => {
     const { world } = setup();
     const m = world.match!;
-    expect(m.cores).toHaveLength(MATCH.cores);
-    expect(new Set(m.cores.map((c) => c.site)).size).toBe(2);
-    for (const c of m.cores) expect(c.state).toBe("site");
-    expect(m.terminal).toBeGreaterThanOrEqual(0);
-    expect(m.terminal).toBeLessThan(BLACKSITE.terminals.length);
-    expect(m.timeLeft).toBe(420);
-    expect(m.scores).toEqual([0, 0, 0, 0]);
+    expect(m.scores).toEqual([0, 0]);
+    expect(m.timeLeft).toBe(MATCH.time);
+    expect(MATCH.time).toBe(600);
+    expect(m.target).toBe(50);
+    expect(m.overtime || m.over).toBe(false);
+    expect(new World(BLACKSITE, { match: true, target: 25 }).match!.target).toBe(25);
+    expect(new World(BLACKSITE, { match: true, target: 10 }).match!.target).toBe(10);
+    expect(new World(BLACKSITE, { match: true, target: 7 }).match!.target).toBe(50); // untrusted: cleaned
   });
 
-  it("a seed picks the same sites and terminal every time; different seeds differ", () => {
-    const sig = (seed: number): string => {
-      const m = new World(BLACKSITE, { match: true, seed }).match!;
-      return `${m.cores.map((c) => c.site).join(",")}|${m.terminal}`;
-    };
-    expect(sig(42)).toBe(sig(42));
-    const many = new Set([1, 2, 3, 4, 5, 6, 7, 8].map(sig));
-    expect(many.size).toBeGreaterThan(3);
+  it("killing an enemy scores 1 for the killer's team; a death with no killer, or by a teammate, scores nothing", () => {
+    const { world, a, b } = setup();
+    const mate = world.addPlayer("blue 2", 0);
+    kill(world, a, b);
+    expect(world.match!.scores).toEqual([1, 0]);
+    expect(a.kills).toBe(1);
+    run(world, s(RESPAWN_TIME) + 1);
+    kill(world, null, a);
+    expect(world.match!.scores).toEqual([1, 0]);
+    run(world, s(RESPAWN_TIME) + 1);
+    world.match!.onKill(world, a, mate, false); // friendly fire is off, but the rule holds anyway
+    expect(world.match!.scores).toEqual([1, 0]);
+    kill(world, b, mate);
+    expect(world.match!.scores).toEqual([1, 1]);
   });
 
-  it("pickup takes 1.5 s of holding E within 2 m; letting go resets it; out of range never starts", () => {
-    const { world, p } = setup();
-    const m = world.match!;
-    const c = m.cores[0]!;
-    // out of range
-    place(p, c.x + MATCH.pickupRadius + 0.3, c.y, c.z);
-    for (let i = 0; i < s(2); i++) tick(world, [[p, hold(BTN_INTERACT)]]);
-    expect(p.move.carrying).toBe(false);
-    expect(m.pickup.has(p.id)).toBe(false);
-    // in range: 1 s, let go, progress gone
-    place(p, c.x + 1, c.y, c.z);
-    for (let i = 0; i < s(1); i++) tick(world, [[p, hold(BTN_INTERACT)]]);
-    expect(m.pickup.get(p.id)!.t).toBeCloseTo(1, 5);
-    tick(world, [[p, hold(0)]]);
-    expect(m.pickup.has(p.id)).toBe(false);
-    // the full 1.5 s: not at 44 ticks, yes at 45
-    const n = grab(world, p);
-    expect(n).toBe(s(MATCH.pickupTime));
-    expect(c.state).toBe("carried");
-    expect(c.carrier).toBe(p.id);
-    expect(m.statsOf(p.id).pickups).toBe(1);
-  });
-
-  it("a carrier runs at 85 % and can't sprint", () => {
-    const speed = (carrying: boolean, buttons: number): number => {
-      const world = new World(BLACKSITE);
-      const p = world.addPlayer("r", 0);
-      place(p, -20, 0, -13); // open ground in Yard Alpha, running toward -z
-      p.move.carrying = carrying;
-      for (let i = 0; i < s(1); i++) tick(world, [[p, hold(buttons, 1)]]);
-      return Math.hypot(p.move.vx, p.move.vz);
-    };
-    expect(speed(false, 0)).toBeCloseTo(PLAYER.speedRun, 1);
-    expect(speed(false, BTN.SPRINT)).toBeCloseTo(PLAYER.speedSprint, 1);
-    expect(speed(true, 0)).toBeCloseTo(PLAYER.speedRun * MATCH.carrierSpeed, 1);
-    expect(speed(true, BTN.SPRINT)).toBeCloseTo(PLAYER.speedRun * MATCH.carrierSpeed, 1);
-  });
-
-  it("the core hums live every 2 s where the carrier is", () => {
-    const { world, p } = setup();
-    grab(world, p); // the first hum comes on the pickup tick (inside grab)
-    const hums: SimEvent[] = [];
-    for (let i = 0; i < s(14); i++) {
-      for (const e of tick(world)) if (e.e === "sound" && e.kind === "hum") hums.push(e);
+  it("the first team to the target wins at once, and then nothing moves", () => {
+    const { world, a, b } = setup(10);
+    let ended: SimEvent[] = [];
+    for (let k = 0; k < 10; k++) {
+      expect(world.match!.over).toBe(false);
+      kill(world, b, a);
+      ended = world.drainEvents().filter((e) => e.e === "matchEnd");
+      if (k < 9) run(world, s(RESPAWN_TIME) + 1);
     }
-    expect(hums).toHaveLength(Math.floor(14 / MATCH.humEvery));
-    for (const e of hums) if (e.e === "sound") expect(Math.hypot(e.x - p.move.x, e.z - p.move.z)).toBeLessThan(0.5);
+    expect(world.match!.scores).toEqual([0, 10]);
+    expect(world.match!.over).toBe(true);
+    expect(world.match!.winner).toBe(1);
+    expect(ended).toEqual([{ e: "matchEnd", winner: 1, scores: [0, 10] }]);
+    const t = world.match!.timeLeft;
+    const at = { ...b.move };
+    run(world, s(5));
+    expect(world.match!.timeLeft).toBe(t);
+    expect(a.alive).toBe(false); // the last victim stays down
+    expect(b.move.x).toBe(at.x);
+    kill(world, b, a);
+    expect(world.match!.scores).toEqual([0, 10]);
   });
 
-  it("killing the carrier drops the core where they last stood; the killer is credited; anyone can take it", () => {
-    const { world, p, enemy } = setup();
-    grab(world, p);
-    const at = { ...p.lastGround };
-    p.protectT = 0;
-    world.damagePlayer(p, 999, enemy, "carbine", false);
-    const evs = world.drainEvents();
-    const c = world.match!.cores.find((k) => k.state === "dropped")!;
-    expect(c).toBeDefined();
-    expect([c.x, c.y, c.z]).toEqual([at.x, at.y, at.z]);
-    expect(p.move.carrying).toBe(false);
-    expect(evs.some((e) => e.e === "core" && e.action === "drop" && e.player === p.id)).toBe(true);
-    expect(world.match!.statsOf(enemy.id).stopped).toBe(1);
-    // the enemy picks it up
-    place(enemy, c.x, c.y, c.z);
-    for (let i = 0; i < s(MATCH.pickupTime); i++) tick(world, [[enemy, hold(BTN_INTERACT)]]);
-    expect(c.state).toBe("carried");
-    expect(c.carrier).toBe(enemy.id);
+  it("at the time limit the team ahead wins", () => {
+    const { world, a, b } = setup();
+    kill(world, a, b);
+    world.match!.timeLeft = 1;
+    const ev = run(world, s(1) + 1);
+    expect(world.match!.over).toBe(true);
+    expect(world.match!.winner).toBe(0);
+    expect(ev.filter((e) => e.e === "overtime")).toEqual([]);
   });
 
-  it("extracting: 4 s at the active terminal scores 1; an enemy within 4 m pauses it; leaving resets it", () => {
-    const { world, p, enemy } = setup();
-    const m = world.match!;
-    grab(world, p);
-    const c = m.carried(p)!;
-    const t = m.activeTerminal;
-    place(p, t.x + 0.5, t.y, t.z);
-    for (let i = 0; i < s(2); i++) tick(world);
-    expect(c.upload).toBeCloseTo(2, 5);
-    // contested: paused, not reset
-    place(enemy, t.x + 3, t.y, t.z);
-    for (let i = 0; i < s(3); i++) tick(world);
-    expect(c.contested).toBe(true);
-    expect(c.upload).toBeCloseTo(2, 5);
-    place(enemy, 30, 0, -30);
-    // step off the terminal: the upload restarts from zero
-    place(p, t.x + MATCH.terminalRadius + 1, t.y, t.z);
-    tick(world);
-    expect(c.upload).toBe(0);
-    place(p, t.x + 0.5, t.y, t.z);
-    let ev: SimEvent | undefined;
-    for (let i = 0; i < s(MATCH.uploadTime) && !ev; i++) ev = tick(world).find((e) => e.e === "core" && e.action === "extract");
-    expect(ev).toBeDefined();
-    expect(m.scores[0]).toBe(1);
-    expect(m.cores).toHaveLength(1);
-    expect(p.move.carrying).toBe(false);
-    expect(m.statsOf(p.id).extractions).toBe(1);
+  it("level at the time limit: overtime, and the next kill wins it", () => {
+    const { world, a, b } = setup();
+    kill(world, a, b);
+    run(world, s(RESPAWN_TIME) + 1);
+    kill(world, b, a);
+    world.match!.timeLeft = 1;
+    const ev = run(world, s(1) + 1);
+    expect(ev.filter((e) => e.e === "overtime")).toHaveLength(1);
+    expect(world.match!.over).toBe(false);
+    expect(world.match!.overtime).toBe(true);
+    expect(world.match!.timeLeft).toBeGreaterThan(MATCH.overtimeMax - 1);
+    run(world, s(RESPAWN_TIME) + 1);
+    kill(world, b, a);
+    expect(world.match!.over).toBe(true);
+    expect(world.match!.winner).toBe(1);
+    expect(world.match!.scores).toEqual([1, 2]);
   });
 
-  it("a new core appears 20 s after an extraction, at a site without one", () => {
-    const { world, p } = setup();
-    const m = world.match!;
-    grab(world, p);
-    const t = m.activeTerminal;
-    place(p, t.x, t.y, t.z);
-    for (let i = 0; i < s(MATCH.uploadTime); i++) tick(world);
-    expect(m.cores).toHaveLength(1);
-    let spawnAt = -1;
-    for (let i = 1; i <= s(MATCH.coreRespawn) + 2 && spawnAt < 0; i++) if (tick(world).some((e) => e.e === "core" && e.action === "spawn")) spawnAt = i;
-    expect(spawnAt).toBeGreaterThanOrEqual(s(MATCH.coreRespawn) - 1);
-    expect(spawnAt).toBeLessThanOrEqual(s(MATCH.coreRespawn) + 1);
-    expect(m.cores).toHaveLength(2);
-    expect(m.cores[0]!.site).not.toBe(m.cores[1]!.site);
-  });
-
-  it("the terminal move is announced 15 s ahead, then it moves to another terminal and uploads restart", () => {
+  it("overtime with no kill ends in a draw", () => {
     const { world } = setup();
-    const m = world.match!;
-    const first = m.terminal;
-    const evs: { t: number; ev: SimEvent }[] = [];
-    for (let i = 1; i <= s(MATCH.terminalEvery) + 1; i++) for (const ev of tick(world)) if (ev.e === "terminal") evs.push({ t: i, ev });
-    expect(evs).toHaveLength(2);
-    const [warn, move] = evs as [{ t: number; ev: SimEvent }, { t: number; ev: SimEvent }];
-    expect(warn.ev.e === "terminal" && warn.ev.action).toBe("warn");
-    expect(Math.abs(warn.t - s(MATCH.terminalEvery - MATCH.terminalWarn))).toBeLessThanOrEqual(1);
-    expect(move.ev.e === "terminal" && move.ev.action).toBe("move");
-    expect(Math.abs(move.t - s(MATCH.terminalEvery))).toBeLessThanOrEqual(1);
-    expect(m.terminal).not.toBe(first);
-    expect(warn.ev.e === "terminal" && warn.ev.terminal).toBe(m.terminal);
-    expect(m.nextTerminal).toBe(-1);
+    world.match!.timeLeft = 1;
+    run(world, s(1) + 1);
+    expect(world.match!.overtime).toBe(true);
+    run(world, s(MATCH.overtimeMax) + 2);
+    expect(world.match!.over).toBe(true);
+    expect(world.match!.winner).toBe(-1);
   });
 
-  it("the match ends at 5 points (that squad wins) and then nothing moves any more", () => {
-    const { world, p } = setup();
-    const m = world.match!;
-    m.scores[0] = MATCH.scoreToWin - 1;
-    grab(world, p);
-    const t = m.activeTerminal;
-    place(p, t.x, t.y, t.z);
-    let end: SimEvent | undefined;
-    for (let i = 0; i < s(MATCH.uploadTime) + 1 && !end; i++) end = tick(world).find((e) => e.e === "matchEnd");
-    expect(end).toEqual({ e: "matchEnd", winner: 0, scores: [5, 0, 0, 0] });
-    expect(m.over).toBe(true);
-    // frozen: inputs are swallowed, the clock stops, nobody moves
-    const clock = m.timeLeft;
-    const z = p.move.z;
-    for (let i = 0; i < s(2); i++) tick(world, [[p, hold(0, 1)]]);
-    expect(m.timeLeft).toBe(clock);
-    expect(p.move.z).toBe(z);
-  });
-
-  it("on time: the leader wins, a tie for the lead is a draw", () => {
-    const run = (scores: number[]): number => {
-      const { world } = setup();
-      const m = world.match!;
-      scores.forEach((v, i) => (m.scores[i] = v));
-      m.timeLeft = 0.05;
-      for (let i = 0; i < 3; i++) tick(world);
-      expect(m.over).toBe(true);
-      return m.winner;
-    };
-    expect(run([1, 3, 0, 2])).toBe(1);
-    expect(run([2, 2, 0, 1])).toBe(-1);
-    expect(run([0, 0, 0, 0])).toBe(-1);
+  it("a headshot kill counts for the Headhunter award; a body-shot kill doesn't", () => {
+    const { world, a, b } = setup();
+    kill(world, a, b, true);
+    run(world, s(RESPAWN_TIME) + 1);
+    kill(world, a, b, false);
+    expect(world.match!.statsOf(a.id).heads).toBe(1);
   });
 });
 
-describe("bots play BLACKSITE (B6a)", () => {
-  it("a lone bot fetches a core, carries it to the terminal and scores", () => {
-    const world = new World(BLACKSITE, { match: true, seed: 3 });
-    const bot = world.addBot("solo", 0, "normal", "defensive");
-    let scoredAt = -1;
-    for (let i = 0; i < s(120) && scoredAt < 0; i++) {
-      world.step();
-      world.drainEvents();
-      if (world.match!.scores[0]! > 0) scoredAt = i;
-    }
-    expect(world.match!.statsOf(bot.id).pickups).toBeGreaterThanOrEqual(1);
-    expect(scoredAt).toBeGreaterThan(0);
+describe("team spawns (R1)", () => {
+  it.each([BLACKSITE, DEAD_CITY])("$name: team 0 starts on the west side, team 1 on the east, 4 points each", (map) => {
+    expect(map.spawns).toHaveLength(2);
+    expect(map.spawns[0]!.every((p) => p.x < -15)).toBe(true);
+    expect(map.spawns[1]!.every((p) => p.x > 15)).toBe(true);
+    expect(map.spawns.map((t) => t.length)).toEqual([4, 4]);
+    const world = new World(map, { match: true });
+    fillWithBots(world, "normal");
+    const players = [...world.players.values()];
+    expect(players.map((p) => p.squad).sort()).toEqual([0, 0, 0, 1, 1, 1]);
+    for (const p of players) expect(p.squad === 0 ? p.move.x < -15 : p.move.x > 15).toBe(true);
+    // three teammates start on three different points
+    for (const t of [0, 1]) expect(new Set(players.filter((p) => p.squad === t).map((p) => `${p.move.x},${p.move.z}`)).size).toBe(3);
   });
 
-  it("8 bots in 4 squads: every seeded 7-minute match has extractions (the objective isn't a deathmatch)", () => {
-    // B10a: a floor per match was noise (one seed in 12 makes a single extraction, with or without the kits):
-    // every match extracts, and the six average 2 or more
-    let all = 0;
-    for (const seed of [1, 2, 3, 4, 5, 6]) {
-      const world = new World(BLACKSITE, { match: true, seed });
-      for (let q = 0; q < 4; q++) for (let k = 0; k < 2; k++) world.addBot(`B${q}${k}`, q);
-      let pickups = 0;
-      while (!world.match!.over) {
-        world.step();
-        for (const e of world.drainEvents()) if (e.e === "core" && e.action === "pickup") pickups++;
-      }
-      const total = world.match!.scores.reduce((a, b) => a + b, 0);
-      expect(pickups, `seed ${seed}`).toBeGreaterThanOrEqual(3);
-      expect(total, `seed ${seed}`).toBeGreaterThanOrEqual(1);
-      all += total;
+  it("respawn after 3 s on your own side, at the point farthest from the nearest living enemy", () => {
+    const { world, a, b } = setup();
+    // the enemy stands right on top of team 0's first point (NW corner)
+    const pts = BLACKSITE.spawns[0]!;
+    Object.assign(b.move, { x: pts[0]!.x, z: pts[0]!.z });
+    kill(world, b, a);
+    run(world, s(RESPAWN_TIME) - 2);
+    expect(a.alive).toBe(false);
+    const ev = run(world, 3);
+    expect(a.alive).toBe(true);
+    const spawn = ev.find((e) => e.e === "spawn" && e.id === a.id);
+    expect(spawn).toBeTruthy();
+    // the farthest of team 0's points from (pts[0]): one of the SW pair, never the NW pair
+    const far = [...pts].sort((p, q) => Math.hypot(q.x - pts[0]!.x, q.z - pts[0]!.z) - Math.hypot(p.x - pts[0]!.x, p.z - pts[0]!.z))[0]!;
+    expect([a.move.x, a.move.z]).toEqual([far.x, far.z]);
+    expect(a.move.z).toBeGreaterThan(15);
+    expect(a.protectT).toBeGreaterThan(0);
+  });
+
+  it("a teammate near a spawn point doesn't push you off it: only enemies count", () => {
+    const { world, a, b } = setup();
+    const pts = BLACKSITE.spawns[0]!;
+    const far = [...pts].sort((p, q) => Math.hypot(q.x - pts[0]!.x, q.z - pts[0]!.z) - Math.hypot(p.x - pts[0]!.x, p.z - pts[0]!.z))[0]!;
+    Object.assign(b.move, { x: pts[0]!.x, z: pts[0]!.z });
+    const mate = world.addPlayer("Mate", a.squad, false);
+    Object.assign(mate.move, { x: far.x, z: far.z });
+    kill(world, b, a);
+    run(world, s(RESPAWN_TIME) + 1);
+    expect(a.alive).toBe(true);
+    expect([a.move.x, a.move.z]).toEqual([far.x, far.z]);
+  });
+});
+
+describe("bots play team deathmatch (R1)", () => {
+  it.each([BLACKSITE, DEAD_CITY])("3v3 [BOT]s on $name: a whole match ends at the target or the clock, both teams scoring", (map) => {
+    const world = new World(map, { match: true });
+    fillWithBots(world, "normal");
+    const m = world.match!;
+    let ticks = 0;
+    while (!m.over && ticks < s(MATCH.time + MATCH.overtimeMax) + 2) {
+      world.step();
+      world.drainEvents();
+      ticks++;
     }
-    expect(all).toBeGreaterThanOrEqual(12);
-  }, 90000);
+    const kills = m.scores[0]! + m.scores[1]!;
+    expect(m.over).toBe(true);
+    expect(m.scores[0]).toBeGreaterThan(0);
+    expect(m.scores[1]).toBeGreaterThan(0);
+    expect(kills).toBeGreaterThanOrEqual(30); // a deathmatch, not a walk: at least 3 kills a minute
+    for (const p of world.players.values()) expect(p.name.startsWith("[BOT] ")).toBe(true);
+  }, 120_000);
 });
 
 describe("seatHuman (B8b rule, B9a shared)", () => {
-  it("takes a dead bot's place first, never a carrier's when another will do", async () => {
-    const { World, BLACKSITE, fillWithBots, seatHuman } = await import("../src/index.js");
-    const w = new World(BLACKSITE, { match: true, seed: 3 });
-    fillWithBots(w, "normal");
-    const [a, b] = [...w.players.values()].filter((p) => p.squad === 1);
-    b!.alive = false;
-    const h = seatHuman(w, "hana", 1);
-    expect(w.players.has(b!.id)).toBe(false);
-    expect(w.players.has(a!.id)).toBe(true);
-    expect(h.isBot).toBe(false);
-    expect(h.squad).toBe(1);
-    expect(w.players.size).toBe(8);
-    // squad 2: one bot carries a core, the other doesn't: the carrier stays
-    const [c, d] = [...w.players.values()].filter((p) => p.squad === 2);
-    const core = w.match!.cores[0]!;
-    core.state = "carried";
-    core.carrier = c!.id;
-    seatHuman(w, "ivo", 2);
-    expect(w.players.has(c!.id)).toBe(true);
-    expect(w.players.has(d!.id)).toBe(false);
+  it("a human takes a [BOT]'s place in their team, a dead bot first", () => {
+    const world = new World(BLACKSITE, { match: true });
+    fillWithBots(world, "normal");
+    const bots = [...world.players.values()].filter((p) => p.squad === 1);
+    kill(world, null, bots[1]!);
+    const me = seatHuman(world, "me", 1, "breacher");
+    expect(world.players.has(bots[1]!.id)).toBe(false);
+    expect(world.players.has(bots[0]!.id) && world.players.has(bots[2]!.id)).toBe(true);
+    expect(me.squad).toBe(1);
+    expect(me.isBot).toBe(false);
+    expect(me.gun.loadout[0]).toBe("breacher");
+    expect([...world.players.values()].filter((p) => p.squad === 1)).toHaveLength(3);
   });
 });

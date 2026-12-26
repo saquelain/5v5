@@ -25,7 +25,7 @@ describe("settings (B9a)", () => {
   it("load/save round-trips, and blocked or broken storage falls back to defaults", () => {
     const mem = new Map<string, string>();
     const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
-    const s = { ...DEFAULTS, sens: 1.5, fov: 100, keys: { phantom: "KeyG" } };
+    const s = { ...DEFAULTS, sens: 1.5, fov: 100, keys: { reload: "KeyG" } };
     saveSettings(store, s);
     expect(loadSettings(store)).toEqual(s);
     mem.set(SETTINGS.storageKey, "{not json");
@@ -36,12 +36,12 @@ describe("settings (B9a)", () => {
   });
 
   it("rebinding to a key in use swaps the two, so no action loses its key", () => {
-    let keys = rebind({}, "phantom", "KeyE"); // E was interact
-    expect(primaryKey(keys, "phantom")).toBe("KeyE");
-    expect(primaryKey(keys, "interact")).toBe("KeyQ");
+    let keys = rebind({}, "reload", "KeyT"); // T was cycle primary
+    expect(primaryKey(keys, "reload")).toBe("KeyT");
+    expect(primaryKey(keys, "cyclePrimary")).toBe("KeyR");
     const all = REBINDABLE.map((a) => primaryKey(keys, a));
     expect(new Set(all).size).toBe(all.length); // every action has its own key
-    keys = rebind(keys, "phantom", "KeyQ"); // back: swaps again, and defaults go implicit
+    keys = rebind(keys, "reload", "KeyR"); // back: swaps again, and defaults go implicit
     expect(keys).toEqual({});
     expect(rebind(keys, "jump", "Escape")).toBe(keys); // reserved: nothing changes
     expect(rebind(keys, "jump", "ControlLeft")).toBe(keys);
@@ -53,7 +53,7 @@ describe("settings (B9a)", () => {
     expect(b.jump).toEqual(["ArrowUp"]);
     expect(b.forward).toEqual(["KeyW"]); // ArrowUp went to jump
     expect(b.back).toEqual(["KeyS", "ArrowDown"]);
-    const esdf = bindingsFor({ forward: "KeyE", left: "KeyS", back: "KeyD", right: "KeyF", interact: "KeyG", scan: "KeyH" });
+    const esdf = bindingsFor({ forward: "KeyE", left: "KeyS", back: "KeyD", right: "KeyF", reload: "KeyG", cyclePrimary: "KeyH" });
     const codes = Object.values(esdf).flat();
     expect(new Set(codes).size).toBe(codes.length); // no key does two jobs
   });

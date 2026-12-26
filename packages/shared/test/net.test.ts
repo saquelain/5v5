@@ -2,12 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   BLACKSITE,
   BODY_KEY_BASE,
-  BTN_ABILITY,
-  BTN_INTERACT,
   ViewState,
   World,
   bodyPose,
-  chOf,
   decodeClient,
   ServerDecoder,
   ServerEncoder,
@@ -16,15 +13,14 @@ import {
   type ClientMsg,
   type SimEvent,
   type SimPlayer,
-  type SnapshotMsg,
 } from "../src/index.js";
 
-/** A BLACKSITE match with 2 humans and 6 bots, run for `ticks`; returns the world and every event. */
+/** A 3v3 team deathmatch with 2 humans and 4 bots, run for `ticks`; returns the world and every event. */
 function match(ticks: number): { w: World; a: number; b: number; events: SimEvent[] } {
-  const w = new World(BLACKSITE, { match: true, seed: 4 });
+  const w = new World(BLACKSITE, { match: true });
   const a = w.addPlayer("alice", 0).id;
   const b = w.addPlayer("bob", 1).id;
-  for (let i = 0; i < 6; i++) w.addBot(`bot${i}`, (i + 2) % 4, "hard");
+  for (let i = 0; i < 4; i++) w.addBot(`bot${i}`, i % 2, "hard");
   const events: SimEvent[] = [];
   for (let i = 0; i < ticks; i++) {
     w.step();
@@ -51,6 +47,7 @@ describe("wire codec (B7a)", () => {
     const enc = new ServerEncoder();
     const dec = new ServerDecoder();
     w.match!.timeLeft = 40; // to the end and past it: every kind of message, structures reused all along
+    w.match!.scores[0]! += 1; // and a leader, so the clock ends it (not overtime)
     for (let i = 0; i < 1500; i++) {
       w.step();
       const snap = snapshotFor(w, a, w.drainEvents(), keysA);
@@ -72,8 +69,8 @@ describe("wire codec (B7a)", () => {
     expect(decodeClient(encode(42 as unknown as ClientMsg))).toBeNull();
   });
 
-  it("an 8-player match fits the TECH.md budget: under 600 bytes a snapshot on average (B7b)", () => {
-    const { w, a } = match(1800); // a minute in: fights, phantoms, cores moving
+  it("a 6-player match fits the TECH.md budget: under 600 bytes a snapshot on average (B7b)", () => {
+    const { w, a } = match(1800); // a minute in: fights
     const view = new ViewState();
     const enc = new ServerEncoder();
     const sizes: number[] = [];
@@ -92,10 +89,10 @@ describe("wire codec (B7a)", () => {
 });
 
 describe("per-viewer snapshots (B7a)", () => {
-  it("only the viewer's own entry carries health, gun, charges and the input ack", () => {
+  it("only the viewer's own entry carries health, gun and the input ack", () => {
     const { w, a, b } = match(30);
     const snap = snapshotFor(w, a, [], new ViewState());
-    expect(snap.players).toHaveLength(8);
+    expect(snap.players).toHaveLength(6);
     for (const p of snap.players) {
       if (p.id === a) expect(p.own).toMatchObject({ hp: 100, lastSeq: 0 });
       else expect(p.own).toBeUndefined();
@@ -105,29 +102,9 @@ describe("per-viewer snapshots (B7a)", () => {
     expect(snapshotFor(w, b, [], new ViewState()).players.find((p) => p.id === b)!.own).toBeDefined();
   });
 
-  it("Scan Pulse and its marks go to their owner only; everything else to everyone", () => {
-    const w = new World(BLACKSITE, { match: true, seed: 4 });
-    const a = w.addPlayer("alice", 0);
-    const b = w.addPlayer("bob", 1);
-    w.queueInput(a.id, { seq: 1, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: BTN_ABILITY.SCAN, slot: 0 });
-    w.step();
-    const events = w.drainEvents();
-    expect(events.some((e) => e.e === "scan")).toBe(true);
-    const toA = snapshotFor(w, a.id, events, new ViewState()).events;
-    const toB = snapshotFor(w, b.id, events, new ViewState()).events;
-    expect(toA.some((e) => e.e === "scan")).toBe(true);
-    expect(toB.some((e) => e.e === "scan" || e.e === "scanMark")).toBe(false);
-    expect(toB.length).toBe(events.filter((e) => e.e !== "scan" && e.e !== "scanMark").length);
-  });
 });
 
-/** One tick where `p` holds `buttons` and walks forward on `moveZ`. */
-function drive(w: World, p: SimPlayer, buttons = 0, moveZ = 0): void {
-  w.queueInput(p.id, { seq: p.lastSeq + 1, moveX: 0, moveZ, yaw: p.move.yaw, pitch: 0, buttons, slot: 0 });
-  w.step();
-}
-
-const BODY_FIELDS = "alive,carrying,ch,crouched,k,pitch,sliding,squad,x,y,yaw,z"; // B16i: sliding
+const BODY_FIELDS = "alive,crouched,k,pitch,sliding,squad,x,y,yaw,z"; // B16i: sliding
 
 describe("anonymous enemy bodies (B7b)", () => {
   it("enemies have no position in the roster; they come as keyed bodies, sorted, stable, all alike", () => {
@@ -136,10 +113,10 @@ describe("anonymous enemy bodies (B7b)", () => {
     const s1 = snapshotFor(w, a, [], keys);
     const mySquad = w.players.get(a)!.squad;
     for (const p of s1.players) expect(p.move !== undefined).toBe(p.squad === mySquad);
-    expect(s1.bodies).toHaveLength(6); // 3 enemy duos, no phantoms yet
+    expect(s1.bodies).toHaveLength(3); // the enemy team
     expect(s1.bodies.every((b) => Object.keys(b).sort().join(",") === BODY_FIELDS)).toBe(true);
     expect(s1.bodies.every((b) => b.k >= BODY_KEY_BASE && b.squad !== mySquad)).toBe(true);
-    expect(new Set(s1.bodies.map((b) => b.k)).size).toBe(6);
+    expect(new Set(s1.bodies.map((b) => b.k)).size).toBe(3);
     expect(s1.bodies.map((b) => b.k)).toEqual([...s1.bodies.map((b) => b.k)].sort((x, y) => x - y));
     // positions are the real ones, under keys that stay put from tick to tick
     const cm = (v: number): number => Math.round(v * 100) / 100; // quantized to the cm on the wire
@@ -149,76 +126,7 @@ describe("anonymous enemy bodies (B7b)", () => {
     expect(snapshotFor(w, a, [], keys).bodies.map((b) => b.k).sort()).toEqual(s1.bodies.map((b) => b.k).sort());
   });
 
-  it("an enemy's phantom is one more body, its owner gets a new key, and nothing tells them apart", () => {
-    const w = new World(BLACKSITE, { match: true, seed: 4 });
-    const a = w.addPlayer("alice", 0);
-    const mate = w.addPlayer("mate", 0);
-    const b = w.addPlayer("bob", 1);
-    const keysA = new ViewState();
-    const keysMate = new ViewState();
-    let before: SnapshotMsg | null = null;
-    for (let i = 0; i < 90; i++) {
-      drive(w, b, 0, 1);
-      before = snapshotFor(w, a.id, w.drainEvents(), keysA);
-      snapshotFor(w, mate.id, [], keysMate);
-    }
-    expect(before!.bodies).toHaveLength(1);
-    const oldKey = before!.bodies[0]!.k;
-    drive(w, b, BTN_ABILITY.PHANTOM, 1);
-    expect(w.phantoms).toHaveLength(1);
-    const after = snapshotFor(w, a.id, w.drainEvents(), keysA);
-    expect(after.bodies).toHaveLength(2);
-    expect(after.bodies.some((x) => x.k === oldKey)).toBe(false); // both keys are new
-    expect(after.bodies.every((x) => Object.keys(x).sort().join(",") === BODY_FIELDS && x.squad === 1 && x.alive)).toBe(true);
-    expect(after.phantoms).toHaveLength(0); // an enemy's phantom never comes as a phantom
-    expect(new Set(after.bodies.map((x) => x.ch)).size).toBe(1); // B10c: it wears its owner's look
-    // bob's own squad (him) knows; alice's teammate doesn't either
-    expect(snapshotFor(w, b.id, [], new ViewState()).phantoms).toMatchObject([{ owner: b.id }]);
-    expect(snapshotFor(w, mate.id, [], keysMate).phantoms).toHaveLength(0);
-    // alice scans it: her mark points at the phantom's body key (so it can follow the body), not at its id
-    const ph = w.phantoms[0]!;
-    Object.assign(a.move, { x: ph.move.x + 3, y: ph.move.y, z: ph.move.z, vx: 0, vy: 0, vz: 0 });
-    a.abil.scanCharges = 1;
-    w.queueInput(a.id, { seq: a.lastSeq + 1, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: BTN_ABILITY.SCAN, slot: 0 });
-    w.queueInput(b.id, { seq: b.lastSeq + 1, moveX: 0, moveZ: 0, yaw: b.move.yaw, pitch: 0, buttons: 0, slot: 0 });
-    w.step();
-    const scanned = snapshotFor(w, a.id, w.drainEvents(), keysA);
-    const mark = scanned.events.find((e) => e.e === "scanMark" && e.kind === "phantom");
-    expect(mark).toBeDefined();
-    const body = scanned.bodies.find((x) => mark && mark.e === "scanMark" && x.k === mark.id);
-    expect(body && bodyPose(body).x).toBeCloseTo(ph.move.x, 1);
-    // while it replays, its sounds and fake tracers carry no owner, on any enemy's screen
-    for (let i = 0; i < 120; i++) {
-      drive(w, b, 0, 0);
-      const ev = snapshotFor(w, a.id, w.drainEvents(), keysA).events;
-      for (const e of ev) {
-        if (e.e === "sound") expect(e.owner).toBe(-1);
-        if (e.e === "shot") expect(e.shooter).toBe(-1);
-      }
-    }
-  });
-
-  it("B10c: every body, teammate and phantom carries its character's look; a phantom keeps its owner's", () => {
-    const w = new World(BLACKSITE, { match: true, seed: 5 });
-    const a = w.addPlayer("alice", 0, false, "wraith");
-    const b = w.addPlayer("bob", 1, false, "ghost");
-    w.addPlayer("cy", 2, false, "spectre");
-    for (let i = 0; i < 30; i++) drive(w, b, 0, 1);
-    drive(w, b, BTN_ABILITY.PHANTOM, 1);
-    const s = snapshotFor(w, a.id, w.drainEvents(), new ViewState());
-    expect(s.bodies.filter((x) => x.squad === 1).map((x) => chOf(x.ch))).toEqual(["ghost", "ghost"]);
-    expect(s.bodies.filter((x) => x.squad === 2).map((x) => chOf(x.ch))).toEqual(["spectre"]);
-    expect(chOf(s.players.find((p) => p.id === a.id)!.ch)).toBe("wraith");
-    expect(s.players.find((p) => p.id === b.id)!.ch).toBeUndefined(); // an enemy's look is on its body only
-    expect(chOf(snapshotFor(w, b.id, [], new ViewState()).phantoms[0]!.ch)).toBe("ghost");
-    // the phantom keeps the look it was made with
-    b.abil.character = "operative";
-    expect(snapshotFor(w, a.id, [], new ViewState()).bodies.filter((x) => x.squad === 1).map((x) => chOf(x.ch)).sort()).toEqual(["ghost", "operative"]);
-    expect(chOf(undefined)).toBe("operative");
-    expect(chOf(99)).toBe("operative");
-  });
-
-  it("events never tie an enemy id to a body; a scan mark on an enemy phantom points at its body key", () => {
+  it("events never tie an enemy id to a body", () => {
     const { w, a, events } = match(1800);
     const keys = new ViewState();
     const mySquad = w.players.get(a)!.squad;
@@ -232,14 +140,9 @@ describe("anonymous enemy bodies (B7b)", () => {
         if (e.e === "sound") expect(enemy(e.owner)).toBe(false);
         if (e.e === "shot") expect(enemy(e.shooter)).toBe(false);
         if (e.e === "hit") expect(enemy(e.shooter) || (e.kind === "player" && enemy(e.target))).toBe(false);
-        if (e.e === "ripple") expect(enemy(e.shooter) || e.phantom > 0).toBe(false);
-        if (e.e === "alarmPing") expect(enemy(e.id)).toBe(false);
-        if (e.e === "scanMark" && e.kind === "phantom" && w.phantoms.find((ph) => ph.id === e.id)?.squad !== mySquad) {
-          expect(snap.bodies.some((b) => b.k === e.id)).toBe(true);
-        }
       }
     }
-    expect(checked).toBeGreaterThan(300); // 50 s of bot match; bot timing moves it (B16e reload: 252 in 30 s)
+    expect(checked).toBeGreaterThan(150); // 50 s of a 3v3 bot match (R1: 256 events; 8 players made 300+)
     expect(events.length).toBeGreaterThan(0);
   });
 
@@ -247,54 +150,35 @@ describe("anonymous enemy bodies (B7b)", () => {
     const { w, a } = match(30);
     const view = new ViewState();
     const s1 = snapshotFor(w, a, [], view);
-    expect(s1.roster).toHaveLength(8);
+    expect(s1.roster).toHaveLength(6);
     expect(s1.match!.stats).toBeDefined(); // (empty until someone does something)
     expect(s1.players.every((p) => !("name" in p))).toBe(true);
     w.step();
     const s2 = snapshotFor(w, a, [], view);
     expect(s2.roster).toBeUndefined();
     expect(s2.match!.stats).toBeUndefined();
-    w.addPlayer("carol", 3);
+    w.addPlayer("carol", 1);
     w.match!.statsOf(a).shots++;
     const s3 = snapshotFor(w, a, [], view);
     expect(s3.roster!.map((r) => r.name)).toContain("carol");
     expect(s3.match!.stats!.find((x) => x.id === a)!.shots).toBe(1);
-    expect(snapshotFor(w, a, [], new ViewState()).roster).toHaveLength(9); // a new viewer gets it all
+    expect(snapshotFor(w, a, [], new ViewState()).roster).toHaveLength(7); // a new viewer gets it all
   });
 
-  it("eventFor: enemy ids become -1, mine and my squad's stay, kills keep theirs (table)", async () => {
+  it("eventFor: enemy ids become -1, mine and my team's stay, kills keep theirs (table)", async () => {
     const { eventFor } = await import("../src/index.js");
-    const view = new ViewState();
     const squadOf = (id: number): number => (id === 1 || id === 2 ? 0 : 1); // 1 = me, 2 = mate, 3 = enemy
-    const f = (e: SimEvent): SimEvent | null => eventFor(e, 1, squadOf, view);
+    const f = (e: SimEvent): SimEvent | null => eventFor(e, 1, squadOf);
     const at = { x: 1, y: 2, z: 3 };
-    expect(f({ e: "alarmPing", id: 3, squad: 1, ...at })).toMatchObject({ id: -1, squad: 1 });
-    expect(f({ e: "alarmPing", id: 1, squad: 0, ...at })).toMatchObject({ id: 1 });
     expect(f({ e: "sound", kind: "step", owner: 3, ...at, quiet: false, weapon: null })).toMatchObject({ owner: -1 });
     expect(f({ e: "sound", kind: "step", owner: 1, ...at, quiet: false, weapon: null })).toMatchObject({ owner: 1 });
     expect(f({ e: "hit", shooter: 3, target: 2, kind: "player", dmg: 10, head: false, kill: false, ...at, sx: 0, sz: 0 })).toMatchObject({ shooter: -1, target: 2 });
     expect(f({ e: "hit", shooter: 1, target: 3, kind: "player", dmg: 10, head: false, kill: false, ...at, sx: 0, sz: 0 })).toMatchObject({ shooter: 1, target: -1 });
-    expect(f({ e: "ripple", shooter: 3, phantom: 5000, ...at })).toMatchObject({ shooter: -1, phantom: -1 });
     expect(f({ e: "kill", killer: 3, victim: 2, weapon: null, head: false })).toMatchObject({ killer: 3, victim: 2 });
-    expect(f({ e: "scan", owner: 3, ...at })).toBeNull();
-    expect(f({ e: "scanMark", owner: 1, kind: "step", id: 3, ...at })).toMatchObject({ id: -1 });
+    expect(f({ e: "shot", shooter: 3, weapon: "carbine", o: [0, 0, 0], ends: [1, 1, 1] })).toMatchObject({ shooter: -1 });
+    expect(f({ e: "matchEnd", winner: 1, scores: [3, 10] })).toEqual({ e: "matchEnd", winner: 1, scores: [3, 10] });
   });
 
-  it("a core an enemy carries has no position for you; your squad's carrier's core does", () => {
-    const w = new World(BLACKSITE, { match: true, seed: 7 });
-    const a = w.addPlayer("alice", 0);
-    const b = w.addPlayer("bob", 1);
-    const c = w.match!.cores.find((k) => k.state !== "carried")!;
-    Object.assign(b.move, { x: c.x + 0.5, y: c.y, z: c.z, vx: 0, vy: 0, vz: 0, onGround: true });
-    Object.assign(b.lastGround, { x: c.x + 0.5, y: c.y, z: c.z });
-    for (let i = 0; i < 90 && !b.move.carrying; i++) drive(w, b, BTN_INTERACT);
-    expect(b.move.carrying).toBe(true);
-    const toA = snapshotFor(w, a.id, [], new ViewState()).match!.cores.find((k) => k.id === c.id)!;
-    const toB = snapshotFor(w, b.id, [], new ViewState()).match!.cores.find((k) => k.id === c.id)!;
-    expect(toA).toMatchObject({ state: "carried", carrier: b.id, x: 0, y: 0, z: 0 });
-    expect(toB.x).toBeCloseTo(b.move.x, 5);
-    expect(toB.z).toBeCloseTo(b.move.z, 5);
-  });
 });
 
 describe("untrusted client input (B7a)", () => {
@@ -318,21 +202,25 @@ describe("untrusted client input (B7a)", () => {
 });
 
 describe("roster (B7a: shared by the worker and the server)", () => {
-  it("fills every squad to 2 with [BOT]s, every personality in play, and names humans safely", async () => {
-    const { fillWithBots, addRosterBot, cleanName, SQUADS, SQUAD_SIZE } = await import("../src/index.js");
-    const w = new World(BLACKSITE, { match: true, seed: 1 });
+  it("fills both teams to 3 with [BOT]s (or to a size asked for), every personality in play, and names humans safely", async () => {
+    const { fillWithBots, addRosterBot, cleanName, TEAMS, TEAM_MAX } = await import("../src/index.js");
+    const w = new World(BLACKSITE, { match: true });
     w.addPlayer("me", 0);
     fillWithBots(w, "normal");
     const all = [...w.players.values()];
-    expect(all).toHaveLength(SQUADS * SQUAD_SIZE);
-    for (let s = 0; s < SQUADS; s++) expect(all.filter((p) => p.squad === s)).toHaveLength(SQUAD_SIZE);
+    expect([TEAMS, TEAM_MAX]).toEqual([2, 3]);
+    expect(all).toHaveLength(6);
+    for (let t = 0; t < TEAMS; t++) expect(all.filter((p) => p.squad === t)).toHaveLength(TEAM_MAX);
     const bots = all.filter((p) => p.isBot);
     expect(bots.every((b) => b.name.startsWith("[BOT] "))).toBe(true);
-    expect(new Set(bots.map((b) => b.name)).size).toBe(7);
+    expect(new Set(bots.map((b) => b.name)).size).toBe(5);
     expect(new Set(bots.map((b) => b.style)).size).toBe(5);
     // a bot that leaves frees its name for the next one
     w.removePlayer(bots[2]!.id);
     expect(addRosterBot(w, bots[2]!.squad, "normal").name).toBe(bots[2]!.name);
+    const small = new World(BLACKSITE, { match: true });
+    fillWithBots(small, "normal", 1); // 1v1
+    expect([...small.players.values()].map((p) => p.squad).sort()).toEqual([0, 1]);
     expect(cleanName("[BOT] Kestrel")).toBe("Kestrel");
     expect(cleanName("[ bot ]")).toBe("Operative");
     expect(cleanName("a\u0000b\nc" + "x".repeat(40))).toBe("abc" + "x".repeat(13));
@@ -366,7 +254,7 @@ describe("hearing range on the wire (B8b)", () => {
     const got = (viewer: number): number[] =>
       snapshotFor(w, viewer, events, new ViewState()).events.filter((e) => e.e === "sound").map((e) => events.findIndex((x) => x.e === "sound" && e.e === "sound" && x.x === e.x && x.kind === e.kind && x.quiet === e.quiet));
     expect(got(a.id)).toEqual([0, 2, 4]);
-    // dead: alice also hears around her living squadmate (her death screen spectates them)
+    // dead: alice also hears around her living teammate (her death screen spectates them)
     a.protectT = 0;
     w.damagePlayer(a, 1000, null, null, false);
     expect(a.alive).toBe(false);

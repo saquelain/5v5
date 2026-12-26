@@ -57,7 +57,6 @@ export interface InterpPose {
   yaw: number;
   pitch: number;
   crouched: boolean;
-  carrying: boolean;
   alive: boolean;
   /** B16i: mid-slide (switches at the sample's tick, like `crouched`). */
   sliding?: boolean;
@@ -140,7 +139,6 @@ export class InterpBuffer {
       yaw: lerpAngle(A.yaw, B.yaw, k),
       pitch: A.pitch + (B.pitch - A.pitch) * k,
       crouched: A.crouched,
-      carrying: A.carrying,
       alive: A.alive,
       ...(A.sliding ? { sliding: true } : {}),
     };

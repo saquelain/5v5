@@ -1,5 +1,4 @@
 import type { AABB } from "../math/aabb.js";
-import type { MapEventKind } from "../constants.js";
 
 export type Material = "floor" | "wall" | "concrete" | "metal" | "grate" | "accent" | "glass" | "hazard" | "crate" | "console";
 
@@ -64,26 +63,18 @@ export interface GameMap {
   /** Non-colliding decor (light strips, floor markings). */
   decor: MapBox[];
   zones: Zone[];
-  /** spawns[squad] = points for that squad. */
+  /** spawns[team] = that team's points (R1: team 0 the west side, team 1 the east). */
   spawns: MapPoint[][];
-  coreSites: MapPoint[];
-  terminals: MapPoint[];
-  /** B12 Core Surge: where its bonus core appears (the map's centre). None = the event can't run here. */
-  surgeSite?: MapPoint;
-  /** B12 Vent Purge: the zone name it fills (it hurts anyone inside). */
-  ventZone?: string;
-  /** B14a: the map events this map can run (default: every kind it has the parts for). */
-  eventKinds?: MapEventKind[];
   /** B14a: the client's look (palette, sky, sun). Default "facility": the Blacksite's night. */
   theme?: "facility" | "desert";
   lights: MapLight[];
-  /** Doorways that can be sealed (B6b Lockdown): a box filling the opening, solid only while sealed. */
-  doors: MapDoor[];
   bounds: AABB;
 }
 
-export interface MapDoor {
-  box: AABB;
-  /** Where it leads, for the HUD ("Medical Bay / Reactor"). */
-  name: string;
+/**
+ * R1 team deathmatch: both maps were built with a spawn pair in each corner (k = 0..3: NW, NE, SE, SW). Team 0 gets
+ * the two west corners, team 1 the two east ones, so the teams start on opposite sides with 4 points each.
+ */
+export function teamSpawns(corners: MapPoint[][]): MapPoint[][] {
+  return [[...corners[0]!, ...corners[3]!], [...corners[1]!, ...corners[2]!]];
 }

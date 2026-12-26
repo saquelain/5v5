@@ -1,25 +1,18 @@
-// B13a: account progression. Pure (no DOM): XP from a match, levels, character unlocks, and a save that survives junk.
-// XP: objectives weigh most (GDD §11). Levels unlock the characters: GHOST at 2, SPECTRE at 4, WRAITH at 6 (the user's
-// pick, 2026-12-23). Saved through `saveStore()`: the CrazyGames SDK data module when it's there (Phase 5 loads it),
-// else localStorage. Nothing here changes how a character plays: a locked one is only not pickable yet.
-import { CHARACTER_IDS, WEAPONS, type CharacterId, type WeaponId } from "@echo/shared";
+// B13a: account progression. Pure (no DOM): XP from a match, levels, and a save that survives junk.
+// R1 (GDD §0): XP from playing, winning and kills; no character unlocks (one character). Saved through `saveStore()`:
+// the CrazyGames SDK data module when it's there (Phase 5 loads it), else localStorage.
+import { WEAPONS, type WeaponId } from "@echo/shared";
 
 export const XP = {
   /** For playing a match to its end. */
   match: 100,
   win: 150,
   draw: 50,
-  extraction: 150,
-  pickup: 40,
-  stopped: 60,
   kill: 25,
   award: 50,
   /** Once, for finishing the training run. */
   training: 250,
 } as const;
-
-/** The level each character unlocks at (OPERATIVE is the standard kit, open from the start). */
-export const UNLOCK_LEVEL: Record<CharacterId, number> = { operative: 1, ghost: 2, spectre: 4, wraith: 6 };
 
 /** XP from `level` to the next one: 500, 750, 1000, … (a match is about 400–700, so level 6 is about 9 matches). */
 export function xpToNext(level: number): number {
@@ -40,17 +33,8 @@ export function levelOf(xp: number): LevelInfo {
   return { level, into: left, need: xpToNext(level) };
 }
 
-export function isUnlocked(level: number, c: CharacterId): boolean {
-  return level >= UNLOCK_LEVEL[c];
-}
-
-/** Characters that open between two levels (after > before), in unlock order. */
-export function unlocksBetween(before: number, after: number): CharacterId[] {
-  return CHARACTER_IDS.filter((c) => UNLOCK_LEVEL[c] > before && UNLOCK_LEVEL[c] <= after);
-}
-
 export interface MatchLine {
-  key: "match" | "win" | "draw" | "extraction" | "pickup" | "stopped" | "kill" | "award" | "training" | "mastery" | "challenge";
+  key: "match" | "win" | "draw" | "kill" | "award" | "training" | "mastery" | "challenge";
   label: string;
   count: number;
   xp: number;
@@ -58,24 +42,18 @@ export interface MatchLine {
 
 export interface MatchStats {
   kills: number;
-  pickups: number;
-  extractions: number;
-  stopped: number;
   /** Award cards you won. */
   awards: number;
   result: "win" | "draw" | "loss";
 }
 
-/** The XP lines of one match, objectives first; lines that gave nothing are left out. */
+/** The XP lines of one match; lines that gave nothing are left out. */
 export function matchXp(s: MatchStats): { lines: MatchLine[]; total: number } {
   const n = (v: number): number => Math.max(0, Math.floor(v || 0));
   const raw: [keyof typeof XP, string, number][] = [
     ["match", "MATCH PLAYED", 1],
-    ["win", "SQUAD WIN", s.result === "win" ? 1 : 0],
+    ["win", "TEAM WIN", s.result === "win" ? 1 : 0],
     ["draw", "DRAW", s.result === "draw" ? 1 : 0],
-    ["extraction", "CORES EXTRACTED", n(s.extractions)],
-    ["pickup", "CORES PICKED UP", n(s.pickups)],
-    ["stopped", "CARRIERS STOPPED", n(s.stopped)],
     ["award", "AWARDS", n(s.awards)],
     ["kill", "KILLS", n(s.kills)],
   ];
@@ -150,7 +128,6 @@ export interface Gain {
   gained: number;
   before: LevelInfo;
   after: LevelInfo;
-  unlocked: CharacterId[];
 }
 
 /** Adds XP (a match or the training bonus) and says what it opened. Returns the new save, unchanged input. */
@@ -159,7 +136,7 @@ export function addXp(p: Progress, xp: number, match?: { won: boolean }): { prog
   const gained = Math.max(0, Math.floor(xp));
   const progress: Progress = { ...p, xp: p.xp + gained, matches: p.matches + (match ? 1 : 0), wins: p.wins + (match?.won ? 1 : 0) };
   const after = levelOf(progress.xp);
-  return { progress, gain: { gained, before, after, unlocked: unlocksBetween(before.level, after.level) } };
+  return { progress, gain: { gained, before, after } };
 }
 
 /** What a save needs: the localStorage API (the CrazyGames SDK data module has the same one). */

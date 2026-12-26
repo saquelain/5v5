@@ -9,7 +9,7 @@ import { startServer } from "../src/server.js";
 import { FakeConn } from "./fake.js";
 
 function lobby(extra: { maxRooms?: number; holdMs?: number; dev?: boolean } = {}) {
-  const l = new Lobby({ bots: "easy", dev: extra.dev ?? false, seed: () => 7, ...extra });
+  const l = new Lobby({ bots: "easy", dev: extra.dev ?? false, ...extra });
   let now = 0;
   l.pump(now);
   const step = (n = 1): void => {
@@ -30,16 +30,16 @@ function lobby(extra: { maxRooms?: number; holdMs?: number; dev?: boolean } = {}
 }
 
 describe("rooms and matchmaking (B8c)", () => {
-  it("quick play fills one public match up to 8 people, then opens the next; it picks the fuller match", () => {
+  it("quick play fills one public match up to 6 people (3v3), then opens the next; it picks the fuller match", () => {
     const { l, join, step, wait, roomOf } = lobby({ holdMs: 2000 });
     const first = Array.from({ length: MAX_HUMANS }, (_, i) => join(`p${i}`));
     step(2);
     const code = roomOf(first[0]!)!;
     expect(code).toMatch(/^[A-HJKMNP-Z]{4}$/); // 4 letters, no I / L / O
     expect(first.every((c) => roomOf(c) === code && !c.last("welcome")!.private)).toBe(true);
-    const ninth = join("p8");
+    const extra = join("p8");
     step(2);
-    const code2 = roomOf(ninth)!;
+    const code2 = roomOf(extra)!;
     expect(code2).not.toBe(code);
     expect(l.rooms.size).toBe(2);
     expect(l.humans).toBe(MAX_HUMANS + 1);
@@ -47,9 +47,9 @@ describe("rooms and matchmaking (B8c)", () => {
     l.disconnect(first[0]!);
     step(2);
     expect(roomOf(join("p9"))).toBe(code2);
-    // 6 more leave the first room: after the hand-offs it has 1 person and 7 free seats, the newer room 2 people.
-    // Quick play fills the fuller match, not the oldest one.
-    for (const c of first.slice(1, 7)) l.disconnect(c);
+    // all but one more leave the first room: after the hand-offs it has 1 person and 5 free seats, the newer room
+    // 2 people. Quick play fills the fuller match, not the oldest one.
+    for (const c of first.slice(1, MAX_HUMANS - 1)) l.disconnect(c);
     wait(2100);
     expect(l.rooms.get(code)!.seatsFree).toBe(MAX_HUMANS - 1);
     expect(roomOf(join("p10"))).toBe(code2);

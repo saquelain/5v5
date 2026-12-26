@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  MATCH,
   BLACKSITE,
   BTN_COMBAT,
   BoxGrid,
@@ -11,7 +10,6 @@ import {
   aabb,
   newMoveState,
   stepMovement,
-  BOT_STYLE,
   BOT_STYLES,
   botThink,
   flatWalkable,
@@ -24,9 +22,6 @@ import {
   type BotBrain,
   type BotLevel,
   type BotStyle,
-  type BotStyleDef,
-  type ScanMark,
-  type BotView,
   type PlayerInput,
   type SimEvent,
   type SimPlayer,
@@ -35,10 +30,21 @@ import {
 
 const s = (sec: number): number => Math.round(sec * TICK_RATE);
 const grid = new BoxGrid(BLACKSITE.boxes);
-/** Every named place a bot must be able to reach: spawns, core sites, terminals (both floors). */
-const PLACES = [...BLACKSITE.spawns.flat(), ...BLACKSITE.coreSites, ...BLACKSITE.terminals];
-/** B16d: a terminal is a solid console: "reached" is the ring a carrier stands in (the brain's reach), else the node spacing. */
-const near = (p: { x: number; z: number }): number => (BLACKSITE.terminals.includes(p as never) ? MATCH.terminalRadius - 0.8 : 1.2);
+/** R1: landmarks on both floors (where the old cores and terminals were): a bot must be able to reach each. */
+const LANDMARKS = [
+  { x: 0, y: 0, z: -17, name: "Checkpoint" },
+  { x: 25.5, y: 0, z: 0, name: "Server Room" },
+  { x: 0, y: 0, z: 28, name: "Laboratory" },
+  { x: -22, y: 0, z: 0, name: "Medical Bay" },
+  { x: -6, y: 0, z: -33, name: "North Tunnel" },
+  { x: -10.5, y: 4.5, z: 0, name: "West Catwalk" },
+  { x: -6, y: 4.5, z: -26, name: "Observation Deck" },
+  { x: 6.5, y: 0, z: 0, name: "Reactor Floor" },
+  { x: 33, y: 0, z: 6, name: "East Tunnel" },
+];
+/** Every place a bot must be able to reach: spawns and landmarks (both floors). */
+const PLACES = [...BLACKSITE.spawns.flat(), ...LANDMARKS];
+const near = (): number => 1.2;
 
 function place(p: SimPlayer, x: number, y: number, z: number, yaw = 0): void {
   Object.assign(p.move, { x, y, z, yaw, vx: 0, vy: 0, vz: 0, onGround: true, crouched: false });
@@ -70,7 +76,7 @@ describe("nav graph (B5a)", () => {
     for (const p of PLACES) {
       const n = nearestNode(g, p.x, p.y, p.z);
       expect(n).toBeGreaterThanOrEqual(0);
-      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z)).toBeLessThan(near(p));
+      expect(Math.hypot(g.x[n]! - p.x, g.z[n]! - p.z)).toBeLessThan(near());
       expect(Math.abs(g.y[n]! - p.y)).toBeLessThan(0.5);
     }
     for (const a of PLACES) {
@@ -122,24 +128,24 @@ describe("nav graph on a made-up map", () => {
 });
 
 describe("bot movement uses the real movement code", () => {
-  it("walks from its spawn to every core site and terminal, upstairs included", () => {
+  it("walks from its spawn to every landmark, upstairs included", () => {
     const world = new World(BLACKSITE);
     const bot = world.addBot("Walker", 0);
     const b = world.brains.get(bot.id)!;
     const sp = BLACKSITE.spawns[0]![0]!;
-    for (const goal of [...BLACKSITE.coreSites, ...BLACKSITE.terminals]) {
+    for (const goal of LANDMARKS) {
       place(bot, sp.x, sp.y, sp.z, sp.yaw ?? 0);
       Object.assign(b, newBrain()); // a fresh head for each trip
       // "you were shot from there": the bot goes to look
       b.alertAt = world.tick;
       [b.alertX, b.alertY, b.alertZ] = [goal.x, goal.y, goal.z];
       let best = Infinity;
-      for (let i = 0; i < s(45) && best > near(goal); i++) {
+      for (let i = 0; i < s(45) && best > near(); i++) {
         world.step();
         world.drainEvents();
         if (Math.abs(bot.move.y - goal.y) < 0.4) best = Math.min(best, Math.hypot(bot.move.x - goal.x, bot.move.z - goal.z));
       }
-      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(near(goal)); // nodes are 1 m apart
+      expect(best, `reached ${goal.name}`).toBeLessThanOrEqual(near()); // nodes are 1 m apart
     }
   });
 });
@@ -198,7 +204,7 @@ describe("bot hearing (SoundEvents only, no wallhack)", () => {
     const real: SoundEvent = { e: "sound", kind: "shot", owner: 99, x: 10, y: 0, z: 20, quiet: false, weapon: "carbine" };
     for (let t = 0; t < 100; t++) {
       const b = newBrain("hard");
-      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], marks: [], squadOf: () => 0, match: null });
+      botThink(bot, b, { map: BLACKSITE, grid: world.grid, nav: world.nav, tick: t, bodies: [], sounds: [real], squadOf: () => 0, match: null });
       expect(b.state).toBe("investigate");
     }
   });
@@ -269,8 +275,8 @@ describe("bot retreat", () => {
 describe("bot skirmish", () => {
   function skirmish(seconds: number, level: BotLevel = "normal"): { world: World; events: SimEvent[]; travel: Map<number, number> } {
     const world = new World(BLACKSITE);
-    const names = ["A", "B", "C", "D", "E", "F", "G", "H"];
-    for (let q = 0; q < 4; q++) for (let k = 0; k < 2; k++) world.addBot(names[q * 2 + k]!, q, level);
+    const names = ["A", "B", "C", "D", "E", "F"];
+    for (let t = 0; t < 2; t++) for (let k = 0; k < 3; k++) world.addBot(names[t * 3 + k]!, t, level); // R1: 3v3
     const events: SimEvent[] = [];
     const travel = new Map<number, number>();
     const last = new Map<number, [number, number]>();
@@ -286,7 +292,7 @@ describe("bot skirmish", () => {
     return { world, events, travel };
   }
 
-  it("bots are tagged [BOT], fight across the map, never get stuck, use their kit, and are deterministic", () => {
+  it("bots are tagged [BOT], fight across the map, never get stuck, take cover, and are deterministic", () => {
     const { world, events, travel } = skirmish(120);
     const kills = events.filter((e) => e.e === "kill");
     for (const p of world.players.values()) {
@@ -298,14 +304,10 @@ describe("bot skirmish", () => {
       expect(travel.get(p.id)).toBeGreaterThan(100); // moving around, not wedged in a corner
     }
     expect(kills.length).toBeGreaterThanOrEqual(15);
-    // B5b: all five personalities play, and between them they use cover, Phantom and Scan Pulse
+    // B5b: all five personalities play, and between them they use cover
     const brains = [...world.brains.values()];
     expect(new Set(brains.map((b) => b.style)).size).toBe(5);
-    const used = (k: "covers" | "phantoms" | "scans") => brains.reduce((n, b) => n + b.stats[k], 0);
-    expect(used("covers")).toBeGreaterThan(0);
-    expect(used("phantoms")).toBeGreaterThan(0);
-    expect(used("scans")).toBeGreaterThan(0);
-    expect(events.some((e) => e.e === "scan")).toBe(true);
+    expect(brains.reduce((n, b) => n + b.stats.covers, 0)).toBeGreaterThan(0);
     const squad = new Map([...world.players.values()].map((p) => [p.id, p.squad]));
     for (const k of kills) if (k.e === "kill") expect(squad.get(k.killer)).not.toBe(squad.get(k.victim));
     const again = skirmish(120);
@@ -357,7 +359,7 @@ describe("bot personalities and cover (B5b)", () => {
   it("each bot gets a personality; [BOT] names keep the tag", () => {
     const world = new World(BLACKSITE);
     const styles = new Set<string>();
-    for (let i = 0; i < 8; i++) styles.add(world.addBot(`N${i}`, i % 4).style!);
+    for (let i = 0; i < 8; i++) styles.add(world.addBot(`N${i}`, i % 2).style!);
     expect([...styles].sort()).toEqual([...BOT_STYLES].sort());
   });
 
@@ -398,77 +400,3 @@ describe("bot personalities and cover (B5b)", () => {
   });
 });
 
-/** Run `fn` with one personality number pinned (tests the mechanism, not the dice roll). */
-function withStyle<K extends keyof BotStyleDef>(style: BotStyle, key: K, value: BotStyleDef[K], fn: () => void): void {
-  const old = BOT_STYLE[style][key];
-  BOT_STYLE[style][key] = value;
-  try {
-    fn();
-  } finally {
-    BOT_STYLE[style][key] = old;
-  }
-}
-
-describe("bots use Phantom and Scan Pulse (B5b)", () => {
-  it("the fake retreat: a hurt bot drops a phantom as it runs", () => withStyle("defensive", "fakeRetreat", 1, () => {
-    const { world, bot, me, b } = yardFight("defensive");
-    place(bot, -18, 0, -6, Math.PI); // first build up 6 s of history somewhere quiet
-    for (let i = 0; i < s(6.5); i++) world.step();
-    place(me, -18, 0, -28);
-    place(bot, -18, 0, -16, 0);
-    b.yaw = Number.NaN; // the brain's own view follows the teleport
-    bot.hp = 30;
-    for (let i = 0; i < s(1); i++) world.step();
-    expect(b.stats.retreats).toBe(1);
-    expect(b.stats.phantoms).toBe(1);
-    expect(world.phantoms.filter((ph) => ph.owner === bot.id).length).toBe(1);
-    expect(bot.abil.phantomCharges).toBe(1);
-  }));
-
-  it("no fake retreat when the personality says no", () => withStyle("defensive", "fakeRetreat", 0, () => {
-    const { world, bot, me, b } = yardFight("defensive");
-    place(me, -18, 0, -28);
-    place(bot, -18, 0, -16, 0);
-    bot.hp = 30;
-    for (let i = 0; i < s(1); i++) world.step();
-    expect(b.stats.retreats).toBe(1);
-    expect(world.phantoms.length).toBe(0);
-  }));
-
-  it("scan marks: phantoms become known fakes, real steps are chased", () => {
-    const world = new World(BLACKSITE);
-    const bot = world.addBot("Ear", 1, "easy", "patient");
-    place(bot, 20, 0, 20, 0);
-    const view = (tick: number, sounds: SoundEvent[], marks: ScanMark[]): BotView => ({ map: BLACKSITE, grid: world.grid, nav: world.nav, tick, bodies: [], sounds, marks, squadOf: () => 0, match: null });
-    const b = newBrain("easy", "patient");
-    botThink(bot, b, view(0, [], [
-      { e: "scanMark", owner: bot.id, kind: "phantom", id: 77, x: 12, y: 0, z: 20 },
-      { e: "scanMark", owner: 999, kind: "phantom", id: 78, x: 12, y: 0, z: 20 }, // someone else's scan: not ours to know
-    ]));
-    expect(b.fakes.has(77)).toBe(true);
-    expect(b.fakes.has(78)).toBe(false);
-    expect(b.state).toBe("roam");
-    botThink(bot, b, view(41, [], [{ e: "scanMark", owner: bot.id, kind: "step", id: 5, x: 14, y: 0, z: 26 }]));
-    expect(b.state).toBe("investigate");
-    expect([b.goalX, b.goalZ]).toEqual([14, 26]);
-  });
-
-  it("a bot scans once on its way to a gunshot", () => withStyle("patient", "scan", 1, () => {
-    const world = new World(BLACKSITE);
-    const shooter = world.addPlayer("gun", 0);
-    const bot = world.addBot("Ear", 1, "easy", "patient");
-    place(shooter, -6, 0, -14); // Security Checkpoint
-    place(bot, -6, 0, 5, 0); // reactor floor, 19 m south, walls between
-    expect(sees(world, bot, shooter)).toBe(false);
-    world.step();
-    world.queueInput(shooter.id, { seq: 1, moveX: 0, moveZ: 0, yaw: Math.PI, pitch: 0, buttons: BTN_COMBAT.FIRE, slot: 0 });
-    const b = world.brains.get(bot.id)!;
-    let scans = 0;
-    for (let i = 0; i < s(9); i++) {
-      world.step();
-      for (const e of world.drainEvents()) if (e.e === "scan" && e.owner === bot.id) scans++;
-    }
-    expect(scans).toBe(1);
-    expect(b.stats.scans).toBe(1);
-  }));
-});

@@ -1,8 +1,6 @@
 // B16d models smoke: the user's models load and replace the box placeholders. On the range all five guns are
-// models and each one you switch to is drawn; in a Blacksite match the three terminal consoles, the cores on the
-// floor and all twelve lockdown doors use their models, and a sealed door shows; a terminal console is solid
-// (walking into its screen stops you); on DEAD CITY the consoles are models too; with the terminal file blocked
-// the game still runs on its boxes. Needs `npm run build` and a preview on :4173. Runs on Low.
+// models and each one you switch to is drawn; a match loads only your loadout's guns (R1: the core, terminal and
+// door models went with their systems); with the rifle file blocked the game still runs on its box gun. Needs `npm run build` and a preview on :4173. Runs on Low.
 // Usage: node scripts/smoke-models.cjs [shot]
 const { chromium } = require("playwright");
 (async () => {
@@ -47,7 +45,7 @@ const { chromium } = require("playwright");
   const range = await models();
   if (shot) await page.screenshot({ path: `${shot}-range.png` });
 
-  // ---- a Blacksite match: consoles, cores, doors
+  // ---- a match: only the loadout's guns are fetched
   await page.goto("http://localhost:4173/?quality=low&bots=easy");
   await ready();
   await enter();
@@ -55,60 +53,35 @@ const { chromium } = require("playwright");
     window.__echo.devHoldBots(true);
     window.__echo.devShield();
   });
-  await page.waitForFunction(() => { const m = window.__echo.models(); return m.terminals === 3 && m.doors === 12 && m.cores > 0 && m.realGuns.length === 2; }, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => window.__echo.models().realGuns.length === 2, null, { timeout: 30000 }).catch(() => {});
   const match = await models();
-  await page.evaluate(() => window.__echo.devEvent("lockdown"));
-  await page.waitForFunction(() => window.__echo.match().doorsShown > 0, null, { timeout: 25000 }).catch(() => {});
-  const sealed = await page.evaluate(() => window.__echo.match().doorsShown);
 
-  // the Reactor Floor console (x 5.40..6.63, faces +X): walk into its screen from 2 m out for 1.5 s
-  await page.evaluate(() => window.__echo.devTeleport(8.6, 0, 0));
-  await page.waitForTimeout(500);
-  await page.evaluate(() => window.__echo.setLook(Math.PI / 2, 0));
-  await page.keyboard.down("KeyW");
-  await page.waitForTimeout(1500);
-  await page.keyboard.up("KeyW");
-  const atConsole = await page.evaluate(() => window.__echo.state());
-  if (shot) await page.screenshot({ path: `${shot}-console.png` });
-
-  // ---- DEAD CITY: its consoles are models too
-  await page.goto("http://localhost:4173/?quality=low&bots=easy&map=deadcity");
-  await ready();
-  await enter();
-  await page.waitForFunction(() => window.__echo.models().terminals === 3, null, { timeout: 30000 }).catch(() => {});
-  const city = await models();
-
-  // ---- the terminal file blocked: boxes stay, the game runs
+  // ---- the rifle file blocked: the box gun stays, the game runs
   await page.close();
   page = await ctx.newPage();
   const netErrors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => m.type() === "error" && (/Failed to load resource/.test(m.text()) ? netErrors.push(m.text()) : errors.push(m.text())));
-  await page.route("**/models/terminal.glb", (r) => r.abort());
+  await page.route("**/models/rifle.glb", (r) => r.abort());
   await page.goto("http://localhost:4173/?quality=low&bots=easy");
   await ready();
   await enter();
-  await page.waitForFunction(() => window.__echo.models().failed.includes("terminal"), null, { timeout: 30000 }).catch(() => {});
+  await page.waitForFunction(() => window.__echo.models().failed.includes("rifle"), null, { timeout: 30000 }).catch(() => {});
   await page.waitForTimeout(1500);
   const blocked = await models();
   const blockedPlaying = await page.evaluate(() => window.__echo.playing && window.__echo.state().alive !== false);
 
   const checks = {
-    allFilesLoad: ["rifle", "rifle-case", "rifle-magazine", "pistol", "pistol-case", "pistol-magazine", "terminal", "datacore", "blastdoor"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
+    allFilesLoad: ["rifle", "rifle-case", "rifle-magazine", "pistol", "pistol-case", "pistol-magazine"].every((n) => match.loaded.includes(n)) && match.failed.length === 0,
+    noOldModels: !["terminal", "datacore", "blastdoor", "ghost", "spectre", "wraith"].some((n) => match.requested.includes(n)),
     // B16f: a match with the carbine and the Sidewinder never fetches the other three guns
     onlyLoadoutGuns: ["smg", "shotgun", "sniper"].every((n) => !match.requested.includes(n)) && first.realGuns.length === 2,
     fiveGunModels: range.realGuns.length === 5 && ["smg", "smg-case", "smg-magazine", "shotgun", "shotgun-shell", "sniper", "sniper-case", "sniper-magazine"].every((n) => range.loaded.includes(n)),
     switchesDrawModels: new Set(held).size === 5 && held.every((h) => range.realGuns.includes(h)),
-    consolesAreModels: match.terminals === 3,
-    coresAreModels: match.cores > 0 && match.cores === match.coresShown,
-    doorsAreModels: match.doors === 12,
-    lockdownShows: sealed > 0,
-    consoleIsSolid: atConsole.x > 6.63 + 0.2 && atConsole.x < 7.6,
-    deadCityConsoles: city.terminals === 3 && city.failed.length === 0,
-    blockedFileKeepsBoxes: blocked.failed.includes("terminal") && blocked.terminals === 0 && blocked.doors === 12 && blockedPlaying,
+    blockedFileKeepsBoxes: blocked.failed.includes("rifle") && !blocked.realGuns.includes("carbine") && blockedPlaying,
     noErrors: errors.length === 0,
   };
-  console.log(JSON.stringify({ range, held, match, sealed, atConsole: { x: atConsole.x, z: atConsole.z }, city: { terminals: city.terminals, failed: city.failed }, blocked: { failed: blocked.failed, terminals: blocked.terminals, doors: blocked.doors, playing: blockedPlaying }, netErrors: netErrors.length, errors: errors.slice(0, 5) }, null, 1));
+  console.log(JSON.stringify({ range, held, match, blocked: { failed: blocked.failed, realGuns: blocked.realGuns, playing: blockedPlaying }, netErrors: netErrors.length, errors: errors.slice(0, 5) }, null, 1));
   const failed = Object.entries(checks).filter(([, v]) => !v).map(([k]) => k);
   console.log(failed.length ? `FAIL ${failed.join(", ")}` : `PASS ${Object.keys(checks).length}/${Object.keys(checks).length}`);
   await b.close();

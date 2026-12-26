@@ -9,36 +9,33 @@ export interface ScoreRow extends MatchStats {
   deaths: number;
 }
 
-/** The match score: sorts the Tab scoreboard and picks the MVP. Weights in constants.ts (SCORE). */
+/** The match score: sorts the Tab scoreboard and picks the MVP. R1: kills are the only thing that scores. */
 export function playerScore(r: ScoreRow): number {
-  return r.kills * SCORE.kill + r.pickups * SCORE.pickup + r.extractions * SCORE.extraction + r.stopped * SCORE.stopped + r.ghosts * SCORE.ghost;
+  return r.kills * SCORE.kill;
 }
 
-export type AwardKey = "mvp" | "sharpshooter" | "ghost" | "courier" | "closer" | "spoilsport";
+/** R1: the best player, the best aim (15+ shots), and the most headshot kills. */
+export type AwardKey = "mvp" | "sharpshooter" | "headhunter";
 
 export interface Award {
   key: AwardKey;
-  /** Who won it, or -1 when nobody qualified (nobody extracted, nobody fired 15 shots, ...). */
+  /** Who won it, or -1 when nobody qualified (nobody killed, nobody fired 15 shots, ...). */
   id: number;
   /** The number it was won on: score, accuracy 0..1, or a count. */
   value: number;
 }
 
-/** In GDD §3 order. */
-export const AWARD_KEYS: readonly AwardKey[] = ["mvp", "sharpshooter", "ghost", "courier", "closer", "spoilsport"];
+export const AWARD_KEYS: readonly AwardKey[] = ["mvp", "sharpshooter", "headhunter"];
 
 /**
- * Match-end awards (GDD §3): the best player for each, or nobody if no one scored at all on it.
+ * Match-end awards: the best player for each, or nobody if no one scored at all on it.
  * Ties go to the higher match score, then fewer deaths, then the lower id (so every client agrees).
  */
 export function matchAwards(rows: readonly ScoreRow[]): Award[] {
   const value: Record<AwardKey, (r: ScoreRow) => number> = {
     mvp: playerScore,
     sharpshooter: (r) => (r.shots >= AWARDS.minShots ? r.hits / r.shots : 0),
-    ghost: (r) => r.ghosts,
-    courier: (r) => r.pickups,
-    closer: (r) => r.extractions,
-    spoilsport: (r) => r.stopped,
+    headhunter: (r) => r.heads,
   };
   return AWARD_KEYS.map((key) => {
     let best: ScoreRow | null = null;

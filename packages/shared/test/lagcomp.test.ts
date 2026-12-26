@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   BLACKSITE,
-  BTN_ABILITY,
   BTN_COMBAT,
   LAGCOMP,
   TICK_RATE,
@@ -117,27 +116,6 @@ describe("lag compensation (B8a)", () => {
     const ev = step(0, { buttons: FIRE, yaw: 0, view: alive });
     expect(hits(ev, b.id)).toBe(0);
     expect(hits(ev, c.id)).toBe(1);
-  });
-
-  it("a phantom is rippled where the shooter saw it, and not before it appeared on their screen", () => {
-    const { w, b, step } = setup();
-    for (let i = 0; i < 6.5 * TICK_RATE; i++) step(); // b stands at (-18,-18) long enough to fill the history
-    for (let i = 0; i < 12; i++) step(1); // then sidesteps ~2 m: the 6 s old replay starts where b stood
-    expect(b.move.x).toBeGreaterThan(AX + 1.5);
-    const before = w.tick;
-    // Q: the phantom spawns at the end of this tick
-    let sb = 10_000;
-    w.queueInput(b.id, { seq: ++sb, moveX: 0, moveZ: 0, yaw: 0, pitch: 0, buttons: BTN_ABILITY.PHANTOM, slot: 0 });
-    step();
-    expect(w.phantoms).toHaveLength(1);
-    const ph = w.phantoms[0]!;
-    expect(Math.hypot(ph.move.x - AX, ph.move.z + 18)).toBeLessThan(0.2);
-    for (let i = 0; i < 3; i++) step();
-    const ripples = (ev: SimEvent[]): number => ev.filter((e) => e.e === "ripple").length;
-    // on a screen still at `before` the phantom isn't there yet: the bullet passes clean through
-    expect(ripples(step(0, { buttons: FIRE, yaw: 0, view: before }))).toBe(0);
-    for (let i = 0; i < 12; i++) step();
-    expect(ripples(step(0, { buttons: FIRE, yaw: 0, view: w.tick - 1 }))).toBe(1);
   });
 
   it("the input's view tick survives sanitizing only as a finite, non-negative number", () => {

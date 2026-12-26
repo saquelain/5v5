@@ -397,16 +397,16 @@ const path = require("node:path");
     console.log(JSON.stringify(result, null, 1));
     // named checks: a failing run says which (B8b)
     const checks = {
-      connected: netA.status === "open" && netB.status === "open" && netA.kind === "socket" && rosterA.length === 8 && rosterB.length === 8,
+      connected: netA.status === "open" && netB.status === "open" && netA.kind === "socket" && rosterA.length === 6 && rosterB.length === 6,
       named: humansSeenByA.join() === "Alice,Bob" && humansSeenByB.join() === "Alice,Bob" && botsTagged && overlayOnline,
       walk: walked > 3 && maxCorr < (LAG ? 0.25 : 0.05) && seenGap < 1.0,
       ping: netA2.pongs >= 2 && netA2.pingShown !== "" && (LAG ? netA2.ping > simLag && netA2.ping < simLag + 450 : netA2.ping < 400),
       smooth: netB2.interpMs === 100 && seen.length >= 12 && mid.length >= 5 && jerky <= (LAG ? 2 : 1) && heldPct < (LAG ? 15 : 5),
       staticHit: !!hit && bAfter.damageTaken > 0 && bAfter.me.hp < bHp0,
       strafeHit: strafeShot.hitsShown >= 2 && strafeShot.bobDamage > 0 && strafeShot.taps <= 6 && (!LAG || strafeShot.leadMedianM > 0.5),
-      privacy: leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length >= 6,
+      privacy: leaksA === 0 && leaksB === 0 && aliceAnon && bodyFieldsSame && cB.bodies.length === 3, // R1: 3v3, Alice on the other team
       size: netEnd.bytesIn / netEnd.messagesIn < 750,
-      leave: afterLeave.length === 8 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) && health.humans === 1 && health.away === 0,
+      leave: afterLeave.length === 6 && afterLeave.filter((p) => p.squad === bobSquad).every((p) => p.name.startsWith("[BOT]")) && health.humans === 1 && health.away === 0,
       noErrors: errors.length === 0,
       dropResume: reconnect.afterDrop.id === bobId && reconnect.afterDrop.resumes >= 1 && reconnect.afterDrop.status === "open" && reconnect.afterDrop.backInMs < 8000,
       seenAsBob: !!reconnect.bobOnA && reconnect.bobOnA.name === "Bob" && !reconnect.bobOnA.isBot,

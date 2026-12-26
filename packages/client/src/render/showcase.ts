@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import type { CharacterId } from "@echo/shared";
 import { bodyClips, loadModel, readyModel, type ModelName } from "./models";
 import { lookFor, type Look } from "./operatorAnim";
 
@@ -8,7 +7,7 @@ import { lookFor, type Look } from "./operatorAnim";
  * B10b: your operator on the menu (GDD §6), turning slowly beside the panel. It stands in the viewmodel's scene
  * (its own studio lights and reflection map, drawn over the world), so the drifting backdrop camera can never
  * put a wall through it or leave it in the dark. The blue outfit: yours (the user's pick: your squad wears blue).
- * B10c: the character picked on the menu, in its own pack (its file loads when picked; the last one stays till then).
+ * R1: one character, the operative, in your team's outfit.
  */
 export class Showcase {
   private readonly group = new THREE.Group();
@@ -67,9 +66,9 @@ export class Showcase {
     this.group.add(op);
   }
 
-  /** `on`: the menu is up; `picked`: the character picked. Wide screens only: on a narrow one the panel needs the room. */
-  update(dt: number, on: boolean, picked: CharacterId = "operative"): void {
-    const want = lookFor(picked, 0, 0);
+  /** `on`: the menu is up; `team`: the outfit to wear. Wide screens only: on a narrow one the panel needs the room. */
+  update(dt: number, on: boolean, team = 0): void {
+    const want = lookFor(team);
     if (on && this.look !== want) this.build(want);
     this.shown = on && this.mixer !== null && this.camera.aspect >= 1.2;
     this.group.visible = this.shown;

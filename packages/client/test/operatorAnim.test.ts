@@ -53,14 +53,17 @@ describe("operator clips from motion (B10b)", () => {
   });
 });
 
-describe("what a body wears (B10c)", () => {
-  it("GHOST, SPECTRE and WRAITH wear their own pack on either side; the operative blue with you, tan against", () => {
-    for (const c of ["ghost", "spectre", "wraith"] as const) {
-      expect(lookFor(c, 0, 0)).toBe(c);
-      expect(lookFor(c, 2, 0)).toBe(c);
-    }
-    expect(lookFor("operative", 1, 1)).toBe("operator-blue");
-    expect(lookFor("operative", 3, 1)).toBe("operator-tan");
-    expect(lookFor(undefined, 2, 1)).toBe("operator-tan"); // an old server sends no character
+describe("what a body wears (R1)", () => {
+  it("team 0 wears blue and team 1 tan, whichever team you are on", () => {
+    expect(lookFor(0)).toBe("operator-blue");
+    expect(lookFor(1)).toBe("operator-tan");
+  });
+});
+
+describe("a sliding body (B16i)", () => {
+  it("plays RifleSlide at any speed, over crouch and jump; a dead body still plays Death", () => {
+    expect(go(8, 0, { sliding: true })).toEqual({ clip: "RifleSlide", rate: 1 });
+    expect(go(1, 0, { sliding: true, crouched: true, up: 3 }).clip).toBe("RifleSlide");
+    expect(go(8, 0, { sliding: true, alive: false }).clip).toBe("Death");
   });
 });

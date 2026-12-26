@@ -1,4 +1,3 @@
-import type { CharacterId } from "@echo/shared";
 import type { GunClip, GunPack } from "./gunpacks";
 
 /*
@@ -7,11 +6,9 @@ import type { GunClip, GunPack } from "./gunpacks";
   it. Lengths and delays come from the pack's README (the same facts are in each clip's extras).
 */
 
-/** Your arms: your character's (the operative wears blue: you are always in your own squad). */
-export type ArmsFile = "arms-operator-blue" | "arms-ghost" | "arms-spectre" | "arms-wraith";
-export function armsFile(c: CharacterId): ArmsFile {
-  return c === "ghost" ? "arms-ghost" : c === "spectre" ? "arms-spectre" : c === "wraith" ? "arms-wraith" : "arms-operator-blue";
-}
+/** Your arms: the operative's blue sleeves (R1: one character; the tan team's arms are blue too, for now). */
+export type ArmsFile = "arms-operator-blue";
+export const ARMS_FILE: ArmsFile = "arms-operator-blue";
 
 /** One animation file per gun type, by the gun pack's folder. */
 export type AnimFile = "anim-ar" | "anim-smg" | "anim-sniper" | "anim-shotgun" | "anim-pistol";

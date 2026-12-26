@@ -4,13 +4,9 @@ import { freshProgress, loadProgress, PROGRESS_KEY, saveProgress, type SaveStore
 
 const tally = (o: Partial<MatchTally> = {}): MatchTally => ({
   kills: 0,
-  pickups: 0,
-  extractions: 0,
-  stopped: 0,
   awards: 0,
   result: "loss",
   heads: 0,
-  ghosts: 0,
   weaponKills: {},
   weaponHeads: {},
   ...o,
@@ -72,18 +68,18 @@ describe("daily challenges (B13b)", () => {
 
   it("progress adds up across matches; each pays its XP once, on the match that finishes it", () => {
     const day = "2026-12-23";
-    const p = { ...freshProgress(), daily: { day, ids: ["kills", "extract", "matches"], prog: [0, 0, 0], done: [false, false, false] } };
-    const m1 = applyMatch(p, tally({ kills: 6, extractions: 2 }), day);
+    const p = { ...freshProgress(), daily: { day, ids: ["kills", "heads", "matches"], prog: [0, 0, 0], done: [false, false, false] } };
+    const m1 = applyMatch(p, tally({ kills: 6, heads: 3 }), day);
     expect(m1.report.daily.map((c) => [c.prog, c.done, c.justDone])).toEqual([
       [6, false, false],
-      [2, true, true],
+      [3, true, true],
       [1, false, false],
     ]);
-    expect(m1.report.lines.filter((l) => l.key === "challenge").map((l) => l.xp)).toEqual([250]);
-    const m2 = applyMatch(m1.progress, tally({ kills: 7, extractions: 3 }), day);
+    expect(m1.report.lines.filter((l) => l.key === "challenge").map((l) => l.xp)).toEqual([200]);
+    const m2 = applyMatch(m1.progress, tally({ kills: 7, heads: 4 }), day);
     expect(m2.report.daily.map((c) => [c.prog, c.done, c.justDone])).toEqual([
       [10, true, true],
-      [2, true, false],
+      [3, true, false],
       [2, false, false],
     ]);
     expect(m2.report.lines.filter((l) => l.key === "challenge").map((l) => l.label)).toEqual(["CHALLENGE: GET 10 KILLS"]);
@@ -94,8 +90,8 @@ describe("daily challenges (B13b)", () => {
 
   it("a weapon challenge counts only that weapon's kills", () => {
     const day = "2026-12-23";
-    const p = { ...freshProgress(), daily: { day, ids: ["k_longline", "win", "ghosts"], prog: [0, 0, 0], done: [false, false, false] } };
-    const r = applyMatch(p, tally({ kills: 9, weaponKills: { carbine: 6, longline: 3 }, result: "win", ghosts: 1 }), day);
+    const p = { ...freshProgress(), daily: { day, ids: ["k_longline", "win", "heads"], prog: [0, 0, 0], done: [false, false, false] } };
+    const r = applyMatch(p, tally({ kills: 9, weaponKills: { carbine: 6, longline: 3 }, result: "win", heads: 1 }), day);
     expect(r.report.daily.map((c) => c.prog)).toEqual([3, 1, 1]);
     expect(r.report.daily.map((c) => c.done)).toEqual([false, true, false]);
   });

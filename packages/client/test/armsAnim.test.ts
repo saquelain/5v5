@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { SCOPE_UP, animFile, armLoop, hipTwin, armReload, armShot, armsFile, gunStarts, shellSteps, shotSpeed, stepsSpeed, MIN_ARM_SPEED, type ArmClip } from "../src/render/armsAnim";
+import { SCOPE_UP, animFile, armLoop, hipTwin, armReload, armShot, ARMS_FILE, gunStarts, shellSteps, shotSpeed, stepsSpeed, MIN_ARM_SPEED, type ArmClip } from "../src/render/armsAnim";
 
 // the README's lengths for the shotgun's shell moves and the AR's reloads
 const LEN: Partial<Record<ArmClip, number>> = { ReloadStart: 0.35, LoadShell: 0.46, ReloadStartOpen: 0.35, LoadShellOpen: 0.46, PumpClose: 0.66, Reload: 1.68, ReloadEmpty: 2.38 };
 const len = (c: ArmClip): number => LEN[c] ?? 0;
 
 describe("B16h first-person arms", () => {
-  it("you wear your character's arms; the operative wears blue (your own squad)", () => {
-    expect(armsFile("operative")).toBe("arms-operator-blue");
-    expect(armsFile("ghost")).toBe("arms-ghost");
-    expect(armsFile("spectre")).toBe("arms-spectre");
-    expect(armsFile("wraith")).toBe("arms-wraith");
+  it("you wear the operative's blue arms", () => {
+    expect(ARMS_FILE).toBe("arms-operator-blue");
   });
 
   it("each gun pack has its animation file", () => {

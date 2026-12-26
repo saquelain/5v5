@@ -1,4 +1,4 @@
-// B9b: the training's HUD: the current step on the left (step n of 6, what to do, a tick when it's done) and the
+// B9b: the training's HUD: the current step on the left (step n of 3, what to do, a tick when it's done) and the
 // finish card. Built once; each update touches only what changed (LESSONS 45).
 import { STEPS, type Tutorial } from "../game/tutorial";
 import type { Action } from "../input/input";

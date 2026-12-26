@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { WEAPONS, reloadTime, type CharacterId, type GunState, type WeaponId } from "@echo/shared";
+import { WEAPONS, reloadTime, type GunState, type WeaponId } from "@echo/shared";
 import { loadModel, readyModel } from "./models";
 import { Arms } from "./arms";
-import { animFile, armDry, armLoop, armReload, armShot, armsFile, gunStarts, hipTwin, shellSteps, shotSpeed, stepsSpeed, type ArmClip, type ArmsFile } from "./armsAnim";
+import { animFile, armDry, armLoop, armReload, armShot, ARMS_FILE, gunStarts, hipTwin, shellSteps, shotSpeed, stepsSpeed, type ArmClip, type ArmsFile } from "./armsAnim";
 import {
   GUN_PACKS, HIDDEN_PARTS, MAG_DROP_AT, clipCues, clipSpeed, droppedTrack, fireClip, fireSpeed, reloadClip, reloadSpeed, shellClips,
   type GunClip, type GunPack,
@@ -259,8 +259,6 @@ export class Viewmodel {
   /** B16i: sliding last frame, and the eased amount (the gun alone dips and rolls by it). */
   private wasSliding = false;
   private slideK = 0;
-  /** B16h: your character (whose arms you wear), set each frame by main. */
-  character: CharacterId = "operative";
   private arms: Arms | null = null;
   private armsOf: ArmsFile | null = null;
   /** The gun the arms hold now. */
@@ -433,14 +431,14 @@ export class Viewmodel {
     rig.playing = null;
   }
 
-  /** B16h: fetch a character's arms ahead of play (the menu: loading them on the first frames of play stalls). */
-  needArms(c: CharacterId): void {
-    void loadModel(armsFile(c));
+  /** B16h: fetch the arms ahead of play (the menu: loading them on the first frames of play stalls). */
+  needArms(): void {
+    void loadModel(ARMS_FILE);
   }
 
-  /** B16h: your arms (your character's) once their file is in; a new character swaps them. */
+  /** B16h: your arms once their file is in. */
   private ensureArms(): void {
-    const file = armsFile(this.character);
+    const file = ARMS_FILE;
     if (this.armsOf === file) return;
     const src = readyModel(file);
     if (!src) {

@@ -1,7 +1,7 @@
 // B16i slide smoke: on the range, sprint and press C: you slide ~8 m in 1.2 s, low, the view tilts, your arms play
 // "Slide", and the gun can't fire (the magazine doesn't move while you hold the trigger). Right after it ends, C
-// again doesn't slide (cooldown). Later a slide cut short by a jump ends early. Your phantom (Q) then replays your
-// path, and its body plays "RifleSlide" where you slid. Needs `npm run build` and a preview on :4173. Runs on Low.
+// again doesn't slide (cooldown). Later a slide cut short by a jump ends early. (R1: the phantom part went with the
+// Phantom; which body clip a slide plays is in packages/client/test/operatorAnim.test.ts.) Needs `npm run build` and a preview on :4173. Runs on Low.
 const { chromium } = require("playwright");
 
 (async () => {
@@ -14,7 +14,7 @@ const { chromium } = require("playwright");
   await page.waitForFunction(() => window.__echo && window.__echo.ready, null, { timeout: 60000 });
   await page.click(".overlay", { position: { x: 1100, y: 400 } });
   await page.waitForFunction(() => window.__echo.playing && !!window.__echo.state(), null, { timeout: 25000 });
-  // wait for the arms (they play the moves) and the body files (the phantom's clips)
+  // wait for the arms (they play the moves)
   await page.waitForFunction(() => window.__echo.guns().arms.armed !== null, null, { timeout: 60000 }).catch(() => {});
   // every frame: the slide, the pose, the magazine, the view's roll, the arms' move, the bodies' clips
   await page.evaluate(() => {
@@ -76,12 +76,6 @@ const { chromium } = require("playwright");
   const two = await frames(f1, await mark());
   const log2 = (await page.evaluate(() => window.__echo.slides())).slice(log1.length);
 
-  // ---- 3: the phantom replays the last 6 s: the jump-cut slide among them
-  const f2 = await mark();
-  await page.keyboard.press("KeyQ");
-  await page.waitForTimeout(6500);
-  const three = await frames(f2, await mark());
-
   // what happened
   const runs = (fr) => {
     const out = [];
@@ -122,8 +116,6 @@ const { chromium } = require("playwright");
     slides2: r2.length,
     log2,
     jumped: two.some((f) => f.vy > 1),
-    phantomSlid: three.some((f) => f.bodies.includes("RifleSlide")),
-    phantomClips: [...new Set(three.flatMap((f) => f.bodies))],
     fps: +(one.length / ((one[one.length - 1].t - one[0].t) / 1000)).toFixed(1),
   };
   const checks = {
@@ -136,7 +128,6 @@ const { chromium } = require("playwright");
     tilts: info.rollMax > 0.03 && info.rollAfter < 0.01,
     armsSlide: info.armSlides[1] - info.armSlides[0] === 1 && info.armMoves.includes("Slide"),
     jumpCancels: info.slides2 === 1 && log2.length === 1 && log2[0].cut && log2[0].ticks < 30 && info.jumped,
-    phantomSlides: info.phantomSlid,
     noErrors: errors.length === 0,
   };
   console.log(JSON.stringify({ info, errors: errors.slice(0, 3) }, null, 1));

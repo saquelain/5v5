@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
-import { MAP_EVENT, ServerDecoder, TICK_DT, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
+import { ServerDecoder, TICK_DT, encode, type ClientMsg, type ServerMsg } from "@echo/shared";
 import { MAX_HUMANS, Room, type Conn } from "../src/room.js";
 import { startServer } from "../src/server.js";
 import { FakeConn } from "./fake.js";
 
 function room(dev = false): { r: Room; join: (name: string, extra?: Partial<Extract<ClientMsg, { t: "join" }>>) => FakeConn; step: (n?: number) => void } {
-  const r = new Room({ bots: "normal", dev, seed: () => 7 });
+  const r = new Room({ bots: "normal", dev });
   let now = 0;
   r.pump(now);
   return {
@@ -25,35 +25,6 @@ function room(dev = false): { r: Room; join: (name: string, extra?: Partial<Extr
     },
   };
 }
-
-describe("characters (B10a)", () => {
-  it("join and enter carry the pick, char changes it from the next life, junk is the standard kit, and a new match keeps it", () => {
-    const { r, join, step } = room(true);
-    const a = join("alice", { character: "ghost" });
-    const w = join("wendy", { watch: true });
-    step(2);
-    const me = (c: ReturnType<typeof join>) => r.world!.players.get(c.last("welcome")!.id)!;
-    expect(me(a).abil.character).toBe("ghost");
-    r.message(w, { t: "enter", character: "spectre" });
-    step();
-    expect(me(w).abil.character).toBe("spectre");
-    me(a).protectT = 0;
-    r.message(a, { t: "char", character: "wraith" });
-    step();
-    expect(me(a).abil.character).toBe("ghost"); // mid-life: from the next one
-    r.message(a, { t: "dev", cmd: "die" });
-    step(30 * 6);
-    expect(me(a).abil.character).toBe("wraith");
-    r.message(w, { t: "char", character: "root" as never });
-    step();
-    expect(me(w).pick).toBe("operative");
-    r.message(a, { t: "dev", cmd: "endMatch" });
-    step(3);
-    r.message(a, { t: "join", name: "alice" }); // Play again
-    step(2);
-    expect(me(a).abil.character).toBe("wraith");
-  });
-});
 
 describe("loadout (B11a)", () => {
   it("join and enter carry the primary, loadout changes it from the next life, junk is the carbine, a new match keeps it", () => {
@@ -93,13 +64,13 @@ describe("watch from the menu, then enter (B9a)", () => {
     expect(welcome).toMatchObject({ id: 0, watching: true });
     expect(welcome.token).toBeUndefined();
     const players = [...r.world!.players.values()];
-    expect(players).toHaveLength(8);
+    expect(players).toHaveLength(6);
     expect(players.every((p) => p.isBot)).toBe(true); // all [BOT]: the menu reader isn't in the match
     expect(r.humans).toBe(0);
     expect(r.seatsFree).toBe(MAX_HUMANS);
     const snap = w.last("snapshot")!;
     expect(snap.players.every((p) => !p.own && !p.move)).toBe(true); // nobody's private part, no positions
-    expect(snap.bodies).toHaveLength(8); // every operative as an anonymous body (the menu backdrop)
+    expect(snap.bodies).toHaveLength(6); // every operative as an anonymous body (the menu backdrop)
   });
 
   it("enter takes a bot's seat in the same match; the bot count drops by one", () => {
@@ -115,7 +86,7 @@ describe("watch from the menu, then enter (B9a)", () => {
     expect(typeof welcome.token).toBe("string");
     expect(r.world!.tick).toBeGreaterThan(tick); // the same match, not a new one
     const players = [...r.world!.players.values()];
-    expect(players).toHaveLength(8);
+    expect(players).toHaveLength(6);
     expect(players.filter((p) => !p.isBot).map((p) => p.name)).toEqual(["wendy"]);
     expect(w.last("snapshot")!.players.find((p) => p.id === welcome.id)!.own).toBeDefined();
     r.message(w, { t: "enter" }); // a second enter changes nothing
@@ -154,13 +125,16 @@ describe("watch from the menu, then enter (B9a)", () => {
 });
 
 describe("online room (B7a)", () => {
-  it("the first human starts an 8-player match; humans take bots' places, spread over squads", () => {
+  it("the first human starts a 3v3 team deathmatch; humans take bots' places, one per team", () => {
     const { r, join, step } = room();
     const a = join("alice");
     const b = join("bob");
     step(2);
     const players = [...r.world!.players.values()];
-    expect(players).toHaveLength(8);
+    expect(MAX_HUMANS).toBe(6);
+    expect(players).toHaveLength(6);
+    expect(players.map((p) => p.squad).sort()).toEqual([0, 0, 0, 1, 1, 1]);
+    expect(r.world!.match!.target).toBe(50);
     expect(players.filter((p) => !p.isBot).map((p) => p.name)).toEqual(["alice", "bob"]);
     const wa = a.last("welcome")!;
     const wb = b.last("welcome")!;
@@ -209,12 +183,7 @@ describe("online room (B7a)", () => {
     const id = b.last("welcome")!.id;
     const p = w.players.get(id)!;
     p.protectT = 600; // bots must not decide this test: an idle operative is shot sooner or later (LESSONS 58)
-    // bob carries a core when the connection drops: it falls at once (an idle carrier would stall the match)
-    const core = w.match!.cores.find((c) => c.state === "site")!;
-    Object.assign(core, { state: "carried", carrier: id });
-    p.move.carrying = true;
     r.disconnect(b);
-    expect(core.state).toBe("dropped");
     expect(r.away).toBe(1);
     // mid-air when it dropped: an idle operative still falls (it gets an empty input every tick)
     p.move.y += 2;
@@ -235,7 +204,7 @@ describe("online room (B7a)", () => {
     expect(p.isBot).toBe(true);
     expect(p.name.startsWith("[BOT] ")).toBe(true);
     expect(p.kills).toBe(0);
-    expect(w.players.size).toBe(8);
+    expect(w.players.size).toBe(6);
     // the others' roster (the slow lane) says so: the same id is now a [BOT]
     const roster = a.got.filter((m) => m.t === "snapshot" && m.roster).at(-1);
     expect(roster?.t === "snapshot" && roster.roster!.find((e) => e.id === id)).toMatchObject({ isBot: true });
@@ -269,7 +238,7 @@ describe("online room (B7a)", () => {
     expect(r.away).toBe(0);
     step(1);
     const snap = back.last("snapshot")!;
-    expect(snap.roster?.length).toBe(8); // a fresh view: everything is sent again
+    expect(snap.roster?.length).toBe(6); // a fresh view: everything is sent again
     // the new client numbers its inputs from 1 again, and they move the operative
     const x0 = r.world!.players.get(id)!.move.x;
     for (let i = 1; i <= 15; i++) {
@@ -292,7 +261,7 @@ describe("online room (B7a)", () => {
     expect(r.world!.players.get(next!.t === "welcome" ? next!.id : 0)?.name).toBe("bob");
   });
 
-  it("held seats count toward the 8 (a returning player always fits); a joiner replaces a dead bot first, never a carrier if it can help it (B8b)", () => {
+  it("held seats count toward the 6 (a returning player always fits); a joiner replaces a dead bot first (B8b)", () => {
     const { r, join, step } = room();
     const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(`p${i}`));
     step(2);
@@ -307,36 +276,31 @@ describe("online room (B7a)", () => {
     s.join("alice");
     s.step(2);
     const w = s.r.world!;
-    // bob will go to squad 1: one of its bots is dead, the other carries a core
-    const [b1, b2] = [...w.players.values()].filter((p) => p.isBot && p.squad === 1);
-    const core = w.match!.cores.find((c) => c.state === "site")!;
-    Object.assign(core, { state: "carried", carrier: b1!.id });
-    b1!.move.carrying = true;
+    // bob will go to team 1 (alice is on team 0): one of its bots is dead
+    const [b1, b2, b3] = [...w.players.values()].filter((p) => p.isBot && p.squad === 1);
+    b2!.protectT = 0;
     w.damagePlayer(b2!, 1000, null, null, false);
     s.join("bob");
     expect(w.players.has(b2!.id)).toBe(false); // the dead one made room
-    expect(w.players.has(b1!.id)).toBe(true);
-    expect(core.state).toBe("carried");
+    expect(w.players.has(b1!.id) && w.players.has(b3!.id)).toBe(true);
   });
 
-  it("test hooks and forced events work only on a dev server", () => {
+  it("test hooks work only on a dev server", () => {
     const pub = room(false);
-    const a = pub.join("alice", { event: "lockdown" });
+    const a = pub.join("alice");
     pub.step();
     pub.r.message(a, { t: "dev", cmd: "endMatch" });
     pub.step(2);
     expect(pub.r.world!.match!.over).toBe(false);
-    expect(pub.r.world!.match!.event.startAt).toBe(MAP_EVENT.at); // the normal 3:00 event, not forced to ~25 s in
     const dev = room(true);
-    const d = dev.join("dev", { event: "lockdown" });
+    const d = dev.join("dev");
     dev.step();
-    expect(dev.r.world!.match!.event.kind).toBe("lockdown");
     dev.r.message(d, { t: "dev", cmd: "endMatch" });
     dev.step(2);
     expect(dev.r.world!.match!.over).toBe(true);
   });
 
-  it("Play again restarts only after the match is over, for everyone, in the same squads", () => {
+  it("Play again restarts only after the match is over, for everyone, in the same teams", () => {
     const { r, join, step } = room(true);
     const a = join("alice");
     const b = join("bob");
@@ -354,7 +318,7 @@ describe("online room (B7a)", () => {
     expect(a.got.filter((m) => m.t === "welcome")).toHaveLength(2);
     expect(squadOf(a)).toBe(sa);
     expect(squadOf(b)).toBe(sb);
-    expect(r.world!.players.size).toBe(8);
+    expect(r.world!.players.size).toBe(6);
   });
 
   it("answers a ping with a pong carrying the same t0, in the same stream as the snapshots (B7c)", () => {
@@ -421,14 +385,14 @@ describe("online room (B7a)", () => {
     expect(Math.abs(p.move.x - x0)).toBeGreaterThan(1);
   });
 
-  it("refuses a 9th connection, names can't pose as bots, and a slow client skips snapshots", () => {
+  it("refuses a 7th connection, names can't pose as bots, and a slow client skips snapshots", () => {
     const { r, join, step } = room();
     const conns = Array.from({ length: MAX_HUMANS }, (_, i) => join(i === 0 ? "[BOT] Kestrel" : `p${i}`));
-    const ninth = join("late");
-    expect(ninth.closed?.code).toBe(4001);
+    const seventh = join("late");
+    expect(seventh.closed?.code).toBe(4001);
     step();
     const humans = [...r.world!.players.values()].filter((p) => !p.isBot);
-    expect(humans).toHaveLength(8);
+    expect(humans).toHaveLength(6);
     expect(humans[0]!.name).toBe("Kestrel");
     const slow = conns[1]!;
     slow.buffered = 10 * 1024 * 1024;

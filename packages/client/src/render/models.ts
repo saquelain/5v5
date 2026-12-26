@@ -15,14 +15,12 @@ const GUN_FILES = [
 ] as const;
 /** B10b: the user's operator pack, friends blue and enemies tan, and a light copy of the rifle for their hands. */
 export const OPERATOR_FILES = ["operator-blue", "operator-tan", "rifle-3p"] as const;
-/** B10c: the user's character packs (same skeleton and clips as the operator); each loads once a body wears it. */
-export const CHARACTER_FILES = ["ghost", "spectre", "wraith"] as const;
-/** B16h: the user's first-person arms (yours: your character's) and one animation file per gun type. */
-export const ARMS_FILES = ["arms-operator-blue", "arms-ghost", "arms-spectre", "arms-wraith"] as const;
+/** B16h: the user's first-person arms (R1: only the operative's, blue) and one animation file per gun type. */
+export const ARMS_FILES = ["arms-operator-blue"] as const;
 export const ARM_ANIM_FILES = ["anim-ar", "anim-smg", "anim-sniper", "anim-shotgun", "anim-pistol"] as const;
 /** B14b: the user's DEAD CITY props (loaded only on that map). */
 export const PROP_FILES = ["prop-stall", "prop-counter-long", "prop-kiosk", "prop-wagon", "prop-handcart", "prop-crates-tall", "prop-crates-plaza", "prop-crate", "prop-barrels", "prop-well", "prop-palm", "prop-watertank", "prop-sandbags"] as const;
-export type ModelName = (typeof PROP_FILES)[number] | (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | (typeof CHARACTER_FILES)[number] | (typeof ARMS_FILES)[number] | (typeof ARM_ANIM_FILES)[number] | "datacore" | "terminal" | "blastdoor";
+export type ModelName = (typeof PROP_FILES)[number] | (typeof GUN_FILES)[number] | (typeof OPERATOR_FILES)[number] | (typeof ARMS_FILES)[number] | (typeof ARM_ANIM_FILES)[number];
 
 /**
  * B16e: models drawn with their real PBR metal: the viewmodel scene has a reflection map (Viewmodel.setEnvironment),

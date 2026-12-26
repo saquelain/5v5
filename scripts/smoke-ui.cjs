@@ -88,15 +88,15 @@ const { chromium } = require("playwright");
 
   const moved = (a, c) => Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z);
   const checks = {
-    // B9a: watching = no seat, an all-[BOT] match drawn behind the menu; the click takes a seat in squad 0, alive
-    menuWatch: watch.myId === 0 && watch.watching && watch.humans === 0 && watch.players === 8 && watch.drawn >= 6,
-    enterSeat: seated.myId > 0 && !seated.watching && seated.humans === 1 && seated.players === 8 && !!seated.me?.alive,
+    // B9a: watching = no seat, an all-[BOT] match drawn behind the menu; the click takes a seat in team 0 (blue), alive
+    menuWatch: watch.myId === 0 && watch.watching && watch.humans === 0 && watch.players === 6 && watch.drawn >= 5,
+    enterSeat: seated.myId > 0 && !seated.watching && seated.humans === 1 && seated.players === 6 && !!seated.me?.alive,
     menuCamera: menu.on && menu.hudHidden && moved(menu.cam, menu2.cam) > 5 && menu2.shot === 1,
     playerCamera: !played.on && !played.hudHidden && camGap < 0.3,
     ammoKick: tick.mag < 25 && tick.kicked && parseFloat(tick.fill) < 100,
     healthChip: !!hit && hit.chipTarget === hit.fill && hit.chipShown > hit.fill + 1 && Math.abs(drained.chip - drained.fill) <= 1,
     deathOnce: death.shown && death.same && death.rs !== "",
-    results: results.shown && results.cards >= 1 && results.rows === 8,
+    results: results.shown && results.cards >= 1 && results.rows === 6,
     noErrors: errors.length === 0,
   };
   console.log(JSON.stringify({ watch, seated: { myId: seated.myId, humans: seated.humans, players: seated.players, alive: seated.me?.alive }, menu, menu2: { shot: menu2.shot }, played: { on: played.on, hudHidden: played.hudHidden, camGap: +camGap.toFixed(2) }, tick, hit, drained, death, results, errors }, null, 2));

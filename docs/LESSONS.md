@@ -135,6 +135,7 @@ Source: `MJ-Digital-Services/mj-digital-docs` (CLAUDE.md, TESTING.md, KNOWN_ISSU
 76. **Test how a state is left, not only how it is held.** The aimed and hip sniper bolts both looked right; the bug was a quick-scope, where the aim drops during the aimed clip. Smoke the exits (let go mid-action) too, and read what happened from a counter: short clips fall between frames.
 77. **Guard against a loop by its exact condition, not a time window.** B14c's reload guard refused a second reload within 8 s, and a real second rotation (Play again soon after a reload) was blocked. The loop is "the first welcome after a reload still names another map": guard that.
 78. **With two states, a rotation test must check after every step.** Two rotations end where they began, so "a private room keeps its map" passed with private rooms rotating too, until the test checked after each match.
+79. **Mutate each filter in a rule, not just its outcome, and give every filter a decoy to ignore.** R1: "respawn farthest from the nearest enemy" passed every test with teammates counted as enemies, because no test put a teammate near the right answer. A rule with a "who counts" clause needs a test with someone who mustn't count.
 
 ## C. Git rule agreed for this repo
 - **Agreed 2026-12-19** (the user said "Start B1 now" to the proposed rule): at the end of each batch, Claude lists the git commands in chat, then commits and pushes to its own `claude/…` work branch. Anything touching `main`, a PR merge or a deploy needs an explicit yes every time.

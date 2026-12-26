@@ -37,7 +37,6 @@ export function rankOf(points: number): RankInfo {
 /** What a match gives the career, counted by the client: kill events with you as the killer, and your score row. */
 export interface MatchTally extends MatchStats {
   heads: number;
-  ghosts: number;
   /** Kills and headshot kills per weapon. */
   weaponKills: Partial<Record<WeaponId, number>>;
   weaponHeads: Partial<Record<WeaponId, number>>;
@@ -65,13 +64,9 @@ const weaponKill = (w: WeaponId): ChallengeDef => ({
 
 /** The pool. Each can be done in one or two matches (low requirements: Roblox's quest guide). */
 export const CHALLENGES: readonly ChallengeDef[] = [
-  { id: "extract", text: "Extract 2 cores", target: 2, xp: 250, stat: (t) => t.extractions },
-  { id: "pickup", text: "Pick up 3 cores", target: 3, xp: 200, stat: (t) => t.pickups },
-  { id: "stopped", text: "Stop 2 core carriers", target: 2, xp: 250, stat: (t) => t.stopped },
   { id: "win", text: "Win a match", target: 1, xp: 250, stat: (t) => (t.result === "win" ? 1 : 0) },
   { id: "kills", text: "Get 10 kills", target: 10, xp: 200, stat: (t) => t.kills },
   { id: "heads", text: "Get 3 headshot kills", target: 3, xp: 200, stat: (t) => t.heads },
-  { id: "ghosts", text: "Fool 2 enemies with a Phantom", target: 2, xp: 250, stat: (t) => t.ghosts },
   { id: "matches", text: "Play 3 matches", target: 3, xp: 150, stat: () => 1 },
   weaponKill("carbine"),
   weaponKill("wasp"),

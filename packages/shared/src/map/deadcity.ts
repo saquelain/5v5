@@ -1,6 +1,6 @@
 import { aabb } from "../math/aabb.js";
-import { placeConsoles } from "./consoles.js";
-import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, MapProp, Material, PropModel, Zone } from "./types.js";
+import { teamSpawns } from "./types.js";
+import type { GameMap, MapBox, MapLight, MapPoint, MapProp, Material, PropModel, Zone } from "./types.js";
 
 /*
   DEAD CITY — greybox (B14a). An original, abandoned, sun-baked desert town (the user's pick, 2026-12-23).
@@ -34,11 +34,9 @@ type Opening = [u0: number, u1: number, v0: number, v1: number];
 const boxes: MapBox[] = [];
 const decor: MapBox[] = [];
 const zones: Zone[] = [];
-const spawns: MapPoint[][] = [];
-const coreSites: MapPoint[] = [];
-const terminals: MapPoint[] = [];
+/** Two spawn points per corner, corners in order (k = 0..3); `teamSpawns` below groups them by team. */
+const corners: MapPoint[][] = [];
 const lights: MapLight[] = [];
-const doors: MapDoor[] = [];
 
 /** B14b `look`: render only: the prop this box is drawn as, or the prop that already shows this decor box. */
 type Look = { prop?: MapProp; partOf?: PropModel };
@@ -130,12 +128,6 @@ function rstairs(k: number, along: "x" | "z", from: number, to: number, w0: numb
   }
 }
 
-/** A sealable door filling an opening (north frame), the wall's thickness. */
-function door(k: number, x0: number, z0: number, x1: number, z1: number, name: string): void {
-  const [ax, az] = rot(k, x0, z0);
-  const [bx, bz] = rot(k, x1, z1);
-  doors.push({ box: aabb(Math.min(ax, bx), 0, Math.min(az, bz), Math.max(ax, bx), DOOR_H, Math.max(az, bz)), name });
-}
 
 const BUILDINGS = ["Covered Bazaar", "Old Hotel", "Bathhouse", "Water Works"];
 const COURTS = ["Caravan Yard", "Palm Court", "Well Court", "Kiln Yard"];
@@ -154,8 +146,6 @@ box(R, -1, -R, OUTER, 0, R, "floor");
 // ---------------------------------------------------------------- per-quarter geometry
 for (let k = 0; k < 4; k++) {
   const B = BUILDINGS[k]!;
-  const left = COURTS[k]!; // the courtyard at north-frame x < -13
-  const right = COURTS[(k + 1) % 4]!; // the courtyard at north-frame x > +13
 
   // ---- the building: x -13..13, z -32..-16 (front faces the ring at z = -16)
   const H = ROOF + PARAPET;
@@ -179,10 +169,6 @@ for (let k = 0; k < 4; k++) {
   rstairs(k, "x", 12, 2, -31.8, -29, 0, ROOF); // 10 steps of 0.4 m, rising toward -x (open roof at the top)
   rbox(k, 9, ROOF, -32, 9.15, ROOF + 0.9, -28.85, "metal"); // railing round the hatch on the roof
   rbox(k, 2, ROOF, -29, 9, ROOF + 0.9, -28.85, "metal");
-  door(k, -9, -16 - WALL_T / 2, -6, -16 + WALL_T / 2, `${B} / Market Ring`);
-  door(k, 3, -16 - WALL_T / 2, 6, -16 + WALL_T / 2, `${B} / Market Ring`);
-  door(k, -13 - WALL_T / 2, -25, -13 + WALL_T / 2, -22, `${B} / ${left}`);
-  door(k, 13 - WALL_T / 2, -29, 13 + WALL_T / 2, -26, `${B} / ${right}`);
   // the outside stair in the right courtyard, up to the roof
   rstairs(k, "x", 24, 13, -21, -18, 0, ROOF); // 11 steps of 0.36 m; the top one sits against the wall
   // roof cover: a stair hut and a water tank
@@ -217,7 +203,7 @@ for (let k = 0; k < 4; k++) {
   // (2.4 m, mirrored on the courtyard's diagonal) screen the spawn from the gate, the doors and the alleys
   rbox(k, -24, 0, -30, -21, 2.4, -28.5, "crate", boxes, prop("prop-wagon")); // the wagon
   rbox(k, -30, 0, -24, -28.5, 2.4, -21, "crate", boxes, prop("prop-crates-tall")); // the crate stack
-  spawns.push([rpoint(k, -30, 0, -28.5, undefined, (-3 * Math.PI) / 4), rpoint(k, -28.5, 0, -30, undefined, (-3 * Math.PI) / 4)]);
+  corners.push([rpoint(k, -30, 0, -28.5, undefined, (-3 * Math.PI) / 4), rpoint(k, -28.5, 0, -30, undefined, (-3 * Math.PI) / 4)]);
   zones.push(rzone(k, COURTS[k]!, -OUTER, -OUTER, -13, -13, -1, WALL_TOP + 1));
 
   // ---- the Market Ring in front of the building: stalls (low cover) under awnings
@@ -306,38 +292,13 @@ zones.unshift({ name: "Cisterns", minX: -R, maxX: R, minZ: -R, maxZ: R, minY: CI
 zones.push({ name: "Clock Plaza", minX: -R, maxX: R, minZ: -R, maxZ: R, minY: CIS_TOP, maxY: WALL_TOP + 1 });
 zones.push({ name: "Market Ring", minX: -16, maxX: 16, minZ: -16, maxZ: 16, minY: -1, maxY: WALL_TOP + 1 });
 
-// ---------------------------------------------------------------- objectives
-// B14a, measured with 8 bots over 12 seeds: a core on the Hotel roof (100 m from a spawn) and a terminal on the open
-// plaza made 10 extractions in 6 matches (the Blacksite makes 34); this set makes 36 in 12, none at 0, and each
-// corner squad has 4 objectives on its two sides.
-coreSites.push(
-  { x: 0, y: 0, z: -24, name: "Covered Bazaar" },
-  rpoint(1, 6, 0, -35, "East Alley"),
-  rpoint(2, 9, 0, -25.5, "Bathhouse"),
-  rpoint(3, -5, 0, -20, "Water Works"),
-  { x: -6, y: CIS, z: 2, name: "Cisterns" },
-  { x: 6, y: 0, z: -35, name: "North Alley" },
-);
-for (const c of coreSites) delete c.yaw;
-terminals.push(rpoint(1, 0, 0, -24, "Old Hotel"), rpoint(3, 6, ROOF, -22, "Water Works Roof"), rpoint(2, 5, 0, -35, "South Alley"));
-for (const t of terminals) delete t.yaw;
-
-placeConsoles(boxes, terminals); // B16d: solid terminal consoles (after every other box, so they see the walls)
-
 export const DEAD_CITY: GameMap = {
   name: "DEAD CITY",
   boxes,
   decor,
   zones,
-  spawns,
-  coreSites,
-  terminals,
-  surgeSite: { x: -6.5, y: 0, z: 0, name: "Clock Plaza West" },
-  ventZone: "Cisterns",
-  // daylight: no Power Failure here
-  eventKinds: ["lockdown", "alarm", "surge", "vent"],
+  spawns: teamSpawns(corners),
   theme: "desert",
   lights,
-  doors,
   bounds: aabb(-OUTER, CIS - 1, -OUTER, OUTER, WALL_TOP + 1, OUTER),
 };

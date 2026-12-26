@@ -1,5 +1,5 @@
-// B9b training smoke: a first visit offers TRAINING; the run plays all six steps by doing them (move and sprint,
-// shoot a dummy, move quietly, Phantom, Scan Pulse, a core taken to the terminal); the finish card shows and
+// B9b training smoke: a first visit offers TRAINING; the run plays all three steps by doing them (move and sprint,
+// shoot a dummy, move quietly; R1 dropped Phantom, Scan Pulse and the core); the finish card shows and
 // the browser remembers it; PLAY A MATCH goes back to a match; a second run checks SKIP STEP and LEAVE TRAINING.
 // Needs `npm run build` and a preview on :4173 (cd packages/client && npx vite preview --port 4173). Runs on Low.
 // Usage: node scripts/smoke-tutorial.cjs [shot]
@@ -62,26 +62,6 @@ const { chromium } = require("playwright");
   await page.keyboard.up("KeyS");
   await page.keyboard.up("KeyZ");
 
-  // 4 Phantom, 5 Scan Pulse
-  await waitStep("phantom", 5000);
-  await page.keyboard.press("KeyQ");
-  passed.phantom = await waitOk(6000);
-  await waitStep("scan", 5000);
-  await page.keyboard.press("KeyF");
-  passed.scan = await waitOk(6000);
-
-  // 6 a core to the terminal (teleports, as smoke.cjs: walking there headless takes minutes)
-  await waitStep("core", 5000);
-  const core = (await page.evaluate(() => window.__echo.match())).cores.find((c) => c.state !== "carried");
-  await page.evaluate((c) => window.__echo.devTeleport(c.x + 0.4, c.y + 0.05, c.z), core);
-  await page.waitForTimeout(250);
-  await page.keyboard.down("KeyE");
-  await page.waitForFunction(() => window.__echo.match().carrying, null, { timeout: 8000 }).catch(() => {});
-  await page.keyboard.up("KeyE");
-  const carrying = await tut();
-  const term = await page.evaluate(() => window.__echo.terminalPos());
-  await page.evaluate((t) => window.__echo.devTeleport(t.x + 0.6, t.y + 0.05, t.z), term);
-  passed.core = await waitOk(20000);
   await page.waitForFunction(() => window.__echo.tutorial().finish, null, { timeout: 5000 }).catch(() => {});
   const done = await tut();
   const card = await page.evaluate(() => ({ text: document.querySelector(".tutend").textContent, seen: localStorage.getItem("echo.tutorial"), overlay: !document.querySelector(".overlay").hidden }));
@@ -112,16 +92,15 @@ const { chromium } = require("playwright");
     offered: offer.text.includes("TRAINING") && offer.newShown,
     trainingMenu: menu.url.includes("mode=tutorial") && !menu.url.includes("bots") && menu.kicker.includes("TRAINING") && menu.pl === "START TRAINING" && menu.train.includes("LEAVE") && menu.tut.index === 0,
     noBots: inTraining.length === 1 && !inTraining[0].startsWith("[BOT]"), // just you: nobody shoots back
-    stepsInOrder: first.step === "move" && Object.values(passed).every(Boolean) && Object.keys(passed).length === 6,
-    carryHint: carrying.step === "core" && carrying.banner.includes("You have the core"),
-    finished: done.finished && done.skipped === 0 && done.finish && !card.overlay && card.text.includes("6 of 6") && card.seen === "done",
+    stepsInOrder: first.step === "move" && Object.values(passed).every(Boolean) && Object.keys(passed).length === 3,
+    finished: done.finished && done.skipped === 0 && done.finish && !card.overlay && card.text.includes("3 of 3") && card.seen === "done",
     trainingXp: card.text.includes("+250 XP") && prog.xp === 250 && prog.trained && prog.matches === 0,
     backToMatch: !back.url.includes("mode=tutorial") && back.url.includes("quality=low") && !back.newShown && back.tut === null,
     skipStep: pausedSkip && skipped.index === 1 && skipped.skipped === 1,
     leave: !left.includes("mode=tutorial"),
     noErrors: errors.length === 0,
   };
-  console.log(JSON.stringify({ offer, menu, passed, carrying: { step: carrying.step, banner: carrying.banner.slice(0, 120) }, done, card, prog: { xp: prog.xp, trained: prog.trained }, back, pausedSkip, skipped: { index: skipped.index, skipped: skipped.skipped }, left, inTraining, errors }, null, 1));
+  console.log(JSON.stringify({ offer, menu, passed, done, card, prog: { xp: prog.xp, trained: prog.trained }, back, pausedSkip, skipped: { index: skipped.index, skipped: skipped.skipped }, left, inTraining, errors }, null, 1));
   const failed = Object.keys(checks).filter((k) => !checks[k]);
   if (failed.length) console.log("FAILED CHECKS: " + failed.join(", "));
   console.log(failed.length ? "TUTORIAL SMOKE FAIL" : "TUTORIAL SMOKE OK");

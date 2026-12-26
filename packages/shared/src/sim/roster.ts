@@ -1,11 +1,11 @@
-import { BOT_STYLES, SQUADS, SQUAD_SIZE, type BotLevel, type CharacterId, type WeaponId } from "../constants.js";
+import { BOT_STYLES, TEAMS, TEAM_MAX, type BotLevel, type WeaponId } from "../constants.js";
 import type { SimPlayer, World } from "./world.js";
 
 /** Placeholder bot names (original, not from any game). The World adds the `[BOT]` tag. */
-export const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill", "Ember", "Flint"];
+export const BOT_NAMES = ["Kestrel", "Moth", "Rook", "Vane", "Sable", "Quill"];
 
 /**
- * Add one bot to a squad (B7a: shared by the offline worker and the server). It takes the first name nobody is
+ * Add one bot to a team (B7a: shared by the offline worker and the server). It takes the first name nobody is
  * using, and the personalities go round in order so every style plays.
  */
 export function addRosterBot(world: World, squad: number, level: BotLevel): SimPlayer {
@@ -26,25 +26,23 @@ function nextBot(world: World): { name: string; style: (typeof BOT_STYLES)[numbe
   return { name, style: BOT_STYLES[bots % BOT_STYLES.length]! };
 }
 
-/** Fill every squad up to SQUAD_SIZE with bots, squad by squad. */
-export function fillWithBots(world: World, level: BotLevel): void {
-  for (let squad = 0; squad < SQUADS; squad++) {
-    const have = [...world.players.values()].filter((p) => p.squad === squad).length;
-    for (let k = have; k < SQUAD_SIZE; k++) addRosterBot(world, squad, level);
+/** Fill both teams up to `size` (default TEAM_MAX: 3v3) with bots, team by team. */
+export function fillWithBots(world: World, level: BotLevel, size: number = TEAM_MAX): void {
+  for (let team = 0; team < TEAMS; team++) {
+    const have = [...world.players.values()].filter((p) => p.squad === team).length;
+    for (let k = have; k < size; k++) addRosterBot(world, team, level);
   }
 }
 
 /**
- * Seat a human in a squad (B8b rule, shared by the server and, B9a, the offline worker): a [BOT] there makes
- * room, a dead one first, then one not carrying a core (removing a carrier would drop it). The human starts at
- * the squad's spawn, protected, like any new operative.
+ * Seat a human in a team (B8b rule, shared by the server and, B9a, the offline worker): a [BOT] there makes
+ * room, a dead one first. The human starts at the team's spawn, protected, like any new operative.
  */
-export function seatHuman(world: World, name: string, squad: number, character: CharacterId = "operative", primary: WeaponId = "carbine"): SimPlayer {
+export function seatHuman(world: World, name: string, squad: number, primary: WeaponId = "carbine"): SimPlayer {
   const bots = [...world.players.values()].filter((p) => p.isBot && p.squad === squad);
-  const rank = (p: SimPlayer): number => (!p.alive ? 0 : world.match?.carried(p) ? 2 : 1);
-  const bot = bots.sort((a, b) => rank(a) - rank(b))[0];
+  const bot = bots.sort((a, b) => Number(a.alive) - Number(b.alive))[0];
   if (bot) world.removePlayer(bot.id);
-  return world.addPlayer(name, squad, false, character, primary);
+  return world.addPlayer(name, squad, false, primary);
 }
 
 /** Display names for humans: printable, at most 16 characters, and never posing as a bot. */

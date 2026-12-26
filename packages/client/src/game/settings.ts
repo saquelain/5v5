@@ -43,7 +43,7 @@ export const DEFAULTS: Settings = {
 };
 
 /** Actions the panel lists, in its order. F3 (debug) stays where it is. */
-export const REBINDABLE: readonly Action[] = ["forward", "back", "left", "right", "jump", "sprint", "crouch", "walk", "reload", "primary", "secondary", "cyclePrimary", "phantom", "scan", "interact", "scoreboard"];
+export const REBINDABLE: readonly Action[] = ["forward", "back", "left", "right", "jump", "sprint", "crouch", "walk", "reload", "primary", "secondary", "cyclePrimary", "scoreboard"];
 
 /** Keys that can't be bound: Esc frees the mouse, and Ctrl/Alt/Meta combos close or switch tabs. */
 export function reservedKey(code: string): boolean {

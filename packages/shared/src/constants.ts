@@ -105,13 +105,6 @@ export const BTN_COMBAT = {
   CYCLE_PRIMARY: 128, // practice range only: swap primary weapon type (loadout screen comes in B11)
 } as const;
 
-/** Ability buttons (B4b). Authority-only: the client sends them, the HUD shows the result from snapshots. */
-export const BTN_ABILITY = {
-  PHANTOM: 256, // Q
-  SCAN: 512, // F
-} as const;
-/** E, held (not tapped): pick up a core (B6a). */
-export const BTN_INTERACT = 1024;
 
 export const MAX_HP = 100;
 export const ADS_MOVE_MULT = 0.65;
@@ -228,10 +221,13 @@ export const HITBOX = {
 } as const;
 
 // ---------------------------------------------------------------- B3 combat loop
-export const SQUADS = 4;
-export const SQUAD_SIZE = 2;
-export const RESPAWN_TIME = 5; // s
-export const CALM_FOR_TEAM_SPAWN = 3; // s a teammate must be out of combat to respawn on them
+/**
+ * R1 team deathmatch (GDD §0): two teams of 1 to TEAM_MAX players (uneven allowed). Team 0 wears blue, team 1 tan.
+ * In code a player's team is still the field `squad` (0 or 1).
+ */
+export const TEAMS = 2;
+export const TEAM_MAX = 3;
+export const RESPAWN_TIME = 3; // s
 export const SPAWN_PROTECT = 2; // s of no damage after spawning; ends early if you fire (common plugin default behaviour, TECH.md Sources)
 export const FRIENDLY_FIRE = false;
 
@@ -250,14 +246,8 @@ export const BOT = {
   /** A newer sound only replaces the one being investigated if it ranks at least as high, or this much later. */
   soundStale: 3,
   quietApproach: 12, // m: from here on an investigating bot walks (quiet steps)
-  /** In a match, a bot only goes to investigate sounds closer than this (m); hits always. */
-  matchHearing: 15,
   /** In a match, an investigation gives up after this many seconds. */
   matchInvestigate: 8,
-  /** a fetching bot this close (m) to its core stops for nothing: it shoots back and keeps holding E */
-  commitFetch: 6,
-  /** in a match a free bot plays the objective at least this often; the personality's `objective` share adds on top */
-  matchObjective: 0.5,
 } as const;
 
 export type BotLevel = "easy" | "normal" | "hard";
@@ -279,29 +269,19 @@ export interface BotStyleDef {
   /** Walks the last 12 m to a sound (quiet steps). `roamWalk`: walks everywhere (always quiet). */
   quiet: boolean;
   roamWalk: boolean;
-  /** Chance to drop a Phantom when it starts a retreat (GDD: the "fake retreat"). */
-  fakeRetreat: number;
-  /** Phantoms per minute used at random while not fighting. */
-  phantomPerMin: number;
-  /** Chance to Scan Pulse when it goes to investigate a sound. */
-  scan: number;
-  /** Share of roam goals at core sites and terminals (the rest: anywhere); in a match, the chance a free bot plays the objective. */
-  objective: number;
   /** Extra rank for gunshots: it goes to other people's fights. */
   shotRank: number;
   /** Target choice: distance counts this much less for an enemy facing away (third-partying, backstabs). */
   backstab: number;
   /** Chance to jump when it changes strafe direction. */
   jumpy: number;
-  /** In a match (B6a): chance to escort a carrying teammate rather than go for another core. */
-  escort: number;
 }
 export const BOT_STYLE: Record<BotStyle, BotStyleDef> = {
-  aggressive: { push: 6, cover: 0.1, hold: 0.6, look: 0.6, quiet: false, roamWalk: false, fakeRetreat: 0.3, phantomPerMin: 0, scan: 0.15, objective: 0.4, shotRank: 1, backstab: 0, jumpy: 0.1, escort: 0.2 },
-  defensive: { push: 30, cover: 0.9, hold: 1.6, look: 2, quiet: true, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 0, scan: 0.5, objective: 0.9, shotRank: 0, backstab: 0, jumpy: 0, escort: 0.8 },
-  patient: { push: 30, cover: 0.7, hold: 1.4, look: 3, quiet: true, roamWalk: true, fakeRetreat: 0.2, phantomPerMin: 0, scan: 0.7, objective: 0.5, shotRank: 0, backstab: 0.2, jumpy: 0, escort: 0.6 },
-  opportunist: { push: 14, cover: 0.5, hold: 1, look: 1, quiet: true, roamWalk: false, fakeRetreat: 0.5, phantomPerMin: 0, scan: 0.4, objective: 0.3, shotRank: 2, backstab: 0.5, jumpy: 0, escort: 0.3 },
-  chaotic: { push: 10, cover: 0.3, hold: 0.8, look: 0.7, quiet: false, roamWalk: false, fakeRetreat: 0.6, phantomPerMin: 2, scan: 0.3, objective: 0.5, shotRank: 0, backstab: 0, jumpy: 0.35, escort: 0.4 },
+  aggressive: { push: 6, cover: 0.1, hold: 0.6, look: 0.6, quiet: false, roamWalk: false, shotRank: 1, backstab: 0, jumpy: 0.1 },
+  defensive: { push: 30, cover: 0.9, hold: 1.6, look: 2, quiet: true, roamWalk: false, shotRank: 0, backstab: 0, jumpy: 0 },
+  patient: { push: 30, cover: 0.7, hold: 1.4, look: 3, quiet: true, roamWalk: true, shotRank: 0, backstab: 0.2, jumpy: 0 },
+  opportunist: { push: 14, cover: 0.5, hold: 1, look: 1, quiet: true, roamWalk: false, shotRank: 2, backstab: 0.5, jumpy: 0 },
+  chaotic: { push: 10, cover: 0.3, hold: 0.8, look: 0.7, quiet: false, roamWalk: false, shotRank: 0, backstab: 0, jumpy: 0.35 },
 };
 /**
  * Difficulty (GDD §10): reaction 200–450 ms across the levels, aim error, and how often a bot
@@ -314,14 +294,13 @@ export const BOT_LEVELS: Record<BotLevel, { reaction: [number, number]; aimError
 };
 
 // ---------------------------------------------------------------- B4a sound (GDD §4.1, TECH.md tiers)
-export type SoundKind = "shot" | "step" | "land" | "reload" | "hum" | "slide";
+export type SoundKind = "shot" | "step" | "land" | "reload" | "slide";
 /** Hearing radius (m) of each sound. 2026-12-23: sounds play once (the delayed echo replays were removed). */
 export const SOUND: Record<SoundKind, number> = {
   shot: 60,
   step: 18,
   land: 15,
   reload: 8,
-  hum: 22, // a carried core, every MATCH.humEvery s
   slide: 15, // B16i: a slide starting (as loud as a landing)
 };
 /** Walking (Z) and crouching: a 4 m step. */
@@ -338,100 +317,22 @@ export const LOUD_STEP_SPEED = 3.0;
 /** Landing faster than this (m/s down) makes a landing sound: a plain jump lands at ~7. */
 export const LAND_SPEED = 5.5;
 
-// ---------------------------------------------------------------- B4b Phantom + Scan Pulse (GDD §4.2, §4.3)
-export const PHANTOM = {
-  seconds: 6, // history replayed (ring buffer of 6 s × 30 Hz = 180 samples)
-  charges: 2,
-  recharge: 25, // s per charge
-};
-export const SCAN = {
-  radius: 20, // m
-  duration: 2, // s
-  charges: 1,
-  recharge: 40, // s
-};
-
-// ---------------------------------------------------------------- B10a characters (GDD §6)
+// ---------------------------------------------------------------- R1 team deathmatch (GDD §0)
 /**
- * Each character keeps one shared tool and puts its signature in the other slot (the user's choice, 2026-12-23).
- * OPERATIVE is the standard kit (Phantom + Scan Pulse): the default, and what training uses.
+ * Score per player (sorts the Tab scoreboard, picks the MVP): a kill is the only thing that scores.
+ * The match: first team to `target` kills wins. Quick play plays to 50 in 10 minutes (Black Ops Cold War's Face Off
+ * plays small teams to 50 in 6, TECH.md Sources); a private room's host picks a target from `targets`. At the time
+ * limit the team ahead wins; level = overtime, the next kill wins, and after `overtimeMax` s it is a draw.
  */
-export type CharacterId = "operative" | "ghost" | "spectre" | "wraith";
-export const CHARACTER_IDS: readonly CharacterId[] = ["operative", "ghost", "spectre", "wraith"];
-export type QAbility = "phantom" | "longPhantom";
-export type FAbility = "scan" | "wideScan" | "silentRun";
-export const CHARACTERS: Record<CharacterId, { name: string; role: string; q: QAbility; f: FAbility; blurb: string }> = {
-  operative: { name: "OPERATIVE", role: "standard", q: "phantom", f: "scan", blurb: "Phantom and Scan Pulse." },
-  ghost: { name: "GHOST", role: "deceiver", q: "longPhantom", f: "scan", blurb: "Long Phantom: 9 s, and Q again makes it peel away from your path." },
-  spectre: { name: "SPECTRE", role: "tracker", q: "phantom", f: "wideScan", blurb: "Wide Scan: 30 m, and the phantoms it finds stay marked for 5 s." },
-  wraith: { name: "WRAITH", role: "infiltrator", q: "phantom", f: "silentRun", blurb: "Silent Run: 5 s of running with no footsteps. No Scan." },
-};
-export const GHOST = {
-  seconds: 9, // Long Phantom: history replayed (270 samples)
-};
-export const SPECTRE = {
-  radius: 30, // m (Scan Pulse: 20)
-  markTime: 5, // s a Wide Scan phantom mark stays (Scan Pulse: SCAN.duration)
-};
-export const WRAITH = {
-  duration: 5, // s of silent running
-  charges: 1,
-  recharge: 35, // s
-};
-/**
- * A bot's character follows its personality (B10a): the chaotic one deceives, the patient one tracks, the
- * opportunist flanks. The rest keep the standard kit, so every match still shows plain Phantom and Scan too.
- */
-export function botCharacter(style: BotStyle): CharacterId {
-  return style === "chaotic" ? "ghost" : style === "patient" ? "spectre" : style === "opportunist" ? "wraith" : "operative";
-}
-/** Clean an untrusted character id (join messages, URL): anything else is the standard kit. */
-export function cleanCharacter(v: unknown): CharacterId {
-  return CHARACTER_IDS.find((c) => c === v) ?? "operative";
-}
-
-// ---------------------------------------------------------------- B6a BLACKSITE mode (GDD §2, §3)
-/**
- * Match score and awards (B6c, GDD §3). One score per player: it sorts the Tab scoreboard and picks the MVP.
- * Objectives weigh most (an extraction = 3 kills); a stopped carrier is a bonus on top of the kill.
- * Shooters publish no exact formula (Valorant, Marvel Rivals: a weighted mix): these are first guesses, tune after playtests.
- */
-export const SCORE = { kill: 100, pickup: 100, extraction: 300, stopped: 100, ghost: 50 } as const;
+export const SCORE = { kill: 100 } as const;
 export const AWARDS = {
   /** Sharpshooter needs this many shots fired (one trigger pull = one shot, a shotgun blast too). */
   minShots: 15,
 } as const;
 
 export const MATCH = {
-  time: 420, // s (7 min)
-  scoreToWin: 5,
-  cores: 2, // live at once, at 2 of the 6 core sites
-  coreRespawn: 20, // s after an extraction
-  pickupTime: 1.5, // s holding E
-  pickupRadius: 2, // m
-  carrierSpeed: 0.85, // × run speed, and no sprint
-  humEvery: 2, // s between core hums
-  terminalEvery: 90, // s before the active terminal moves
-  terminalWarn: 15, // s of warning before it moves
-  uploadTime: 4, // s standing at the terminal
-  terminalRadius: 2.5, // m
-  contestRadius: 4, // m: an enemy this close pauses the upload
-} as const;
-
-// ---------------------------------------------------------------- B6b map events (GDD §7): one per match
-export type MapEventKind = "power" | "lockdown" | "alarm" | "surge" | "vent";
-export const MAP_EVENT_KINDS: readonly MapEventKind[] = ["power", "lockdown", "alarm", "surge", "vent"];
-export const MAP_EVENT = {
-  at: 180, // s LEFT on the clock when it starts (the HUD reads 3:00)
-  warn: 5, // s of warning before it starts
-  /** How long each lasts (s). */
-  duration: { power: 20, lockdown: 30, alarm: 10, surge: 30, vent: 20 } as Record<MapEventKind, number>,
-  /** B12 Vent Purge: damage per second to anyone in the vent zone, dealt in steps every `ventEvery` s. */
-  ventDps: 15,
-  ventEvery: 0.5,
-  lockdownDoors: 2,
-  alarmEvery: 1, // s between alarm pings
-  powerSight: 20, // m: how far bots see in the dark (BOT.viewDist otherwise)
-  pingChase: 30, // m: bots go after an enemy's alarm ping this close (they ignore sounds past BOT.matchHearing)
-  forcedAt: 25, // s INTO the match when a kind is forced with ?event= (playtesting)
+  time: 600, // s (10 min)
+  target: 50,
+  targets: [10, 25, 50] as readonly number[],
+  overtimeMax: 120, // s
 } as const;

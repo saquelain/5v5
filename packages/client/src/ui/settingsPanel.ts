@@ -17,9 +17,6 @@ const ACTION_NAMES: Record<Action, string> = {
   primary: "Primary weapon",
   secondary: "Sidearm",
   cyclePrimary: "Swap primary",
-  phantom: "Phantom",
-  scan: "Scan Pulse",
-  interact: "Take core",
   scoreboard: "Scoreboard",
   debug: "Debug",
 };

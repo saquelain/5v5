@@ -20,7 +20,7 @@
   src/constants.ts       tuning numbers (weapons, speeds, timers): balance lives here
   src/math/              vec3, aabb, ray, rng (seeded)
   src/map/               map data (boxes, zones, spawns, sites, nav graph) + loader
-  src/sim/               World, entities, movement, weapons, damage, sound, phantoms, objectives, events
+  src/sim/               World, entities, movement, weapons, damage, sound, match (team deathmatch), awards
   src/sim/bots/          nav graph (nav.ts) + bot brain (brain.ts) -> produces PlayerInput like a human
   src/net/protocol.ts    message types + encode/decode
 /packages/client/        Vite + Three.js
@@ -40,6 +40,12 @@
 - **Practice / offline:** World runs in a **Web Worker** in the browser. The client talks to it through `LocalTransport`.
 - **Online:** World runs in a **Node room**. The client talks to it through `SocketTransport`.
 - The client code above the transport layer is identical in both modes. Phase 1 is therefore the real foundation for Phase 2, not a throwaway prototype.
+
+## R1: team deathmatch (2026-12-26; read this before the older sections)
+- **Removed everywhere:** Data Cores, terminals, extraction, Phantom, Scan Pulse, characters (GHOST, SPECTRE, WRAITH) and their kits, map events (power, alarm, lockdown, doors), their models, sounds, HUD, dev hooks and smokes. Sections below that describe them are history until R4 prunes this file; the netcode, lag compensation, reconnect, lobby, weapons, slide and models parts still hold (read "phantom" there as gone).
+- **`Match` (`sim/match.ts`):** `scores[team]`, `target` (`cleanTarget`: 10/25/50, default `MATCH.target` 50), `timeLeft` (600 s), `overtime`, `over`, `winner` (-1 = draw), `stats` per player (shots, hits, heads). `onKill` scores only an enemy's kill; reaching the target, or any kill in overtime, ends it; `step` at 0:00 ends it on a lead or starts overtime (up to `MATCH.overtimeMax` 120 s, then a draw). Events `overtime` and `matchEnd`. `?target=` → `join.target`.
+- **Teams:** the `squad` field is the team (0 = blue, 1 = tan; `TEAMS` 2, `TEAM_MAX` 3). `fillWithBots(world, level, size)` fills each team to `size`. Respawn after `RESPAWN_TIME` 3 s at the team's point farthest from the nearest living enemy (`World.spawnPoint`; teammates don't count), protected `SPAWN_PROTECT` 2 s. Maps give 4 points a team (`teamSpawns(corners)`). Server rooms hold 6 humans.
+- **Client:** one operator look per team (`lookFor(team)`: blue or tan), arms `arms-operator-blue`. Awards: `mvp`, `sharpshooter`, `headhunter`. XP (`progress.ts`): match 100, win 150, draw 50, kill 25, award 50, training 250; no unlocks. Training has 3 steps (move, shoot, quiet). `smoke-tdm.cjs` plays an offline match to 10.
 
 ## Simulation
 - Fixed tick **30 Hz** (server and worker). The client renders at display rate and interpolates other entities **100 ms in the past**.

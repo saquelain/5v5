@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   BLACKSITE,
   BTN_COMBAT,
-  CALM_FOR_TEAM_SPAWN,
   MAX_HP,
   RESPAWN_TIME,
   SPAWN_PROTECT,
@@ -106,25 +105,6 @@ describe("combat loop (B3)", () => {
     expect(b.protectT).toBe(SPAWN_PROTECT);
     const sp = BLACKSITE.spawns[1]!.some((s) => s.x === b.move.x && s.z === b.move.z);
     expect(sp).toBe(true);
-  });
-
-  it("respawns on a living teammate only if they've been out of combat for CALM_FOR_TEAM_SPAWN s", () => {
-    for (const calm of [true, false]) {
-      const world = new World(BLACKSITE);
-      const { b, tap } = duel(world);
-      const mate = world.addPlayer("mate", 1);
-      place(mate, 10, 3.5); // reactor floor
-      tap(4);
-      if (!calm) world.damagePlayer(mate, 1, null, null, false); // mate takes damage just before b respawns
-      for (let i = 0; i < ticks(RESPAWN_TIME); i++) {
-        if (!calm && i === ticks(RESPAWN_TIME) - 30) world.damagePlayer(mate, 1, null, null, false);
-        world.step();
-      }
-      expect(b.alive).toBe(true);
-      const onMate = Math.hypot(b.move.x - mate.move.x, b.move.z - mate.move.z) < 0.01;
-      expect(onMate).toBe(calm);
-      expect(mate.calmT >= CALM_FOR_TEAM_SPAWN).toBe(calm);
-    }
   });
 
   it("friendly fire is off: bullets pass through a teammate and hit the enemy behind", () => {

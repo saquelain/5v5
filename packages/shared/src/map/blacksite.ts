@@ -1,6 +1,6 @@
 import { aabb } from "../math/aabb.js";
-import { placeConsoles } from "./consoles.js";
-import type { GameMap, MapBox, MapDoor, MapLight, MapPoint, Material, Zone } from "./types.js";
+import { teamSpawns } from "./types.js";
+import type { GameMap, MapBox, MapLight, MapPoint, Material, Zone } from "./types.js";
 
 /*
   THE BLACKSITE — greybox (B1).
@@ -119,18 +119,10 @@ box(-35, -1, -36, 35, FULL_H + 1, -35, "concrete");
 box(-35, -1, 35, 35, FULL_H + 1, 36, "concrete");
 
 const zones: Zone[] = [];
-const spawns: MapPoint[][] = [];
-const coreSites: MapPoint[] = [];
-const terminals: MapPoint[] = [];
+/** Two spawn points per corner, corners in order (k = 0..3); `teamSpawns` below groups them by team. */
+const corners: MapPoint[][] = [];
 const lights: MapLight[] = [];
-const doors: MapDoor[] = [];
 
-/** A sealable door filling an opening (canonical frame), the wall's thickness. */
-function door(k: number, x0: number, z0: number, x1: number, z1: number, name: string): void {
-  const [ax, az] = rotXZ(k, x0, z0);
-  const [bx, bz] = rotXZ(k, x1, z1);
-  doors.push({ box: aabb(Math.min(ax, bx), 0, Math.min(az, bz), Math.max(ax, bx), DOOR_H, Math.max(az, bz)), name });
-}
 
 // ---------------------------------------------------------------- per-quadrant geometry
 for (let k = 0; k < 4; k++) {
@@ -165,10 +157,6 @@ for (let k = 0; k < 4; k++) {
   ];
   if (isNorth) rightOps.push([-21, -18, H_UP, H_UP + DOOR_H]);
   wallZ(k, 12, -35, -12.2, 0, FULL_H, rightOps);
-  // the room's 3 ground doors can be sealed by a Lockdown (B6b); hatches and tunnel mouths never are
-  door(k, 2, -12 - WALL_T / 2, 5, -12 + WALL_T / 2, `${ROOM_NAMES[k]} / Reactor`);
-  door(k, -12 - WALL_T / 2, -24, -12 + WALL_T / 2, -21, `${ROOM_NAMES[k]} / ${YARD_NAMES[k]}`);
-  door(k, 12 - WALL_T / 2, -28, 12 + WALL_T / 2, -25, `${ROOM_NAMES[k]} / ${YARD_NAMES[(k + 1) % 4]}`);
 
   // ---- yard props (yard k is the one at canonical x<-12, z<-12)
   rbox(k, -18.6, 0, -30.6, -17.4, 1.2, -29.4, "crate");
@@ -178,7 +166,7 @@ for (let k = 0; k < 4; k++) {
   rbox(k, -16, 0, -16, -14.8, 1.2, -14.8, "hazard");
 
   // spawns face the reactor
-  spawns.push([rpoint(k, -25.5, 0, -24, (-3 * Math.PI) / 4), rpoint(k, -24, 0, -25.5, (-3 * Math.PI) / 4)]);
+  corners.push([rpoint(k, -25.5, 0, -24, (-3 * Math.PI) / 4), rpoint(k, -24, 0, -25.5, (-3 * Math.PI) / 4)]);
   zones.push(zoneRect(k, YARD_NAMES[k]!, -35, -35, -12, -12, -1, FULL_H + 1));
   zones.push(zoneRect(k, "Maintenance Tunnels", -12, -35, 12, -31, -1, TUNNEL_H));
   zones.push(zoneRect(k, ROOM_NAMES[k]!, -12, -31, 12, -12, -1, H_UP - SLAB));
@@ -253,35 +241,13 @@ box(-0.3, 7, -0.3, 0.3, FULL_H, 0.3, "accent", decor);
 lights.push({ x: 0, y: 5.5, z: 0, color: 0x2fe6d0, intensity: 40, distance: 26 });
 lights.push({ x: 0, y: 6.6, z: -21.5, color: 0xffb36b, intensity: 10, distance: 16 });
 
-// ---------------------------------------------------------------- objectives (used from B6)
-coreSites.push(
-  { x: 0, y: 0, z: -17, name: "Checkpoint" },
-  { x: 25.5, y: 0, z: 0, name: "Server Room" },
-  { x: 0, y: 0, z: 28, name: "Laboratory" },
-  { x: -22, y: 0, z: 0, name: "Medical Bay" },
-  { x: -6, y: 0, z: -33, name: "North Tunnel" },
-  { x: -10.5, y: H_UP, z: 0, name: "West Catwalk" },
-);
-terminals.push(
-  { x: -6, y: H_UP, z: -26, name: "Observation Deck" },
-  { x: 6.5, y: 0, z: 0, name: "Reactor Floor" },
-  { x: 33, y: 0, z: 6, name: "East Tunnel" },
-);
-
-placeConsoles(boxes, terminals); // B16d: solid terminal consoles (after every other box, so they see the walls)
-
 export const BLACKSITE: GameMap = {
   name: "THE BLACKSITE",
   boxes,
   decor,
   zones,
-  spawns,
-  coreSites,
-  terminals,
-  surgeSite: { x: -6.5, y: 0, z: 0, name: "Reactor Floor West" },
-  ventZone: "Maintenance Tunnels",
+  spawns: teamSpawns(corners),
   lights,
-  doors,
   bounds: aabb(-35, -1, -35, 35, FULL_H + 1, 35),
 };
 

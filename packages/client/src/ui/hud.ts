@@ -1,16 +1,8 @@
 import type { Action } from "../input/input";
 import type { Settings } from "../game/settings";
 import { applyCrosshair } from "./settingsPanel";
-import { CHARACTERS, CHARACTER_IDS, PRIMARIES, WEAPONS, type CharacterId, type FAbility, type QAbility, type WeaponId } from "@echo/shared";
+import { MATCH, PRIMARIES, WEAPONS, type WeaponId } from "@echo/shared";
 
-/** B10a: what the HUD and the picker call each ability. */
-const ABILITY_NAMES: Record<QAbility | FAbility, string> = {
-  phantom: "PHANTOM",
-  longPhantom: "LONG PHANTOM",
-  scan: "SCAN",
-  wideScan: "WIDE SCAN",
-  silentRun: "SILENT RUN",
-};
 /** Plain-DOM HUD (no framework: small download, fast). */
 export class Hud {
   readonly root: HTMLDivElement;
@@ -30,8 +22,6 @@ export class Hud {
   private readonly hurt: HTMLDivElement;
   private readonly death: HTMLDivElement;
   private readonly ring: HTMLDivElement;
-  private readonly abil: HTMLDivElement;
-  private lastAbilKey = "";
   private lastDeathKey = "";
   debugVisible = false;
   private readonly ping: HTMLDivElement;
@@ -50,7 +40,6 @@ export class Hud {
     this.dmgdir = el("div", "dmgdir");
     this.hurt = el("div", "hurt");
     this.ring = el("div", "ring");
-    this.abil = el("div", "abil");
     this.death = el("div", "death");
     this.death.hidden = true;
     this.debug = el("pre", "debug");
@@ -64,13 +53,12 @@ export class Hud {
     this.overlay.innerHTML = `
       <div class="mfade"></div>
       <div class="panel">
-        <div class="kicker"><span class="km">THE BLACKSITE</span> <i></i> 4 SQUADS OF 2 <i></i> 7 MINUTES</div>
+        <div class="kicker"><span class="km">THE BLACKSITE</span> <i></i> 3V3 TEAM DEATHMATCH <i></i> FIRST TO ${MATCH.target}</div>
         <div class="logo">ECHO<span>PROTOCOL</span></div>
         <div class="tag">Every action leaves a trace. Every trace can kill you.</div>
         <div class="actions"><button class="play"><span class="pl">ENTER THE BLACKSITE</span><span class="ck">CLICK ANYWHERE</span></button><button class="setbtn">SETTINGS</button><button class="trainbtn"><span class="tl">TRAINING</span><span class="new" hidden>NEW HERE? 90 s</span></button><button class="skipbtn" hidden>SKIP STEP</button></div>
         <div class="maps" hidden></div>
         <div class="lvl"><span class="ln"></span><i><b></b></i><span class="lx"></span></div>
-        <div class="chars"></div>
         <div class="chars loads"></div>
         <details class="kd"><summary>KEYS</summary><div class="keys">${keysHtml(() => "")}</div></details>
         <div class="room" hidden></div>
@@ -84,12 +72,12 @@ export class Hud {
     // B8c: selecting the invite link must not start the game
     this.overlay.querySelector(".room")!.addEventListener("click", (e) => e.stopPropagation());
     this.overlay.querySelector(".how")!.addEventListener("click", (e) => e.stopPropagation()); // B16c: reading the rules isn't a click to play
-    // B10a: with the character cards the panel is tall: on a short screen the key card starts folded (one click opens it)
+    // B10a: the panel is tall: on a short screen the key card starts folded (one click opens it)
     const kd = this.overlay.querySelector<HTMLDetailsElement>(".kd")!;
     kd.open = window.innerHeight >= 860;
     kd.addEventListener("click", (e) => e.stopPropagation());
     this.root.prepend(this.hurt);
-    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.abil, this.death, this.status, this.ping, this.netwarn, this.debug, this.overlay);
+    this.root.append(this.zone, this.ammo, this.health, this.killfeed, this.dmgdir, this.ring, this.death, this.status, this.ping, this.netwarn, this.debug, this.overlay);
     parent.append(this.root);
   }
 
@@ -138,42 +126,15 @@ export class Hud {
       o.onSkip();
     });
     if (o.inTraining) {
-      this.overlay.querySelector(".kicker")!.innerHTML = "TRAINING <i></i> 6 STEPS <i></i> ABOUT 90 SECONDS <i></i> NOBODY SHOOTS BACK";
+      this.overlay.querySelector(".kicker")!.innerHTML = "TRAINING <i></i> 3 STEPS <i></i> ABOUT A MINUTE <i></i> NOBODY SHOOTS BACK";
       this.overlay.querySelector(".pl")!.textContent = "START TRAINING";
       this.root.classList.add("training");
     }
   }
 
   /**
-   * B10a: character select on the menu and the pause screen. Each card: name, role, and what its Q and F do.
-   * A pick made mid-life is marked as coming with the next life.
-   */
-  mountCharacters(current: CharacterId, onPick: (c: CharacterId) => void): void {
-    const box = this.overlay.querySelector<HTMLElement>(".chars")!;
-    const slot = (k: string, name: string, own: boolean): string => `<span class="${own ? "sig" : ""}"><b>${k}</b> ${name}</span>`;
-    box.innerHTML =
-      `<div class="chd"><span>OPERATIVE</span><em></em></div><div class="chl">` +
-      CHARACTER_IDS.map((id) => {
-        const c = CHARACTERS[id];
-        return (
-          `<button class="ch" data-c="${id}"><span class="cn">${c.name}</span><span class="cr">${c.role}</span>` +
-          slot("Q", ABILITY_NAMES[c.q], c.q !== "phantom") +
-          slot("F", ABILITY_NAMES[c.f], c.f !== "scan") +
-          `<span class="lk" hidden></span></button>`
-        );
-      }).join("") +
-      `</div><div class="chb"></div>`;
-    box.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const b = (e.target as HTMLElement).closest<HTMLElement>(".ch");
-      if (b) onPick(b.dataset.c as CharacterId);
-    });
-    this.setCharacter(current, current);
-  }
-
-  /**
-   * B11a: the loadout: one primary from four (the Sidewinder is always the sidearm). Same rules as the
-   * character: a pick mid-life comes with the next life.
+   * B11a: the loadout: one primary from four (the Sidewinder is always the sidearm). A pick mid-life comes with
+   * the next life.
    */
   mountLoadout(current: WeaponId, onPick: (w: WeaponId) => void): void {
     const box = this.overlay.querySelector<HTMLElement>(".loads")!;
@@ -199,19 +160,12 @@ export class Hud {
     box.querySelector(".chd em")!.textContent = playing && playing !== picked ? `${WEAPONS[picked].name} FROM YOUR NEXT LIFE` : "";
   }
 
-  /** B13a: the menu's level chip, and which character cards are still locked (`lockedAt` > 0: the level they open at). */
-  setProgress(level: number, into: number, need: number, lockedAt: (c: CharacterId) => number): void {
+  /** B13a: the menu's level chip. */
+  setProgress(level: number, into: number, need: number): void {
     const lv = this.overlay.querySelector<HTMLElement>(".lvl")!;
     lv.querySelector(".ln")!.textContent = `LEVEL ${level}`;
     lv.querySelector(".lx")!.textContent = `${into} / ${need} XP`;
     lv.querySelector<HTMLElement>("i b")!.style.width = `${Math.round((100 * into) / need)}%`;
-    for (const b of this.overlay.querySelectorAll<HTMLElement>(".chars:not(.loads) .ch")) {
-      const at = lockedAt(b.dataset.c as CharacterId);
-      b.classList.toggle("lock", at > 0);
-      const lk = b.querySelector<HTMLElement>(".lk")!;
-      lk.hidden = at <= 0;
-      lk.textContent = at > 0 ? `LEVEL ${at}` : "";
-    }
   }
 
   /** B13b: each gun's mastery rank on its loadout card (and the Sidewinder's in the row's heading). */
@@ -249,26 +203,6 @@ export class Hud {
       row.querySelector<HTMLElement>("i b")!.style.width = `${Math.round((100 * Math.min(c.prog, c.target)) / c.target)}%`;
       box.append(row);
     }
-  }
-
-  /** B13a: a click on a locked card says how to open it (the pick doesn't change). */
-  showLocked(c: CharacterId, at: number): void {
-    this.overlay.querySelector(".chars:not(.loads) .chb")!.textContent = `${CHARACTERS[c].name} unlocks at level ${at}. Play matches to earn XP: cores count most.`;
-    // the blurb is hidden on short screens: the card itself shakes and its lock label flashes
-    const b = this.overlay.querySelector<HTMLElement>(`.chars:not(.loads) .ch[data-c="${c}"]`);
-    if (b) {
-      b.classList.remove("nope");
-      void b.offsetWidth;
-      b.classList.add("nope");
-    }
-  }
-
-  /** B10a: `picked` is the choice; `playing` is the kit you have now (they differ until your next life). */
-  setCharacter(picked: CharacterId, playing: CharacterId | null): void {
-    const box = this.overlay.querySelector<HTMLElement>(".chars")!;
-    for (const b of box.querySelectorAll<HTMLElement>(".ch")) b.classList.toggle("on", b.dataset.c === picked);
-    box.querySelector(".chb")!.textContent = CHARACTERS[picked].blurb;
-    box.querySelector(".chd em")!.textContent = playing && playing !== picked ? `${CHARACTERS[picked].name} FROM YOUR NEXT LIFE` : "";
   }
 
   /** B9a: the settings panel lives in the overlay; its button opens it in place of the menu panel. */
@@ -500,24 +434,6 @@ export class Hud {
     while (this.ring.children.length > 10) this.ring.firstElementChild!.remove();
   }
 
-  /** Q / F charges with recharge timers, and SCANNING (or SILENT) while the F ability is on. B10a: per character. */
-  setAbilities(
-    a: { phantomCharges: number; phantomRecharge: number; scanCharges: number; scanRecharge: number; scanT: number; character: CharacterId; silentT: number; peelable: boolean },
-    maxPhantom: number,
-    maxScan: number,
-  ): void {
-    const key = `${a.phantomCharges}|${Math.ceil(a.phantomRecharge)}|${a.scanCharges}|${Math.ceil(a.scanRecharge)}|${a.scanT > 0}|${a.character}|${a.silentT > 0}|${a.peelable}`;
-    if (key === this.lastAbilKey) return;
-    this.lastAbilKey = key;
-    const c = CHARACTERS[a.character];
-    const on = a.scanT > 0 || a.silentT > 0;
-    const pips = (n: number, max: number): string => Array.from({ length: max }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("");
-    const timer = (n: number, max: number, t: number): string => (n < max ? `<span class="t">${Math.ceil(t)}s</span>` : "");
-    this.abil.innerHTML =
-      `<div class="a ${a.phantomCharges || a.peelable ? "" : "empty"} ${a.peelable ? "active" : ""}"><b>Q</b> ${a.peelable ? "PEEL AWAY" : ABILITY_NAMES[c.q]} ${pips(a.phantomCharges, maxPhantom)}${timer(a.phantomCharges, maxPhantom, a.phantomRecharge)}</div>` +
-      `<div class="a ${a.scanCharges ? "" : "empty"} ${on ? "active" : ""}"><b>F</b> ${a.scanT > 0 ? "SCANNING" : a.silentT > 0 ? "SILENT" : ABILITY_NAMES[c.f]} ${pips(a.scanCharges, maxScan)}${timer(a.scanCharges, maxScan, a.scanRecharge)}</div>`;
-  }
-
   get ringCount(): number {
     return this.ring.children.length;
   }
@@ -582,9 +498,7 @@ function keysHtml(label: (a: Action) => string): string {
           <div class="kh">MOVE</div>
           ${key(wasd, "move")}${key(k("sprint", "Shift"), "sprint")}${key(k("jump", "Space"), "jump")}${key(k("crouch", "C"), "crouch · sprinting: slide")}${key(k("walk", "Z"), "walk, silent")}${key("Mouse", "look")}
           <div class="kh">FIGHT</div>
-          ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary (range)")}${key(k("interact", "E"), "take core")}
-          <div class="kh echo">ABILITIES</div>
-          ${key(k("phantom", "Q"), "Phantom: replays your last 6 s")}${key(k("scan", "F"), "Scan: reveals phantoms and footsteps, 20 m")}
+          ${key("LMB", "fire")}${key("RMB", "aim")}${key(k("reload", "R"), "reload")}${key(`${k("primary", "1")} ${k("secondary", "2")} / wheel`, "switch")}${key(k("cyclePrimary", "T"), "swap primary (range)")}
           <div class="kh">MORE</div>
           ${key(k("scoreboard", "Tab"), "scoreboard")}${key("Esc", "pause")}`;
 }
