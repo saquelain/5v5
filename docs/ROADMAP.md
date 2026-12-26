@@ -53,7 +53,8 @@ Every batch ends with: build passes, type-check passes, the user can playtest it
 - [x] **B14a: DEAD CITY, offline**: an original desert town (the user's pick) on 3 levels (Cisterns, streets, roofs), pinwheel-symmetric, 6 sites and 3 terminals placed by measured bot matches, 4 of the 5 map events (no Power Failure in daylight); a map row on the menu (offline skirmish), remembered; a desert daylight look (sun, sky, sandstone, matte stone); its own menu shots (split from B14, 2026-12-23).
 - [x] **B14b: DEAD CITY dressed** (split from "online and dressed", 2026-12-24: the props came first): the user's 13 props (stalls, bazaar counters, kiosk, wagon, hand cart, crate stacks, crates, barrels, well, palm, rooftop water tank, sandbag walls) drawn in place of 72 of the town's boxes (80 copies: some crates stand two high); the sim keeps the boxes, so collision, cover and bots are unchanged. Boxes stay until a model loads, or if it fails.
 - [x] **B14c: DEAD CITY online**: quick play is one queue and each room rotates the map every match (the user's pick); a private room keeps its opener's map; a page on the wrong map reloads into the room's (the user's pick) and gets its seat back; the room line names the map and the next. Still to do: playtest both maps with people (needs the Render deploy, B8d).
-- [ ] **B15: Gadgets**: Flash, Door Sensor, EMP. Characters VEX, BRICK, ZERO (split if big).
+- [ ] **B15a: Gadgets**: Flash, Door Sensor, EMP on their own key, with the user's gadget models and the arms' Throw and Place clips (bodies: RifleThrow).
+- [ ] **B15b: Characters VEX, BRICK, ZERO**: their abilities (VEX jams phantoms, BRICK's barricade, ZERO bends phantoms' time) and the user's packs (BRICK's shield bone needs its own tracks). Split again if big.
 
 ## Phase 4: Polish
 - [x] **B16a: Look (moved ahead of B8d/B9, see Decision Changes)**: baked AO on a subdivided map mesh, PBR materials with generated normal and roughness maps, a dim reflection environment, post chain (bloom, grade, ACES, vignette, grain, SMAA), night sky, HDR lamp fixtures with light shafts and dust, warm yard lamps; High/Low with an automatic drop to Low.
@@ -87,6 +88,7 @@ Measured: 289 unit tests (3 new or rewritten: one-shot body, legs ×0.5 only on 
 
 ## Decision Changes
 (log any change to a LOCKED item here: date, what, why)
+- 2026-12-26: B15 split into B15a (gadgets) and B15b (the three characters): together they were about twice a batch (CLAUDE.md: keep batches small).
 - 2026-12-24: every magazine gun reloads faster with rounds left (Wasp 1.4 s, Sidewinder 1.1 s, Longline 2.4 s; empty unchanged at 1.8, 1.4, 3.0), and an empty Breacher's first shell takes 0.8 s (it is chambered and the pump closes). The user's pick ("Two times, like rifle") over keeping one time or using the packs' faster clip times.
 - 2026-12-24: the Carbine reloads in 1.6 s with rounds left and 2.1 s from empty (was 2.1 s always): the user's rifle animates both, and the user picked "Two times" over stretching both clips to 2.1 s or using the clips' own 1.12 / 1.6 s (faster than the Wasp). Most shooters make empty reloads longer (they chamber a round).
 - 2026-12-24: extraction terminals became solid consoles (B16d, the user's pick over a visual-only model): you extract standing in the ring around the console, which now gives cover. The gun-and-objective models went in as B16d, ahead of B10b (characters) and B14b (props), at the user's choice of order.
